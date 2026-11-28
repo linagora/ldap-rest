@@ -478,12 +478,11 @@ export default class HookBus implements FlatHookBus {
    */
   track(promise: Promise<void>): void {
     const { pending } = this.tracked;
-    pending.add(promise);
-    void promise
-      .catch((): undefined => undefined)
-      .finally((): void => {
-        pending.delete(promise);
-      });
+    const caught = promise.catch((): undefined => undefined);
+    pending.add(caught);
+    void caught.finally((): void => {
+      pending.delete(caught);
+    });
   }
 
   /**

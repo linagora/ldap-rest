@@ -198,7 +198,7 @@ describe('Shutdown', function () {
     // does: the bus is told to wait for the chain without the hook awaiting it.
     const hook = async (added: string): Promise<void> => {
       if (added !== dn) return;
-      const detached = (async () => {
+      const detached = (async (): Promise<void> => {
         await pause(20);
         try {
           await server.ldap.system.delete(dn);
