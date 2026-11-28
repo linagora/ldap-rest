@@ -1,38 +1,30 @@
 # Changelog
 
-## Unreleased
+## v2.6.1 (2026-11-28)
 
 ### Security
 
-- `core/auth/rateLimit` counts an attempt when it is admitted rather than when
-  it fails: a parallel burst of failed authentications no longer exceeds the
-  configured limit
+- `core/auth/rateLimit` counts an attempt when it is admitted, not when it
+  fails: a burst of parallel failures no longer exceeds the limit
   ([GHSA-chj2-66q7-q7h2](https://github.com/linagora/ldap-rest/security/advisories/GHSA-chj2-66q7-q7h2))
-- `core/twake/clouderyProvision` carries the context from a create or delete
-  request hook to its "done" hook by the entry's DN, so a create or a delete
-  in one organization cannot act on another organization's Cloudery instance
+- `core/twake/clouderyProvision` carries a request's context to its "done"
+  hook by the entry's DN: a write in one organization can no longer act on
+  another's Cloudery instance
   ([GHSA-2xpw-hwrg-vqxf](https://github.com/linagora/ldap-rest/security/advisories/GHSA-2xpw-hwrg-vqxf))
 
 ### Fixed
 
-- SCIM: a mapping's LDAP attribute names are matched against the directory
-  case-insensitively, so a mapping written in another case than the schema
-  spelling reads, patches and replaces the same attribute
+- SCIM matches a mapping's LDAP attribute names case-insensitively
   ([#771](https://github.com/linagora/ldap-rest/issues/771))
-- Two concurrent writes carrying the same value of an attribute a schema marks
-  `unique` no longer both succeed: the second is refused with a conflict
-  ([#789](https://github.com/linagora/ldap-rest/issues/789))
-- The change events of a modify or a rename name only the attributes its own
-  write changed: a concurrent write of the same entry is no longer attributed
-  to it, so subscribers do not act on a change twice
-  ([#790](https://github.com/linagora/ldap-rest/issues/790))
-- A password policy deleted while an account is assigned to it no longer
-  leaves the account naming a policy that is gone: the delete and the
-  assignment are serialised on one instance
+- Of two concurrent writes of the same `unique` value, the second is refused
+  with a conflict ([#789](https://github.com/linagora/ldap-rest/issues/789))
+- The change events of a modify or a rename name only the attributes that
+  write changed ([#790](https://github.com/linagora/ldap-rest/issues/790))
+- Deleting a password policy and assigning it are serialised: no account is
+  left naming a deleted policy
   ([#792](https://github.com/linagora/ldap-rest/issues/792))
-- On shutdown, the server waits for the change notifications of the writes
-  already answered before closing the plugins and the directory, within the
-  drain budget, so their side effects are not lost on a restart
+- On shutdown, the change notifications of writes already answered are sent
+  before closing, within the drain budget
   ([#791](https://github.com/linagora/ldap-rest/issues/791))
 
 ## v2.6.0 (2026-11-25)
