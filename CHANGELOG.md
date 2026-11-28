@@ -11,6 +11,10 @@
 - Two concurrent writes carrying the same value of an attribute a schema marks
   `unique` no longer both succeed: the second is refused with a conflict
   ([#789](https://github.com/linagora/ldap-rest/issues/789))
+- A password policy deleted while an account is assigned to it no longer
+  leaves the account naming a policy that is gone: the delete and the
+  assignment are serialised on one instance
+  ([#792](https://github.com/linagora/ldap-rest/issues/792))
 
 ## v2.6.0 (2026-11-25)
 
