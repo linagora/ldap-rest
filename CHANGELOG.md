@@ -8,6 +8,13 @@
   case-insensitively, so a mapping written in another case than the schema
   spelling reads, patches and replaces the same attribute
   ([#771](https://github.com/linagora/ldap-rest/issues/771))
+- Two concurrent writes carrying the same value of an attribute a schema marks
+  `unique` no longer both succeed: the second is refused with a conflict
+  ([#789](https://github.com/linagora/ldap-rest/issues/789))
+- A password policy deleted while an account is assigned to it no longer
+  leaves the account naming a policy that is gone: the delete and the
+  assignment are serialised on one instance
+  ([#792](https://github.com/linagora/ldap-rest/issues/792))
 - On shutdown, the server waits for the change notifications of the writes
   already answered before closing the plugins and the directory, within the
   drain budget, so their side effects are not lost on a restart
