@@ -19,6 +19,10 @@
   leaves the account naming a policy that is gone: the delete and the
   assignment are serialised on one instance
   ([#792](https://github.com/linagora/ldap-rest/issues/792))
+- On shutdown, the server waits for the change notifications of the writes
+  already answered before closing the plugins and the directory, within the
+  drain budget, so their side effects are not lost on a restart
+  ([#791](https://github.com/linagora/ldap-rest/issues/791))
 
 ## v2.6.0 (2026-11-25)
 

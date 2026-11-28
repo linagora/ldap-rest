@@ -273,6 +273,19 @@ describe('HookBus', () => {
       expect(settled).to.equal(true);
       expect(ran).to.deep.equal(['first', 'second']);
     });
+
+    it('waits for detached work without letting its failure escape', async () => {
+      const bus = new HookBus({});
+      let ran = false;
+      const work = (async () => {
+        await Promise.resolve();
+        ran = true;
+        throw new Error('boom');
+      })();
+      bus.track(work);
+      await bus.settled();
+      expect(ran).to.equal(true);
+    });
   });
 
   describe('notifyStrict', () => {
