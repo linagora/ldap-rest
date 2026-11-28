@@ -78,6 +78,7 @@ interface DeleteContext {
   domain: string;
   /** The OIDC ids the account's instance may carry */
   oidcs: string[];
+  ts: number;
 }
 
 /** The Cloudery answered the create with a refusal: no instance accepted */
@@ -139,10 +140,12 @@ export default class ClouderyProvision extends DmPlugin {
   private readonly baseResolver: BaseResolver;
 
   // pre-create hook (has req) → post-create hook (no req). Keyed by the
-  // primary email (unique per user/tenant); userName alone collides across org
-  // branches, which would let one tenant's create overwrite another's context.
+  // entry's DN, which is unique: the mail alone collides across organizations
+  // that share an address, and would let one tenant's create overwrite
+  // another's context.
   private readonly createStash = new Map<string, CreateContext>();
-  // pre-delete hook (entry still exists) → post-delete hook; keyed by id.
+  // pre-delete hook (entry still exists) → post-delete hook; keyed by the
+  // entry's DN for the same reason.
   private readonly deleteStash = new Map<string, DeleteContext>();
 
   constructor(server: DM) {
@@ -232,8 +235,8 @@ export default class ClouderyProvision extends DmPlugin {
       this.captureCreate(args[0], args[1]);
       return args;
     },
-    scimusercreatedone: async (user: ScimUser): Promise<void> => {
-      await this.provision(user);
+    scimusercreatedone: async (user: ScimUser, dn: string): Promise<void> => {
+      await this.provision(user, dn);
     },
     scimuserdelete: async (
       args: [string, ReqWithUser?]
@@ -242,8 +245,8 @@ export default class ClouderyProvision extends DmPlugin {
       await this.captureDelete(args[0], args[1]);
       return args;
     },
-    scimuserdeletedone: async (id: string): Promise<void> => {
-      await this.deprovision(id);
+    scimuserdeletedone: async (id: string, dn: string): Promise<void> => {
+      await this.deprovision(id, dn);
     },
   };
 
@@ -323,7 +326,8 @@ export default class ClouderyProvision extends DmPlugin {
     // would otherwise leak into org_domain / internal_email / slug downstream.
     const cleanEmail = email.trim();
     const role = this.resolveRole(req, userName);
-    this.createStash.set(cleanEmail.toLowerCase(), {
+    const dn = `${this.rdnAttribute}=${escapeDnValue(userName)},${base}`;
+    this.createStash.set(dnKey(dn), {
       orgId: orgId.trim(),
       email: cleanEmail,
       role,
@@ -347,7 +351,7 @@ export default class ClouderyProvision extends DmPlugin {
    * FQDN back and publish user.created. Gated on workflow success so nothing is
    * emitted for an instance that does not exist yet.
    */
-  private async provision(user: ScimUser): Promise<void> {
+  private async provision(user: ScimUser, dn: string): Promise<void> {
     const userName = this.extractId(user);
     this.logger.info({
       plugin: this.name,
@@ -374,7 +378,7 @@ export default class ClouderyProvision extends DmPlugin {
       });
       return;
     }
-    const key = lookupEmail.trim().toLowerCase();
+    const key = dnKey(dn);
     const ctx = this.createStash.get(key);
     if (!ctx) {
       this.logger.info({
@@ -440,7 +444,6 @@ export default class ClouderyProvision extends DmPlugin {
     // OIDC id, and the directory tells them apart. The email is not compared:
     // the account's mail is the one that counts.
     const expectedFqdn = `${slug}.${this.clouderyDomain}`.toLowerCase();
-    const dn = `${this.rdnAttribute}=${escapeDnValue(userName)},${ctx.base}`;
     let existing: ClouderyInstanceSummary | null = null;
     try {
       existing = await this.findInstanceByFqdn(expectedFqdn);
@@ -603,6 +606,7 @@ export default class ClouderyProvision extends DmPlugin {
    * of a numbered form of it.
    */
   private async captureDelete(id: string, req?: ReqWithUser): Promise<void> {
+    this.pruneStash();
     const base = this.baseResolver.userBase(req);
     this.logger.info({
       plugin: this.name,
@@ -705,7 +709,13 @@ export default class ClouderyProvision extends DmPlugin {
       }
       const mail = entry ? firstValue(entry.mail) : undefined;
       const domain = mail ? emailDomain(mail) : '';
-      this.deleteStash.set(id, { dn, fqdn, domain, oidcs });
+      this.deleteStash.set(dnKey(dn), {
+        dn,
+        fqdn,
+        domain,
+        oidcs,
+        ts: Date.now(),
+      });
       this.logger.info({
         plugin: this.name,
         event: 'captureDelete',
@@ -731,13 +741,14 @@ export default class ClouderyProvision extends DmPlugin {
    * An instance another entry holds the address of, or whose OIDC id is not
    * known to be the account's, is left in place and announced to nobody.
    */
-  private async deprovision(id: string): Promise<void> {
+  private async deprovision(id: string, dn: string): Promise<void> {
     this.logger.info({
       plugin: this.name,
       event: 'deprovision',
       id,
     });
-    const ctx = this.deleteStash.get(id);
+    const key = dnKey(dn);
+    const ctx = this.deleteStash.get(key);
     if (!ctx) {
       this.logger.info({
         plugin: this.name,
@@ -748,7 +759,7 @@ export default class ClouderyProvision extends DmPlugin {
       });
       return;
     }
-    this.deleteStash.delete(id);
+    this.deleteStash.delete(key);
 
     const log = {
       plugin: this.name,
@@ -1338,6 +1349,11 @@ export default class ClouderyProvision extends DmPlugin {
     for (const [key, ctx] of this.createStash) {
       if (ctx.ts < cutoff) {
         this.createStash.delete(key);
+      }
+    }
+    for (const [key, ctx] of this.deleteStash) {
+      if (ctx.ts < cutoff) {
+        this.deleteStash.delete(key);
       }
     }
   }

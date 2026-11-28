@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Security
+
+- `core/twake/clouderyProvision` carries the context from a create or delete
+  request hook to its "done" hook by the entry's DN, so a create or a delete
+  in one organization cannot act on another organization's Cloudery instance
+  ([GHSA-2xpw-hwrg-vqxf](https://github.com/linagora/ldap-rest/security/advisories/GHSA-2xpw-hwrg-vqxf))
+
 ### Fixed
 
 - SCIM: a mapping's LDAP attribute names are matched against the directory
