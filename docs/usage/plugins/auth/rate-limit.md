@@ -6,15 +6,15 @@ Prevent brute force attacks by limiting the number of requests per IP address.
 
 ```bash
 --plugin core/auth/rateLimit \
---rate-limit-window 60000 \
+--rate-limit-window-ms 900000 \
 --rate-limit-max 100
 ```
 
 **Environment Variables:**
 
 ```bash
-DM_RATE_LIMIT_WINDOW=60000   # Time window in milliseconds (default: 60000 = 1 minute)
-DM_RATE_LIMIT_MAX=100        # Maximum failed attempts per window (default: 100)
+DM_RATE_LIMIT_WINDOW_MS=900000   # Time window in milliseconds (default: 900000 = 15 minutes)
+DM_RATE_LIMIT_MAX=100            # Maximum failed attempts per window (default: 100)
 ```
 
 ## How It Works
@@ -29,10 +29,10 @@ DM_RATE_LIMIT_MAX=100        # Maximum failed attempts per window (default: 100)
 An attempt reserves a slot when it is admitted. At most `rate_limit_max` minus
 the failures already counted requests are in flight at once per client address.
 A burst of successful requests waits for a slot instead of being refused; up to
-1000 requests wait per address. Beyond that, the client gets a `429` whose error
-is `Too many concurrent requests`. Without `core/auth/trustedProxy`, all clients
-behind a proxy share one address, so the whole service is capped at
-`rate_limit_max` concurrent requests.
+1000 requests wait per address and 10000 across all addresses. Beyond that, the
+client gets a `429` whose error is `Too many concurrent requests`. Without
+`core/auth/trustedProxy`, all clients behind a proxy share one address, so the
+whole service is capped at `rate_limit_max` concurrent requests.
 
 ## Use Cases
 
@@ -40,16 +40,6 @@ behind a proxy share one address, so the whole service is capped at
 - **API Protection**: Prevent abuse of API endpoints
 - **DDoS Mitigation**: Basic protection against flood attacks
 - **Fair Usage**: Ensure equitable API access
-
-## Headers
-
-When rate limiting is active, responses include:
-
-```
-X-RateLimit-Limit: 100
-X-RateLimit-Remaining: 95
-X-RateLimit-Reset: 1698765492
-```
 
 ## Combining with Trusted Proxy
 
