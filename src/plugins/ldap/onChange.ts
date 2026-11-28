@@ -10,10 +10,15 @@ import type { Request } from 'express';
 
 import DmPlugin, { type Role } from '../../abstract/plugin.js';
 import type { Hooks } from '../../hooks.js';
-import type { AttributeValue, SearchResult } from '../../lib/ldapActions.js';
+import type {
+  AttributeValue,
+  ModifyRequest,
+  SearchResult,
+} from '../../lib/ldapActions.js';
 import type { Config } from '../../bin/index.js';
 import type { ChangeContext } from '../../lib/changeContext.js';
 import { currentOperation } from '../../lib/operation.js';
+import { rdnTypes } from '../../lib/utils.js';
 
 export type ChangesToNotify = Record<
   string,
@@ -65,6 +70,44 @@ export function diffEntries(
   return res;
 }
 
+/** The attribute names a modify request touches, in lower case. */
+export function touchedAttributes(changes: ModifyRequest): Set<string> {
+  const touched = new Set<string>();
+  const add = (name: string): void => {
+    touched.add(name.toLowerCase());
+  };
+  for (const name of Object.keys(changes.add || {})) add(name);
+  for (const name of Object.keys(changes.replace || {})) add(name);
+  if (Array.isArray(changes.delete)) {
+    for (const name of changes.delete) add(name);
+  } else {
+    for (const name of Object.keys(changes.delete || {})) add(name);
+  }
+  return touched;
+}
+
+/**
+ * `after` with the attributes the write touched as they were before it, and
+ * the DN the entry had before. A concurrent write's change of an attribute
+ * this one did not touch is left out of the diff, so it is not published
+ * twice.
+ */
+export function ownBefore(
+  before: Entry,
+  after: Entry,
+  touched: Set<string>
+): Entry {
+  const own: Entry = { ...after };
+  for (const key of Object.keys(own)) {
+    if (key !== 'dn' && touched.has(key.toLowerCase())) delete own[key];
+  }
+  for (const key of Object.keys(before)) {
+    if (key !== 'dn' && touched.has(key.toLowerCase())) own[key] = before[key];
+  }
+  own.dn = before.dn ?? own.dn;
+  return own;
+}
+
 const events = {
   mail_attribute: 'onLdapMailChange',
   quota_attribute: 'onLdapQuotaChange',
@@ -88,6 +131,8 @@ class OnLdapChange extends DmPlugin {
   stack: Record<number, Entry> = {};
   pendingDeletions: Map<number, Map<string, Entry>> = new Map();
   pendingRenames: Map<number, { dn: string; entry: Entry }> = new Map();
+  /** Whether the last schema read failed, to warn once */
+  private schemaUnavailable = false;
 
   hooks: Hooks = {
     ldapadddone: async (dn, attributes, context) => {
@@ -123,7 +168,12 @@ class OnLdapChange extends DmPlugin {
         this.logger.warn(`Could not read ${dn} after modification`);
         return;
       }
-      this.publish(dn, before, after, context);
+      const touched = touchedAttributes(changes);
+      // The operational attributes the change events read change on every
+      // write, and a rule may name them as what changed
+      for (const attribute of await this.operationalAttributes())
+        touched.add(attribute);
+      this.publish(dn, ownBefore(before, after, touched), after, context);
     },
 
     ldapmodifyend: op => {
@@ -156,7 +206,17 @@ class OnLdapChange extends DmPlugin {
         this.logger.warn(`Could not read ${newDn} after the rename of ${dn}`);
         return;
       }
-      this.publish(newDn, pending.entry, after, context);
+      const touched = new Set([
+        ...rdnTypes(pending.dn),
+        ...rdnTypes(newDn),
+        ...(await this.operationalAttributes()),
+      ]);
+      this.publish(
+        newDn,
+        ownBefore(pending.entry, after, touched),
+        after,
+        context
+      );
     },
 
     ldaprenameend: op => {
@@ -193,13 +253,42 @@ class OnLdapChange extends DmPlugin {
     },
   };
 
-  async read(dn: string): Promise<Entry | undefined> {
-    const followed = new Set(
-      Object.values(this.server.loadedPlugins).flatMap(
-        p => p.followedOperationalAttributes || []
-      )
+  /**
+   * The operational attributes the loaded plugins ask to read, lowercased.
+   * A plugin may name user attributes too, but only the operational ones need
+   * asking for: `*` already returns the others.
+   */
+  async operationalAttributes(): Promise<Set<string>> {
+    const asked = new Set(
+      Object.values(this.server.loadedPlugins)
+        .flatMap(p => p.followedOperationalAttributes || [])
+        .map(attribute => attribute.toLowerCase())
     );
+    if (asked.size === 0) return asked;
     try {
+      const index = await this.server.ldap.schemaIndex();
+      this.schemaUnavailable = false;
+      return new Set(
+        [...asked].filter(
+          name => index.getAttributeType(name)?.usage !== 'userApplications'
+        )
+      );
+    } catch (err) {
+      // An unreadable schema degrades the server, it does not stop it: ask
+      // for everything as before, and keep publishing the change events.
+      if (!this.schemaUnavailable)
+        this.logger.warn(
+          `The directory schema could not be read (${String(err)}): ` +
+            'change events read every followed attribute'
+        );
+      this.schemaUnavailable = true;
+      return asked;
+    }
+  }
+
+  async read(dn: string): Promise<Entry | undefined> {
+    try {
+      const followed = await this.operationalAttributes();
       // As the server: what changed is read whole for the change events, whoever made the change
       const res = (await this.server.ldap.system.search(
         {
