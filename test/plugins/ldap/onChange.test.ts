@@ -458,18 +458,25 @@ describe('onChange', () => {
 
     it('keeps publishing when the schema cannot be read', async () => {
       const original = dm.ldap.schemaIndex.bind(dm.ldap);
+      let calls = 0;
       dm.ldap.schemaIndex = async () => {
+        calls++;
         throw new Error('schema unavailable');
       };
+      dm.loadedPlugins.follower = {
+        followedOperationalAttributes: ['entryCSN', 'displayName'],
+      } as unknown as DmPlugin;
       try {
         const dn = await addUser('ochschema');
         await dm.ldap.modify(dn, { replace: { mail: ['m@example.com'] } });
         await waitFor(() => ldapChanges.some(([d]) => d === dn));
-        expect(ldapChanges.find(([d]) => d === dn)?.[1]).to.have.property(
-          'mail'
-        );
+        const changes = ldapChanges.find(([d]) => d === dn)?.[1];
+        expect(changes).to.have.property('mail');
+        expect(changes).to.have.property('entryCSN');
+        expect(calls, 'the schema was asked').to.be.greaterThan(0);
       } finally {
         dm.ldap.schemaIndex = original;
+        delete dm.loadedPlugins.follower;
       }
     });
 

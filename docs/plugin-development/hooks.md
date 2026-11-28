@@ -195,6 +195,8 @@ never reaches its "done" hook; its "end" hook fires all the same.
   did not touch, it carries the after value. A subscriber reading
   `before[attribute]` for such an attribute sees the concurrent write's value,
   not the value the entry held before.
+- The operational attributes a plugin follows are always diffed whole: a lock
+  set by one write can show up again in a concurrent write's event.
 
 ## Ordering
 
