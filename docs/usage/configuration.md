@@ -495,10 +495,10 @@ whichever of the two names it selects. A value other than `req.user` or
 
 #### `core/auth/rateLimit`
 
-| CLI                      | Env                       | Default  | Description              |
-| ------------------------ | ------------------------- | -------- | ------------------------ |
-| `--rate-limit-window-ms` | `DM_RATE_LIMIT_WINDOW_MS` | `900000` | Time window (ms, 15 min) |
-| `--rate-limit-max`       | `DM_RATE_LIMIT_MAX`       | `100`    | Max requests per window  |
+| CLI                      | Env                       | Default  | Description                    |
+| ------------------------ | ------------------------- | -------- | ------------------------------ |
+| `--rate-limit-window-ms` | `DM_RATE_LIMIT_WINDOW_MS` | `900000` | Time window (ms, 15 min)       |
+| `--rate-limit-max`       | `DM_RATE_LIMIT_MAX`       | `100`    | Max failed attempts per window |
 
 #### `core/auth/crowdsec`
 

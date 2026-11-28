@@ -4,6 +4,10 @@
 
 ### Security
 
+- `core/auth/rateLimit` counts an attempt when it is admitted rather than when
+  it fails: a parallel burst of failed authentications no longer exceeds the
+  configured limit
+  ([GHSA-chj2-66q7-q7h2](https://github.com/linagora/ldap-rest/security/advisories/GHSA-chj2-66q7-q7h2))
 - `core/twake/clouderyProvision` carries the context from a create or delete
   request hook to its "done" hook by the entry's DN, so a create or a delete
   in one organization cannot act on another organization's Cloudery instance

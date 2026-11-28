@@ -15,13 +15,21 @@ class TestAuthPlugin extends AuthBase {
   // Set in api(): registering the plugin is what reads its hooks
   hooks: Hooks = {};
 
+  // An authentication round trip takes time; delaying the answer lets parallel
+  // attempts be in flight together, as they are against a real authenticator.
+  delayMs = 0;
+
   authMethod(req: DmRequest, res: Response, next: () => void): void {
-    const token = req.headers.authorization?.replace('Bearer ', '');
-    if (token === 'valid-token') {
-      next();
-    } else {
-      res.status(401).json({ error: 'Unauthorized' });
-    }
+    const answer = (): void => {
+      const token = req.headers.authorization?.replace('Bearer ', '');
+      if (token === 'valid-token') {
+        next();
+      } else {
+        res.status(401).json({ error: 'Unauthorized' });
+      }
+    };
+    if (this.delayMs > 0) setTimeout(answer, this.delayMs);
+    else answer();
   }
 
   api(app: Express): void {
@@ -47,6 +55,7 @@ class TestAuthPlugin extends AuthBase {
 describe('Rate Limit Plugin', () => {
   let dm: DM;
   let app: Express;
+  let auth: TestAuthPlugin;
 
   beforeEach(async () => {
     process.env.DM_RATE_LIMIT_WINDOW_MS = '60000'; // 1 minute
@@ -58,11 +67,11 @@ describe('Rate Limit Plugin', () => {
 
     const trustedProxy = new TrustedProxy(dm);
     const rateLimit = new RateLimit(dm);
-    const testAuth = new TestAuthPlugin(dm);
+    auth = new TestAuthPlugin(dm);
 
     await dm.registerPlugin('trustedProxy', trustedProxy);
     await dm.registerPlugin('rateLimit', rateLimit);
-    await dm.registerPlugin('testAuth', testAuth);
+    await dm.registerPlugin('testAuth', auth);
 
     app = dm.app;
   });
@@ -195,6 +204,32 @@ describe('Rate Limit Plugin', () => {
     expect(validResponse.status).to.equal(429);
     expect(validResponse.body.error).to.include(
       'Too many authentication attempts'
+    );
+  });
+
+  it('admits at most the limit of parallel failed attempts', async () => {
+    auth.delayMs = 20;
+    const responses = await Promise.all(
+      Array.from({ length: 12 }, () =>
+        request(app)
+          .get('/api/test')
+          .set('Authorization', 'Bearer invalid-token')
+      )
+    );
+    const reached = responses.filter(r => r.status === 401).length;
+    expect(reached, 'attempts that reached the authenticator').to.be.at.most(5);
+    expect(responses.filter(r => r.status === 429).length).to.be.at.least(7);
+  });
+
+  it('lets a burst of successful requests through', async () => {
+    auth.delayMs = 20;
+    const responses = await Promise.all(
+      Array.from({ length: 12 }, () =>
+        request(app).get('/api/test').set('Authorization', 'Bearer valid-token')
+      )
+    );
+    expect(responses.map(r => r.status)).to.deep.equal(
+      Array.from({ length: 12 }, () => 200)
     );
   });
 });

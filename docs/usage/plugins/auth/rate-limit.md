@@ -6,23 +6,33 @@ Prevent brute force attacks by limiting the number of requests per IP address.
 
 ```bash
 --plugin core/auth/rateLimit \
---rate-limit-window 60000 \
+--rate-limit-window-ms 900000 \
 --rate-limit-max 100
 ```
 
 **Environment Variables:**
 
 ```bash
-DM_RATE_LIMIT_WINDOW=60000   # Time window in milliseconds (default: 60000 = 1 minute)
-DM_RATE_LIMIT_MAX=100        # Maximum requests per window (default: 100)
+DM_RATE_LIMIT_WINDOW_MS=900000   # Time window in milliseconds (default: 900000 = 15 minutes)
+DM_RATE_LIMIT_MAX=100            # Maximum failed attempts per window (default: 100)
 ```
 
 ## How It Works
 
-1. Tracks request count per IP address
-2. Uses sliding window algorithm
-3. Returns `429 Too Many Requests` when limit exceeded
-4. Automatically respects `X-Forwarded-For` when behind trusted proxy
+1. Tracks failed authentication attempts per client address
+2. Reserves a slot when an attempt is admitted, so a parallel burst cannot
+   exceed the limit before the first answer is counted
+3. Uses a fixed window: the counter resets after the configured window
+4. Returns `429 Too Many Requests` when the failed attempts reach the limit
+5. Automatically respects `X-Forwarded-For` when behind trusted proxy
+
+An attempt reserves a slot when it is admitted. At most `rate_limit_max` minus
+the failures already counted requests are in flight at once per client address.
+A burst of successful requests waits for a slot instead of being refused; up to
+1000 requests wait per address and 10000 across all addresses. Beyond that, the
+client gets a `429` whose error is `Too many concurrent requests`. Without
+`core/auth/trustedProxy`, all clients behind a proxy share one address, so the
+whole service is capped at `rate_limit_max` concurrent requests.
 
 ## Use Cases
 
@@ -30,16 +40,6 @@ DM_RATE_LIMIT_MAX=100        # Maximum requests per window (default: 100)
 - **API Protection**: Prevent abuse of API endpoints
 - **DDoS Mitigation**: Basic protection against flood attacks
 - **Fair Usage**: Ensure equitable API access
-
-## Headers
-
-When rate limiting is active, responses include:
-
-```
-X-RateLimit-Limit: 100
-X-RateLimit-Remaining: 95
-X-RateLimit-Reset: 1698765492
-```
 
 ## Combining with Trusted Proxy
 
@@ -74,3 +74,7 @@ necessary for the proxy to overwrite the header: appending
 - Consider different limits for different endpoints
 - Monitor for legitimate users hitting limits
 - Combine with CrowdSec for IP reputation
+- The limit counts attempts when they are admitted, not when they fail: a
+  parallel burst cannot exceed `rate_limit_max` while the answers are still in
+  flight. A burst of successful requests waits for a free slot instead of being
+  refused.

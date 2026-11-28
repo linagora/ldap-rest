@@ -29,11 +29,20 @@ export default class RateLimit extends DmPlugin {
   name = 'rateLimit';
   roles: Role[] = ['protect'] as const;
   private store: Map<string, RateLimitEntry> = new Map();
+  /** Attempts admitted but not answered yet, per address. */
+  private inFlight: Map<string, number> = new Map();
+  /** Requests waiting for an in-flight attempt to free a slot, per address. */
+  private waiters: Map<string, (() => void)[]> = new Map();
+  private waiterCount = 0;
   private windowMs: number;
   private maxRequests: number;
   private lastSweep = 0;
   /** Distinct addresses remembered at once, so a rotating header cannot grow the map. */
   private static readonly MAX_CLIENTS = 10000;
+  /** Waiters kept per address, so a flood cannot grow the queue without bound. */
+  private static readonly MAX_WAITERS_PER_CLIENT = 1000;
+  /** Waiters kept across all addresses. */
+  private static readonly MAX_WAITERS = 10000;
 
   constructor(...args: ConstructorParameters<typeof DmPlugin>) {
     super(...args);
@@ -61,52 +70,149 @@ export default class RateLimit extends DmPlugin {
     // Middleware to check rate limits and track failed authentications
     app.use((req: Request, res: Response, next: NextFunction) => {
       const ip = this.getClientIp(req);
+      void this.admit(ip, res)
+        .then(admitted => {
+          if (!admitted) {
+            this.refuse(res, ip);
+            return;
+          }
+          // An attempt is counted as a failure when its answer says so; until
+          // then its slot stays reserved so a parallel burst cannot pass the
+          // check before the first answer is counted.
+          res.on('finish', () => {
+            if (res.statusCode === 401 || res.statusCode === 403)
+              this.recordFailure(ip);
+          });
+          res.once('close', () => this.release(ip));
+          next();
+        })
+        .catch((err: unknown) => next(err));
+    });
+  }
+
+  /**
+   * Reserve a slot for an attempt, waiting while the limit is full of
+   * unanswered attempts. A refusal is only final when the failures already
+   * counted reach the limit: a burst of successful requests waits instead of
+   * being refused.
+   */
+  private async admit(ip: string, res: Response): Promise<boolean> {
+    for (;;) {
       const now = Date.now();
       this.prune(now);
-
-      // Check if IP is rate limited
-      const currentEntry = this.store.get(ip);
-      if (
-        currentEntry &&
-        currentEntry.count >= this.maxRequests &&
-        now <= currentEntry.resetTime
-      ) {
-        this.logger.warn(
-          `Rate limiting ${ip}: ${currentEntry.count}/${this.maxRequests} failed attempts`
-        );
-        return res.status(429).json({
-          error: 'Too many authentication attempts, please try again later',
-          retryAfter: Math.ceil((currentEntry.resetTime - now) / 1000),
-        });
+      const entry = this.store.get(ip);
+      const failed = entry && now <= entry.resetTime ? entry.count : 0;
+      if (failed >= this.maxRequests) {
+        this.wakeNext(ip);
+        return false;
       }
-
-      // Track failed auth attempts using the 'finish' event
-      res.on('finish', () => {
-        if (res.statusCode === 401 || res.statusCode === 403) {
-          const entry = this.store.get(ip);
-          const now = Date.now();
-
-          if (!entry || now > entry.resetTime) {
-            // Restarting a counter moves it to the end of the eviction order
-            if (entry) this.store.delete(ip);
-            this.prune(now);
-            if (this.store.size >= RateLimit.MAX_CLIENTS) this.evictOldest();
-            this.store.set(ip, {
-              count: 1,
-              resetTime: now + this.windowMs,
-            });
-          } else {
-            // Increment existing entry
-            entry.count++;
-          }
-
-          this.logger.debug(
-            `Failed auth from ${ip}: ${this.store.get(ip)?.count}/${this.maxRequests}`
-          );
+      const busy = this.inFlight.get(ip) ?? 0;
+      if (failed + busy < this.maxRequests) {
+        if (res.destroyed || res.writableEnded) {
+          this.wakeNext(ip);
+          return false;
         }
-      });
+        this.inFlight.set(ip, busy + 1);
+        return true;
+      }
+      if (!(await this.waitForSlot(ip, res))) return false;
+    }
+  }
 
-      next();
+  /** Wait for a freed slot; false when the client leaves or the queue is full. */
+  private waitForSlot(ip: string, res: Response): Promise<boolean> {
+    if (res.destroyed || res.writableEnded) return Promise.resolve(false);
+    const queue = this.waiters.get(ip);
+    if (
+      (queue?.length ?? 0) >= RateLimit.MAX_WAITERS_PER_CLIENT ||
+      this.waiterCount >= RateLimit.MAX_WAITERS
+    )
+      return Promise.resolve(false);
+    return new Promise<boolean>(resolve => {
+      let settled = false;
+      const waiter = (): void => {
+        if (settled) return;
+        settled = true;
+        this.waiterCount--;
+        res.off('close', onClose);
+        resolve(true);
+      };
+      const onClose = (): void => {
+        if (settled) return;
+        settled = true;
+        this.waiterCount--;
+        const list = this.waiters.get(ip);
+        if (list) {
+          const index = list.indexOf(waiter);
+          if (index >= 0) list.splice(index, 1);
+          if (list.length === 0) this.waiters.delete(ip);
+        }
+        resolve(false);
+      };
+      const list = queue ?? [];
+      list.push(waiter);
+      this.waiters.set(ip, list);
+      this.waiterCount++;
+      res.once('close', onClose);
+    });
+  }
+
+  /** Free the slot of an answered attempt and hand it to the next waiter. */
+  private release(ip: string): void {
+    const busy = (this.inFlight.get(ip) ?? 1) - 1;
+    if (busy > 0) this.inFlight.set(ip, busy);
+    else this.inFlight.delete(ip);
+    this.wakeNext(ip);
+  }
+
+  /** Wake one waiter, which either takes the free slot or passes it on. */
+  private wakeNext(ip: string): void {
+    const queue = this.waiters.get(ip);
+    if (!queue || queue.length === 0) return;
+    const waiter = queue.shift()!;
+    if (queue.length === 0) this.waiters.delete(ip);
+    waiter();
+  }
+
+  private recordFailure(ip: string): void {
+    const entry = this.store.get(ip);
+    const now = Date.now();
+    if (!entry || now > entry.resetTime) {
+      // Restarting a counter moves it to the end of the eviction order
+      if (entry) this.store.delete(ip);
+      this.prune(now);
+      if (this.store.size >= RateLimit.MAX_CLIENTS) this.evictOldest();
+      this.store.set(ip, { count: 1, resetTime: now + this.windowMs });
+    } else {
+      // Increment existing entry
+      entry.count++;
+    }
+
+    this.logger.debug(
+      `Failed auth from ${ip}: ${this.store.get(ip)?.count}/${this.maxRequests}`
+    );
+  }
+
+  private refuse(res: Response, ip: string): void {
+    if (res.destroyed || res.writableEnded) return;
+    const now = Date.now();
+    const entry = this.store.get(ip);
+    if (entry && now <= entry.resetTime && entry.count >= this.maxRequests) {
+      this.logger.warn(
+        `Rate limiting ${ip}: ${entry.count}/${this.maxRequests} failed attempts`
+      );
+      res.status(429).json({
+        error: 'Too many authentication attempts, please try again later',
+        retryAfter: Math.max(1, Math.ceil((entry.resetTime - now) / 1000)),
+      });
+      return;
+    }
+    this.logger.warn(
+      `Rate limiting ${ip}: too many requests in flight (${this.maxRequests} admitted)`
+    );
+    res.status(429).json({
+      error: 'Too many concurrent requests, please try again later',
+      retryAfter: 1,
     });
   }
 
