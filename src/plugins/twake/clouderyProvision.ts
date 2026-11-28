@@ -255,6 +255,7 @@ export default class ClouderyProvision extends DmPlugin {
     this.pruneStash();
     const userName = this.extractId(user);
     const base = this.baseResolver.userBase(req);
+    const knownDn = userName ? this.dnOf(userName, base) : undefined;
     this.logger.info({
       plugin: this.name,
       event: 'captureCreate',
@@ -264,6 +265,7 @@ export default class ClouderyProvision extends DmPlugin {
       hasUserBranch: Boolean(this.userBranch),
     });
     if (!this.managerUrl || !this.userBranch) {
+      if (knownDn) this.createStash.delete(dnKey(knownDn));
       this.logger.info({
         plugin: this.name,
         event: 'captureCreate',
@@ -285,7 +287,9 @@ export default class ClouderyProvision extends DmPlugin {
       return;
     }
 
+    const dn = this.dnOf(userName, base);
     if (!this.isAtOrUnder(base, this.userBranch)) {
+      this.createStash.delete(dnKey(dn));
       this.logger.info({
         plugin: this.name,
         event: 'captureCreate',
@@ -299,6 +303,7 @@ export default class ClouderyProvision extends DmPlugin {
 
     const orgId = this.readHeader(req, this.orgIdHeader);
     if (!orgId) {
+      this.createStash.delete(dnKey(dn));
       this.logger.warn({
         plugin: this.name,
         event: 'captureCreate',
@@ -312,6 +317,7 @@ export default class ClouderyProvision extends DmPlugin {
     // the body; the core maps it to `mail`.
     const email = this.extractPrimaryEmail(user);
     if (!email) {
+      this.createStash.delete(dnKey(dn));
       this.logger.warn({
         plugin: this.name,
         event: 'captureCreate',
@@ -326,7 +332,6 @@ export default class ClouderyProvision extends DmPlugin {
     // would otherwise leak into org_domain / internal_email / slug downstream.
     const cleanEmail = email.trim();
     const role = this.resolveRole(req, userName);
-    const dn = `${this.rdnAttribute}=${escapeDnValue(userName)},${base}`;
     this.createStash.set(dnKey(dn), {
       orgId: orgId.trim(),
       email: cleanEmail,
@@ -608,6 +613,7 @@ export default class ClouderyProvision extends DmPlugin {
   private async captureDelete(id: string, req?: ReqWithUser): Promise<void> {
     this.pruneStash();
     const base = this.baseResolver.userBase(req);
+    const dn = this.dnOf(id, base);
     this.logger.info({
       plugin: this.name,
       event: 'captureDelete',
@@ -617,6 +623,7 @@ export default class ClouderyProvision extends DmPlugin {
       hasUserBranch: Boolean(this.userBranch),
     });
     if (!this.managerUrl || !this.userBranch) {
+      this.deleteStash.delete(dnKey(dn));
       this.logger.info({
         plugin: this.name,
         event: 'captureDelete',
@@ -628,6 +635,7 @@ export default class ClouderyProvision extends DmPlugin {
       return;
     }
     if (!this.isAtOrUnder(base, this.userBranch)) {
+      this.deleteStash.delete(dnKey(dn));
       this.logger.info({
         plugin: this.name,
         event: 'captureDelete',
@@ -639,7 +647,6 @@ export default class ClouderyProvision extends DmPlugin {
       return;
     }
 
-    const dn = `${this.rdnAttribute}=${escapeDnValue(id)},${base}`;
     try {
       this.logger.info({
         plugin: this.name,
@@ -661,6 +668,7 @@ export default class ClouderyProvision extends DmPlugin {
       const stored = entry ? firstValue(entry[this.fqdnAttribute]) : undefined;
       const fqdn = stored ? extractFqdn(stored) : undefined;
       if (!fqdn) {
+        this.deleteStash.delete(dnKey(dn));
         this.logger.info({
           plugin: this.name,
           event: 'captureDelete',
@@ -679,6 +687,7 @@ export default class ClouderyProvision extends DmPlugin {
         entry ? firstValue(entry[this.orgIdAttribute])?.trim() : undefined,
       ].filter((orgId): orgId is string => Boolean(orgId));
       if (orgIds.length === 0) {
+        this.deleteStash.delete(dnKey(dn));
         this.logger.warn({
           plugin: this.name,
           event: 'captureDelete',
@@ -695,6 +704,7 @@ export default class ClouderyProvision extends DmPlugin {
         ...new Set(orgIds.flatMap(orgId => this.ownOidcs(id, orgId, fqdn))),
       ];
       if (oidcs.length === 0) {
+        this.deleteStash.delete(dnKey(dn));
         this.logger.warn({
           plugin: this.name,
           event: 'captureDelete',
@@ -726,6 +736,7 @@ export default class ClouderyProvision extends DmPlugin {
         result: 'stashed',
       });
     } catch (err) {
+      this.deleteStash.delete(dnKey(dn));
       this.logger.warn({
         plugin: this.name,
         event: 'captureDelete',
@@ -746,6 +757,7 @@ export default class ClouderyProvision extends DmPlugin {
       plugin: this.name,
       event: 'deprovision',
       id,
+      dn,
     });
     const key = dnKey(dn);
     const ctx = this.deleteStash.get(key);
@@ -1342,6 +1354,10 @@ export default class ClouderyProvision extends DmPlugin {
       dn.trim().toLowerCase() === parent.trim().toLowerCase() ||
       isChildOf(dn, parent)
     );
+  }
+
+  private dnOf(id: string, base: string): string {
+    return `${this.rdnAttribute}=${escapeDnValue(id)},${base}`;
   }
 
   private pruneStash(): void {
