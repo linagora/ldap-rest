@@ -197,4 +197,28 @@ describe('Rate Limit Plugin', () => {
       'Too many authentication attempts'
     );
   });
+
+  it('admits at most the limit of parallel failed attempts', async () => {
+    const responses = await Promise.all(
+      Array.from({ length: 12 }, () =>
+        request(app)
+          .get('/api/test')
+          .set('Authorization', 'Bearer invalid-token')
+      )
+    );
+    const reached = responses.filter(r => r.status === 401).length;
+    expect(reached, 'attempts that reached the authenticator').to.be.at.most(5);
+    expect(responses.filter(r => r.status === 429).length).to.be.at.least(7);
+  });
+
+  it('lets a burst of successful requests through', async () => {
+    const responses = await Promise.all(
+      Array.from({ length: 12 }, () =>
+        request(app).get('/api/test').set('Authorization', 'Bearer valid-token')
+      )
+    );
+    expect(responses.map(r => r.status)).to.deep.equal(
+      Array.from({ length: 12 }, () => 200)
+    );
+  });
 });

@@ -19,10 +19,12 @@ DM_RATE_LIMIT_MAX=100        # Maximum requests per window (default: 100)
 
 ## How It Works
 
-1. Tracks request count per IP address
-2. Uses sliding window algorithm
-3. Returns `429 Too Many Requests` when limit exceeded
-4. Automatically respects `X-Forwarded-For` when behind trusted proxy
+1. Tracks failed authentication attempts per client address
+2. Reserves a slot when an attempt is admitted, so a parallel burst cannot
+   exceed the limit before the first answer is counted
+3. Uses a fixed window: the counter resets after the configured window
+4. Returns `429 Too Many Requests` when the failed attempts reach the limit
+5. Automatically respects `X-Forwarded-For` when behind trusted proxy
 
 ## Use Cases
 
@@ -74,3 +76,7 @@ necessary for the proxy to overwrite the header: appending
 - Consider different limits for different endpoints
 - Monitor for legitimate users hitting limits
 - Combine with CrowdSec for IP reputation
+- The limit counts attempts when they are admitted, not when they fail: a
+  parallel burst cannot exceed `rate_limit_max` while the answers are still in
+  flight. A burst of successful requests waits for a free slot instead of being
+  refused.
