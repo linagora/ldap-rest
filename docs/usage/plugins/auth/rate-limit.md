@@ -14,7 +14,7 @@ Prevent brute force attacks by limiting the number of requests per IP address.
 
 ```bash
 DM_RATE_LIMIT_WINDOW=60000   # Time window in milliseconds (default: 60000 = 1 minute)
-DM_RATE_LIMIT_MAX=100        # Maximum requests per window (default: 100)
+DM_RATE_LIMIT_MAX=100        # Maximum failed attempts per window (default: 100)
 ```
 
 ## How It Works
@@ -25,6 +25,14 @@ DM_RATE_LIMIT_MAX=100        # Maximum requests per window (default: 100)
 3. Uses a fixed window: the counter resets after the configured window
 4. Returns `429 Too Many Requests` when the failed attempts reach the limit
 5. Automatically respects `X-Forwarded-For` when behind trusted proxy
+
+An attempt reserves a slot when it is admitted. At most `rate_limit_max` minus
+the failures already counted requests are in flight at once per client address.
+A burst of successful requests waits for a slot instead of being refused; up to
+1000 requests wait per address. Beyond that, the client gets a `429` whose error
+is `Too many concurrent requests`. Without `core/auth/trustedProxy`, all clients
+behind a proxy share one address, so the whole service is capped at
+`rate_limit_max` concurrent requests.
 
 ## Use Cases
 

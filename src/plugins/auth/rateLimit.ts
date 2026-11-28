@@ -41,6 +41,8 @@ export default class RateLimit extends DmPlugin {
   private static readonly MAX_CLIENTS = 10000;
   /** Waiters kept per address, so a flood cannot grow the queue without bound. */
   private static readonly MAX_WAITERS_PER_CLIENT = 1000;
+  /** Waiters kept across all addresses. */
+  private static readonly MAX_WAITERS = 10000;
 
   constructor(...args: ConstructorParameters<typeof DmPlugin>) {
     super(...args);
@@ -123,7 +125,7 @@ export default class RateLimit extends DmPlugin {
     const queue = this.waiters.get(ip);
     if (
       (queue?.length ?? 0) >= RateLimit.MAX_WAITERS_PER_CLIENT ||
-      this.waiterCount >= RateLimit.MAX_CLIENTS
+      this.waiterCount >= RateLimit.MAX_WAITERS
     )
       return Promise.resolve(false);
     return new Promise<boolean>(resolve => {
@@ -195,21 +197,22 @@ export default class RateLimit extends DmPlugin {
     if (res.destroyed || res.writableEnded) return;
     const now = Date.now();
     const entry = this.store.get(ip);
-    const failed = entry && now <= entry.resetTime ? entry.count : 0;
-    if (failed >= this.maxRequests) {
+    if (entry && now <= entry.resetTime && entry.count >= this.maxRequests) {
       this.logger.warn(
-        `Rate limiting ${ip}: ${failed}/${this.maxRequests} failed attempts`
+        `Rate limiting ${ip}: ${entry.count}/${this.maxRequests} failed attempts`
       );
-    } else {
-      this.logger.warn(
-        `Rate limiting ${ip}: too many requests in flight (${this.maxRequests} admitted)`
-      );
+      res.status(429).json({
+        error: 'Too many authentication attempts, please try again later',
+        retryAfter: Math.max(1, Math.ceil((entry.resetTime - now) / 1000)),
+      });
+      return;
     }
+    this.logger.warn(
+      `Rate limiting ${ip}: too many requests in flight (${this.maxRequests} admitted)`
+    );
     res.status(429).json({
-      error: 'Too many authentication attempts, please try again later',
-      retryAfter: entry
-        ? Math.max(1, Math.ceil((entry.resetTime - now) / 1000))
-        : 1,
+      error: 'Too many concurrent requests, please try again later',
+      retryAfter: 1,
     });
   }
 
