@@ -358,7 +358,7 @@ export class ScimUsers {
     }
 
     const created = await this.getByDn(req, dn, rdn);
-    this.hookBus.notify('scimusercreatedone', created);
+    this.hookBus.notify('scimusercreatedone', created, dn);
     return created;
   }
 
@@ -586,7 +586,7 @@ export class ScimUsers {
     const [finalId] = await this.hookBus.chain('scimuserdelete', [id, req]);
     const dn = await this.dnForId(finalId, req);
     await this.ldap.forRequest(req).delete(dn);
-    this.hookBus.notify('scimuserdeletedone', finalId);
+    this.hookBus.notify('scimuserdeletedone', finalId, dn);
   }
 
   /**
