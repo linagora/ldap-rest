@@ -239,6 +239,12 @@ says why, and no `domain.user.deleted` is published for it:
 - `oidc_unknown`: the Cloudery's answer gives no OIDC id for the instance.
 - `oidc_mismatch`: the instance's OIDC id is another account's.
 
+The pre-delete context is carried to the post-delete hook by the entry's DN,
+so two deletes of the same id in different organizations each tear down their
+own instance. A context whose delete never reaches the post-delete hook is
+dropped after five minutes. The create context is carried the same way, by the
+DN of the entry being created.
+
 The instance's email is not changed to the account's `mail`;
 [`core/twake/drive`](drive.md) sends it to cozy-stack when the `mail`
 changes.

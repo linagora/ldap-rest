@@ -3,6 +3,8 @@ import { expect } from 'chai';
 
 import { DM } from '../../../src/bin';
 import ClouderyProvision from '../../../src/plugins/twake/clouderyProvision';
+import { BaseResolver } from '../../../src/plugins/scim/baseResolver';
+import { escapeDnValue } from '../../../src/lib/utils';
 import type { ScimUser } from '../../../src/plugins/scim/types';
 
 const CLOUDERY = 'http://cloudery.test';
@@ -140,6 +142,16 @@ describe('ClouderyProvision plugin', () => {
 
   afterEach(() => nock.cleanAll());
 
+  // The DN the core hands to the "done" hook: the same base resolution and
+  // RDN the pre-hook stashes under.
+  function dnFor(user: ScimUser, req: unknown): string {
+    const base = new BaseResolver(dm.config).userBase(
+      req as Parameters<BaseResolver['userBase']>[0]
+    );
+    const userName = user.userName ?? user.id ?? '';
+    return `uid=${escapeDnValue(userName)},${base}`;
+  }
+
   // Drive a full create: awaited pre-hook then the (normally fire-and-forget)
   // done hook, both awaited here so assertions see the finished work.
   async function create(user: ScimUser, req: unknown): Promise<void> {
@@ -148,9 +160,10 @@ describe('ClouderyProvision plugin', () => {
     ) => Promise<unknown>;
     await pre([user, req]);
     const done = plugin.hooks?.scimusercreatedone as (
-      u: ScimUser
+      u: ScimUser,
+      dn: string
     ) => Promise<void>;
-    await done(user);
+    await done(user, dnFor(user, req));
   }
 
   async function remove(id: string, req: unknown): Promise<void> {
@@ -160,9 +173,16 @@ describe('ClouderyProvision plugin', () => {
     // The core deletes the id the hook returns, not the raw one.
     const [finalId] = await pre([id, req]);
     const done = plugin.hooks?.scimuserdeletedone as (
-      i: string
+      i: string,
+      dn: string
     ) => Promise<void>;
-    await done(finalId as string);
+    const base = new BaseResolver(dm.config).userBase(
+      req as Parameters<BaseResolver['userBase']>[0]
+    );
+    await done(
+      finalId as string,
+      `uid=${escapeDnValue(finalId as string)},${base}`
+    );
   }
 
   const user: ScimUser = {
@@ -238,6 +258,56 @@ describe('ClouderyProvision plugin', () => {
         internalEmail: 'john.doe@acme.com',
         mobile: '+33600000000',
       });
+    });
+
+    it('keeps the context of two creates of one address in two organizations apart', async () => {
+      const baseA = `ou=users,ou=a,${B2B_BRANCH}`;
+      const baseB = `ou=users,ou=b,${B2B_BRANCH}`;
+      const dnA = `uid=john.doe,${baseA}`;
+      const dnB = `uid=john.doe,${baseB}`;
+
+      const pre = plugin.hooks?.scimusercreate as unknown as (
+        a: [ScimUser, unknown]
+      ) => [ScimUser, unknown];
+      pre([{ ...user }, makeReq('acme123', baseA)]);
+      pre([{ ...user }, makeReq('beta123', baseB)]);
+
+      const done = plugin.hooks?.scimusercreatedone as (
+        u: ScimUser,
+        dn: string
+      ) => Promise<void>;
+
+      const scope = nock(CLOUDERY)
+        .post('/api/v1/instances')
+        .reply(200, {
+          id: 'inst-a',
+          fqdn: 'johndoeacme123.twake.app',
+          workflow: 'wf-a',
+        })
+        .get('/api/v1/workflows/wf-a')
+        .reply(200, { status: 'succeeded' })
+        .post('/api/v1/instances')
+        .reply(200, {
+          id: 'inst-b',
+          fqdn: 'johndoebeta123.twake.app',
+          workflow: 'wf-b',
+        })
+        .get('/api/v1/workflows/wf-b')
+        .reply(200, { status: 'succeeded' });
+
+      await done({ ...user }, dnA);
+      await done({ ...user }, dnB);
+
+      expect(scope.isDone(), 'both instances created').to.equal(true);
+      expect(ldap.modifyCalls.map(c => c.dn)).to.have.members([dnA, dnB]);
+      expect(
+        ldap.modifyCalls.map(
+          c => (c.changes.replace as Record<string, unknown>).twakeWorkspaceUrl
+        )
+      ).to.have.members([
+        'johndoeacme123.twake.app',
+        'johndoebeta123.twake.app',
+      ]);
     });
 
     it('lowercases an uppercase userName for the uid, slug, cn and twakeId', async () => {
@@ -578,9 +648,10 @@ describe('ClouderyProvision plugin', () => {
       ) => Promise<unknown>;
       await pre([user, makeReq('acme123')]);
       const done = p.hooks?.scimusercreatedone as (
-        u: ScimUser
+        u: ScimUser,
+        dn: string
       ) => Promise<void>;
-      await done(user);
+      await done(user, dnFor(user, makeReq('acme123')));
 
       expect(scope.isDone()).to.equal(true);
       const changes = ldap.modifyCalls[0].changes as {
@@ -670,9 +741,10 @@ describe('ClouderyProvision plugin', () => {
       ) => Promise<unknown>;
       await pre([user, makeReq('acme123')]);
       const done = p.hooks?.scimusercreatedone as (
-        u: ScimUser
+        u: ScimUser,
+        dn: string
       ) => Promise<void>;
-      await done(user);
+      await done(user, dnFor(user, makeReq('acme123')));
 
       const changes = ldap.modifyCalls[0].changes as {
         replace: Record<string, unknown>;
@@ -743,9 +815,10 @@ describe('ClouderyProvision plugin', () => {
       ) => Promise<unknown>;
       await pre([user, makeReq('acme123')]);
       const done = p.hooks?.scimusercreatedone as (
-        u: ScimUser
+        u: ScimUser,
+        dn: string
       ) => Promise<void>;
-      await done(user);
+      await done(user, dnFor(user, makeReq('acme123')));
 
       expect(rabbit.calls).to.have.length(1);
       expect(rabbit.calls[0].exchange).to.equal('auth');
@@ -760,9 +833,10 @@ describe('ClouderyProvision plugin', () => {
       ) => Promise<unknown>;
       await pre([user, makeReq('acme123')]);
       const done = p.hooks?.scimusercreatedone as (
-        u: ScimUser
+        u: ScimUser,
+        dn: string
       ) => Promise<void>;
-      await done(user);
+      await done(user, dnFor(user, makeReq('acme123')));
       // No HTTP intercept registered → a call would throw; none happens.
       expect(rabbit.calls).to.have.length(0);
       expect(ldap.modifyCalls).to.have.length(0);
@@ -928,6 +1002,58 @@ describe('ClouderyProvision plugin', () => {
         workplaceFqdn: 'johndoeacme123.twake.app',
         domain: 'acme.com',
       });
+    });
+
+    it('keeps the context of two deletes of one id in two organizations apart', async () => {
+      const baseA = `ou=users,ou=a,${B2B_BRANCH}`;
+      const baseB = `ou=users,ou=b,${B2B_BRANCH}`;
+      const dnA = `uid=john.doe,${baseA}`;
+      const dnB = `uid=john.doe,${baseB}`;
+      ldap.entries[dnA] = {
+        twakeWorkspaceUrl: 'johndoeacme123.twake.app',
+        mail: 'john.doe@acme.com',
+        twakeOrganizationId: 'acme123',
+      };
+      ldap.entries[dnB] = {
+        twakeWorkspaceUrl: 'johndoebeta123.twake.app',
+        mail: 'john.doe@beta.com',
+        twakeOrganizationId: 'beta123',
+      };
+      ldap.holders = [];
+
+      const pre = plugin.hooks?.scimuserdelete as unknown as (
+        a: [string, unknown]
+      ) => Promise<[string, unknown]>;
+      await pre(['john.doe', makeReq('acme123', baseA)]);
+      await pre(['john.doe', makeReq('beta123', baseB)]);
+
+      const done = plugin.hooks?.scimuserdeletedone as (
+        id: string,
+        dn: string
+      ) => Promise<void>;
+
+      const scope = nock(CLOUDERY)
+        .get('/api/v2/instances')
+        .query(q => q.fqdn === 'johndoeacme123.twake.app')
+        .reply(200, { items: [{ _id: 'uuid-a', oidc: 'johndoeacme123' }] })
+        .delete('/api/v1/instances/uuid-a')
+        .query(q => q.user_request === 'true')
+        .reply(200, { workflow: 'wf-a' })
+        .get('/api/v2/instances')
+        .query(q => q.fqdn === 'johndoebeta123.twake.app')
+        .reply(200, { items: [{ _id: 'uuid-b', oidc: 'johndoebeta123' }] })
+        .delete('/api/v1/instances/uuid-b')
+        .query(q => q.user_request === 'true')
+        .reply(200, { workflow: 'wf-b' });
+
+      await done('john.doe', dnA);
+      await done('john.doe', dnB);
+
+      expect(scope.isDone(), 'both instances deleted').to.equal(true);
+      expect(rabbit.calls.map(c => c.message.workplaceFqdn)).to.have.members([
+        'johndoeacme123.twake.app',
+        'johndoebeta123.twake.app',
+      ]);
     });
 
     it('deletes the instance and publishes nothing when the routing key is empty', async () => {

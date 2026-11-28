@@ -803,12 +803,10 @@ export interface Hooks {
     // (undocumented)
     scimgroupupdatedone?: VoidHook<[string, ScimGroup]>;
     scimusercreate?: ChainedHook<[ScimUser, Request_2?]>;
-    // (undocumented)
-    scimusercreatedone?: VoidHook<[ScimUser]>;
+    scimusercreatedone?: VoidHook<[ScimUser, string]>;
     // (undocumented)
     scimuserdelete?: ChainedHook<[string, Request_2?]>;
-    // (undocumented)
-    scimuserdeletedone?: VoidHook<[string]>;
+    scimuserdeletedone?: VoidHook<[string, string]>;
     // (undocumented)
     scimuserupdate?: ChainedHook<[string, ScimUser, Request_2?]>;
     // (undocumented)

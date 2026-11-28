@@ -285,11 +285,13 @@ export interface Hooks {
    * always there: a group is created through the API.
    */
   scimusercreate?: ChainedHook<[ScimUser, Request?]>;
-  scimusercreatedone?: VoidHook<[ScimUser]>;
+  /** `[user, dn]` */
+  scimusercreatedone?: VoidHook<[ScimUser, string]>;
   scimuserupdate?: ChainedHook<[string, ScimUser, Request?]>;
   scimuserupdatedone?: VoidHook<[string, ScimUser]>;
   scimuserdelete?: ChainedHook<[string, Request?]>;
-  scimuserdeletedone?: VoidHook<[string]>;
+  /** `[id, dn]` */
+  scimuserdeletedone?: VoidHook<[string, string]>;
   /** `[group, request, base]` */
   scimgroupcreate?: ChainedHook<[ScimGroup, Request, string]>;
   scimgroupcreatedone?: VoidHook<[ScimGroup]>;

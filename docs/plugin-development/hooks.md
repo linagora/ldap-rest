@@ -107,11 +107,11 @@ await server.hookBus.settled();
 - **afterAuth**: chained on a request once it is authenticated, with `[request, response]`
 - **getOrganisationTop**: chained before the top organization is answered, with `[request, entry]`
 - **scimusercreate**: chained before a SCIM user is created, with `[user, request]`
-- **scimusercreatedone**: notified once a SCIM user is created
+- **scimusercreatedone**: notified once a SCIM user is created, with the user and its DN
 - **scimuserupdate**: chained before a SCIM user is replaced, with `[id, user, request]`
 - **scimuserupdatedone**: notified once a SCIM user is replaced, with id, user (one by one)
 - **scimuserdelete**: chained before a SCIM user is deleted, with `[id, request]`
-- **scimuserdeletedone**: notified once a SCIM user is deleted, with its id
+- **scimuserdeletedone**: notified once a SCIM user is deleted, with its id and DN
 - **scimgroupcreate**: chained before a SCIM group is created, with `[group, request, base]`
 - **scimgroupcreatedone**: notified once a SCIM group is created
 - **scimgroupupdate**: chained before a SCIM group is replaced, with `[id, group, request]`
