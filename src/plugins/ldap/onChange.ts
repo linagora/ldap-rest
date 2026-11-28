@@ -131,6 +131,8 @@ class OnLdapChange extends DmPlugin {
   stack: Record<number, Entry> = {};
   pendingDeletions: Map<number, Map<string, Entry>> = new Map();
   pendingRenames: Map<number, { dn: string; entry: Entry }> = new Map();
+  /** Whether the last schema read failed, to warn once */
+  private schemaUnavailable = false;
 
   hooks: Hooks = {
     ldapadddone: async (dn, attributes, context) => {
@@ -263,12 +265,25 @@ class OnLdapChange extends DmPlugin {
         .map(attribute => attribute.toLowerCase())
     );
     if (asked.size === 0) return asked;
-    const index = await this.server.ldap.schemaIndex();
-    return new Set(
-      [...asked].filter(
-        name => index.getAttributeType(name)?.usage !== 'userApplications'
-      )
-    );
+    try {
+      const index = await this.server.ldap.schemaIndex();
+      this.schemaUnavailable = false;
+      return new Set(
+        [...asked].filter(
+          name => index.getAttributeType(name)?.usage !== 'userApplications'
+        )
+      );
+    } catch (err) {
+      // An unreadable schema degrades the server, it does not stop it: ask
+      // for everything as before, and keep publishing the change events.
+      if (!this.schemaUnavailable)
+        this.logger.warn(
+          `The directory schema could not be read (${String(err)}): ` +
+            'change events read every followed attribute'
+        );
+      this.schemaUnavailable = true;
+      return asked;
+    }
   }
 
   async read(dn: string): Promise<Entry | undefined> {

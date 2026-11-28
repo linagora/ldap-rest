@@ -456,6 +456,23 @@ describe('onChange', () => {
       expect(events.some(c => c.displayName)).to.equal(true);
     });
 
+    it('keeps publishing when the schema cannot be read', async () => {
+      const original = dm.ldap.schemaIndex.bind(dm.ldap);
+      dm.ldap.schemaIndex = async () => {
+        throw new Error('schema unavailable');
+      };
+      try {
+        const dn = await addUser('ochschema');
+        await dm.ldap.modify(dn, { replace: { mail: ['m@example.com'] } });
+        await waitFor(() => ldapChanges.some(([d]) => d === dn));
+        expect(ldapChanges.find(([d]) => d === dn)?.[1]).to.have.property(
+          'mail'
+        );
+      } finally {
+        dm.ldap.schemaIndex = original;
+      }
+    });
+
     it('fires nothing for a replace with the value already there', async () => {
       const dn = await addUser('ochnoop', { description: ['a', 'b'] });
       await dm.ldap.modify(dn, {
