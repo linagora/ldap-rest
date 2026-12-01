@@ -56,8 +56,8 @@ requires for HS256 is reported at startup.
 --oidc-client-assertion-signing-alg RS256
 ```
 
-The key is an unencrypted PKCS#8 PEM or a private JWK, inline with
-`--oidc-client-assertion-signing-key` or in a file with
+The key is an unencrypted PEM (PKCS#8, PKCS#1 or SEC1) or a private JWK,
+inline with `--oidc-client-assertion-signing-key` or in a file with
 `--oidc-client-assertion-signing-key-file`. The two are exclusive: the file
 is read once at startup and its contents trimmed.
 `--oidc-client-assertion-signing-alg` takes `RS*`, `PS*`, `ES*` or
@@ -69,6 +69,8 @@ this method.
 The assertion carries no `kid`, and `openid-client` sets its `aud` to the
 issuer rather than the token endpoint URL. A provider that requires either
 refuses the assertion; this plugin cannot add them without a library change.
+An Ed25519 assertion names `Ed25519` in its `alg`, the RFC 9864 name: a
+provider that only knows `EdDSA` refuses it.
 
 The client assertion signing key and algorithm are refused with the other
 methods: they would otherwise be silently ignored.

@@ -39,8 +39,7 @@ import {
 
 /** What signs a `private_key_jwt` assertion, loaded once at startup */
 interface ClientAssertion {
-  /** Handed to the library as is: a PEM string or a JWK object */
-  key: NonNullable<ConfigParams['clientAssertionSigningKey']>;
+  key: KeyObject;
   alg: NonNullable<ConfigParams['clientAssertionSigningAlg']>;
 }
 
@@ -297,7 +296,6 @@ export default class OpenIDConnect extends AuthBase {
   ): ClientAssertion {
     const value = raw.trim();
     if (!value) throw new Error(`${this.name}: ${where} is empty`);
-    let key: string | Record<string, unknown> = value;
     let embedded = '';
     let parsed: KeyObject;
     if (value.startsWith('{')) {
@@ -323,7 +321,6 @@ export default class OpenIDConnect extends AuthBase {
           `${this.name}: ${where} is not a private JWK: ${String(err)}`
         );
       }
-      key = jwk as Record<string, unknown>;
     } else {
       try {
         parsed = createPrivateKey(value);
@@ -368,8 +365,19 @@ export default class OpenIDConnect extends AuthBase {
         `${this.name}: ${where} uses curve ${namedCurve ?? 'unknown'}, not ` +
           `${curve} as ${alg} requires`
       );
+    // jose refuses a short RSA key when it signs, which is the first login
+    const bits = parsed.asymmetricKeyDetails?.modulusLength ?? 0;
+    if (
+      (alg.startsWith('RS') || alg.startsWith('PS')) &&
+      bits > 0 &&
+      bits < 2048
+    )
+      throw new Error(
+        `${this.name}: ${where} is a ${bits}-bit RSA key; ${alg} needs at ` +
+          'least 2048 bits'
+      );
     return {
-      key: key as NonNullable<ConfigParams['clientAssertionSigningKey']>,
+      key: parsed,
       alg: alg as NonNullable<ConfigParams['clientAssertionSigningAlg']>,
     };
   }

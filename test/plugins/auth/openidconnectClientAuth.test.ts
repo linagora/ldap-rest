@@ -3,7 +3,7 @@
  * client_secret_basic, client_secret_post, client_secret_jwt and
  * private_key_jwt. See `docs/usage/plugins/auth/oidc.md`.
  */
-import { generateKeyPairSync, type KeyObject } from 'crypto';
+import { generateKeyPairSync, KeyObject } from 'crypto';
 import { mkdtempSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -46,7 +46,14 @@ describe('OpenID Connect client authentication', () => {
     modulusLength: 2048,
   });
   const pem = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+  const pkcs1 = privateKey.export({ type: 'pkcs1', format: 'pem' }).toString();
+  const sec1 = generateKeyPairSync('ec', { namedCurve: 'P-256' })
+    .privateKey.export({ type: 'sec1', format: 'pem' })
+    .toString();
   const ecPem = generateKeyPairSync('ec', { namedCurve: 'P-384' })
+    .privateKey.export({ type: 'pkcs8', format: 'pem' })
+    .toString();
+  const shortRsa = generateKeyPairSync('rsa', { modulusLength: 1024 })
     .privateKey.export({ type: 'pkcs8', format: 'pem' })
     .toString();
 
@@ -85,7 +92,10 @@ describe('OpenID Connect client authentication', () => {
       ).buildConfig();
       expect(config.clientAuthMethod).to.equal('private_key_jwt');
       expect(config.clientSecret).to.be.undefined;
-      expect(config.clientAssertionSigningKey).to.equal(pem.trim());
+      expect(config.clientAssertionSigningKey).to.be.instanceOf(KeyObject);
+      expect(
+        (config.clientAssertionSigningKey as KeyObject).asymmetricKeyType
+      ).to.equal('rsa');
       expect(config.clientAssertionSigningAlg).to.equal('RS256');
     });
 
@@ -101,7 +111,7 @@ describe('OpenID Connect client authentication', () => {
           oidc_client_assertion_signing_key: JSON.stringify(jwk),
         })
       ).buildConfig();
-      expect(config.clientAssertionSigningKey).to.deep.equal(jwk);
+      expect(config.clientAssertionSigningKey).to.be.instanceOf(KeyObject);
       expect(config.clientAssertionSigningAlg).to.equal('RS256');
     });
 
@@ -160,6 +170,14 @@ describe('OpenID Connect client authentication', () => {
       ],
       [
         {
+          oidc_client_auth_method: 'private_key_jwt',
+          oidc_client_assertion_signing_key: shortRsa,
+          oidc_client_assertion_signing_alg: 'RS256',
+        },
+        'is a 1024-bit RSA key; RS256 needs at least 2048 bits',
+      ],
+      [
+        {
           oidc_client_auth_method: 'client_secret_post',
           oidc_client_secret: '',
         },
@@ -199,6 +217,46 @@ describe('OpenID Connect client authentication', () => {
       expect(seen.authorization).to.be.undefined;
       expect(seen.body?.get('client_id')).to.equal('client');
       expect(seen.body?.get('client_secret')).to.equal(SECRET);
+    });
+
+    it('sends Basic credentials by default', async () => {
+      const where = issuer('basic');
+      const request = await build(where, false);
+      let seen: { authorization?: string; body?: URLSearchParams } = {};
+      await login(request, where, {}, undefined, (headers, body) => {
+        seen = {
+          authorization: headers.get('authorization') ?? undefined,
+          body,
+        };
+      });
+
+      expect(seen.authorization).to.match(/^Basic /);
+      expect(seen.body?.get('client_id')).to.be.null;
+      expect(seen.body?.get('client_secret')).to.be.null;
+    });
+
+    it('converts a PKCS#1 key before the library reads it', async () => {
+      const where = issuer('pkcs1');
+      const request = await build(where, false, undefined, undefined, {
+        oidc_client_auth_method: 'private_key_jwt',
+        oidc_client_secret: '',
+        oidc_client_assertion_signing_key: pkcs1,
+        oidc_client_assertion_signing_alg: 'RS256',
+      });
+      const { cookie } = await login(request, where);
+      expect(cookie).to.include('appSession=');
+    });
+
+    it('converts a SEC1 key before the library reads it', async () => {
+      const where = issuer('sec1');
+      const request = await build(where, false, undefined, undefined, {
+        oidc_client_auth_method: 'private_key_jwt',
+        oidc_client_secret: '',
+        oidc_client_assertion_signing_key: sec1,
+        oidc_client_assertion_signing_alg: 'ES256',
+      });
+      const { cookie } = await login(request, where);
+      expect(cookie).to.include('appSession=');
     });
 
     it('signs the assertion with the client secret for client_secret_jwt', async () => {
