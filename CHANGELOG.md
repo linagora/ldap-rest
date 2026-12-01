@@ -4,6 +4,13 @@
 
 ### Added
 
+- `core/auth/openidconnect` chooses how the relying party authenticates to
+  the token endpoint with `--oidc-client-auth-method`: `client_secret_post`,
+  `client_secret_jwt` and `private_key_jwt`, besides the default
+  `client_secret_basic`
+  ([#807](https://github.com/linagora/ldap-rest/issues/807),
+  [#808](https://github.com/linagora/ldap-rest/issues/808),
+  [OIDC](docs/usage/plugins/auth/oidc.md#client-authentication))
 - `core/auth/jwt` accepts HS*-signed access tokens from an issuer configured
   with `--jwt-secret`, kept apart from issuers verified by a JWKS
   ([#809](https://github.com/linagora/ldap-rest/issues/809),

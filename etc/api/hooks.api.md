@@ -389,6 +389,14 @@ interface Config {
     // (undocumented)
     migration_proxy_url?: string;
     // (undocumented)
+    oidc_client_assertion_signing_alg?: string;
+    // (undocumented)
+    oidc_client_assertion_signing_key?: string;
+    // (undocumented)
+    oidc_client_assertion_signing_key_file?: string;
+    // (undocumented)
+    oidc_client_auth_method?: string;
+    // (undocumented)
     oidc_client_id?: string;
     // (undocumented)
     oidc_client_secret?: string;

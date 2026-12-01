@@ -218,6 +218,10 @@ export interface Config {
   oidc_username_claim?: string;
   oidc_client_id?: string;
   oidc_client_secret?: string;
+  oidc_client_auth_method?: string;
+  oidc_client_assertion_signing_key?: string;
+  oidc_client_assertion_signing_key_file?: string;
+  oidc_client_assertion_signing_alg?: string;
   /** One or more keys for the session cookie, newest first; rotating keeps old sessions valid */
   oidc_session_secret?: string[];
   base_url?: string;
