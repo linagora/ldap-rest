@@ -730,6 +730,32 @@
     "env": "DM_JWT_CLOCK_TOLERANCE"
   },
   {
+    "cli": "--jwt-content-encryption",
+    "type": "array",
+    "default": [],
+    "plural": "--jwt-content-encryptions",
+    "env": "DM_JWT_CONTENT_ENCRYPTIONS",
+    "kind": "identifiers"
+  },
+  {
+    "cli": "--jwt-decryption-key",
+    "type": "string",
+    "default": "",
+    "env": "DM_JWT_DECRYPTION_KEY"
+  },
+  {
+    "cli": "--jwt-decryption-key-file",
+    "type": "string",
+    "default": "",
+    "env": "DM_JWT_DECRYPTION_KEY_FILE"
+  },
+  {
+    "cli": "--jwt-encrypted-only",
+    "type": "boolean",
+    "default": false,
+    "env": "DM_JWT_ENCRYPTED_ONLY"
+  },
+  {
     "cli": "--jwt-identity-claim",
     "type": "string",
     "default": "client_id",
@@ -752,6 +778,22 @@
     "type": "string",
     "default": "",
     "env": "DM_JWT_JWKS_URI"
+  },
+  {
+    "cli": "--jwt-key-management-algorithm",
+    "type": "array",
+    "default": [],
+    "plural": "--jwt-key-management-algorithms",
+    "env": "DM_JWT_KEY_MANAGEMENT_ALGORITHMS",
+    "kind": "identifiers"
+  },
+  {
+    "cli": "--jwt-secret",
+    "type": "array",
+    "default": [],
+    "plural": "--jwt-secrets",
+    "env": "DM_JWT_SECRETS",
+    "kind": "phrases"
   },
   {
     "cli": "--jwt-type",
