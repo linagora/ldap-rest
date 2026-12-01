@@ -165,7 +165,13 @@ range is reported as no expiry: `expiresAt` and `daysUntilExpiration` are
 POST /api/v1/users/{id}/unlock
 ```
 
-Unlocks a locked account by removing `pwdAccountLockedTime` and `pwdFailureTime` attributes.
+Unlocks a locked account by removing its `pwdAccountLockedTime`. An account
+that is not locked is left as it is, with the same answer.
+
+`pwdFailureTime` is not written: the schema marks it `NO-USER-MODIFICATION`,
+and the directory refuses a change naming it. OpenLDAP 2.6 removes it along
+with the lock; 2.4 keeps the failures until the user's next successful bind,
+so one more failure before it locks the account again.
 
 **Path Parameter:**
 

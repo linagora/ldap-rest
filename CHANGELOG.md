@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- `POST /api/v1/users/{id}/unlock` unlocks a locked account: the directory
+  refused the change, which also removed `pwdFailureTime`
+  ([password policy](docs/usage/plugins/ldap/password-policy.md#unlock-user-account))
+
 ## v2.6.1 (2026-11-28)
 
 ### Security
