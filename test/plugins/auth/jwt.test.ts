@@ -60,6 +60,7 @@ class Provider {
 const ENV = [
   'DM_JWT_ISSUER',
   'DM_JWT_JWKS_URI',
+  'DM_JWT_SECRETS',
   'DM_JWT_AUDIENCES',
   'DM_JWT_ALGORITHMS',
   'DM_JWT_IDENTITY_CLAIM',
@@ -94,6 +95,23 @@ describe('core/auth/jwt', () => {
     })
       .setProtectedHeader(header)
       .sign(key);
+
+  /** The same claims, signed with a shared secret */
+  const signHs = (
+    claims: JWTPayload,
+    secret: string,
+    alg = 'HS256'
+  ): Promise<string> =>
+    new SignJWT({
+      client_id: 'backup',
+      iss: provider.issuer,
+      aud: 'ldap-rest',
+      iat: now(),
+      exp: now() + 300,
+      ...claims,
+    })
+      .setProtectedHeader({ alg })
+      .sign(new TextEncoder().encode(secret));
 
   async function server(
     env: Record<string, string> = {}
@@ -351,7 +369,7 @@ describe('core/auth/jwt', () => {
     });
 
     for (const [env, message] of [
-      [{ DM_JWT_ALGORITHMS: 'RS256;HS256' }, 'HS256 refused'],
+      [{ DM_JWT_ALGORITHMS: 'RS256;HS256' }, 'HS256, which needs'],
       [{ DM_JWT_ALGORITHMS: 'none' }, 'none refused'],
       [{ DM_JWT_ISSUER: '' }, '--jwt-issuer is required'],
       [{ DM_JWT_JWKS_URI: 'data:application/json,{}' }, 'not an http(s) URL'],
@@ -365,6 +383,99 @@ describe('core/auth/jwt', () => {
         await dm.ready;
         expect(() => new AuthJwt(dm)).to.throw(message);
       });
+  });
+
+  describe('with a shared secret', () => {
+    const secret = 'a'.repeat(32);
+    const previous = 'b'.repeat(32);
+
+    it('accepts an HS256 token', async () => {
+      const { app } = await server({
+        DM_JWT_ALGORITHMS: 'HS256',
+        DM_JWT_SECRETS: secret,
+      });
+      const res = await call(app, await signHs({}, secret)).expect(200);
+      expect(res.body).to.deep.equal({
+        user: 'backup',
+        userName: 'backup',
+        authenticators: ['authJwt'],
+      });
+    });
+
+    it('tries each secret, so a rotation keeps the old one valid', async () => {
+      const { app } = await server({
+        DM_JWT_ALGORITHMS: 'HS256',
+        DM_JWT_SECRETS: `${secret};${previous}`,
+      });
+      await call(app, await signHs({}, secret)).expect(200);
+      await call(app, await signHs({}, previous)).expect(200);
+    });
+
+    it('refuses a token signed with another secret', async () => {
+      const { app } = await server({
+        DM_JWT_ALGORITHMS: 'HS256',
+        DM_JWT_SECRETS: secret,
+      });
+      await call(app, await signHs({}, 'c'.repeat(32))).expect(401);
+    });
+
+    it('refuses an algorithm it does not list', async () => {
+      const { app } = await server({
+        DM_JWT_ALGORITHMS: 'HS256',
+        DM_JWT_SECRETS: secret,
+      });
+      await call(app, await signHs({}, secret, 'HS384')).expect(401);
+    });
+
+    it('takes the secret of an issuer of --jwt-issuers', async () => {
+      const secret384 = 'c'.repeat(48);
+      const { app } = await server({
+        DM_JWT_ISSUER: '',
+        DM_JWT_ISSUERS: JSON.stringify({
+          [provider.issuer]: {
+            secret: secret384,
+            algorithm: ['HS384'],
+            identity_prefix: 'h:',
+          },
+        }),
+      });
+      const res = await call(app, await signHs({}, secret384, 'HS384')).expect(
+        200
+      );
+      expect(res.body.user).to.equal('h:backup');
+    });
+
+    for (const [env, message] of [
+      [
+        {
+          DM_JWT_ALGORITHMS: 'HS256',
+          DM_JWT_SECRETS: secret,
+          DM_JWT_JWKS_URI: `${provider.issuer}/certs`,
+        },
+        'and --jwt-jwks-uri are exclusive',
+      ],
+      [
+        { DM_JWT_ALGORITHMS: 'RS256', DM_JWT_SECRETS: secret },
+        'must list only HS*',
+      ],
+      [
+        { DM_JWT_ALGORITHMS: 'HS256', DM_JWT_SECRETS: 'short' },
+        'needs at least 32',
+      ],
+      [
+        { DM_JWT_ALGORITHMS: 'HS512', DM_JWT_SECRETS: secret },
+        'needs at least 64',
+      ],
+    ] as Array<[Record<string, string>, string]>) {
+      it(`refuses to start on ${JSON.stringify(env)}`, async () => {
+        for (const name of ENV) delete process.env[name];
+        process.env.DM_JWT_ISSUER = provider.issuer;
+        Object.assign(process.env, env);
+        const dm = new DM();
+        await dm.ready;
+        expect(() => new AuthJwt(dm)).to.throw(message);
+      });
+    }
   });
 
   describe('when the keys cannot be had', () => {
@@ -653,7 +764,11 @@ describe('core/auth/jwt', () => {
         {},
         '"audience" must be a list',
       ],
-      [{ 'https://a.example': { algorithm: ['HS256'] } }, {}, 'HS256 refused'],
+      [
+        { 'https://a.example': { algorithm: ['HS256'] } },
+        {},
+        'HS256, which needs',
+      ],
       [{ 'https://a.example ': {} }, {}, 'named exactly'],
       [{ 'ftp://a.example': {} }, {}, 'not an http(s) URL'],
       [

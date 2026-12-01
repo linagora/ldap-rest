@@ -754,6 +754,14 @@
     "env": "DM_JWT_JWKS_URI"
   },
   {
+    "cli": "--jwt-secret",
+    "type": "array",
+    "default": [],
+    "plural": "--jwt-secrets",
+    "env": "DM_JWT_SECRETS",
+    "kind": "phrases"
+  },
+  {
     "cli": "--jwt-type",
     "type": "string",
     "default": "",

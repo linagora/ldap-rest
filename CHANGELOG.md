@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `core/auth/jwt` accepts HS*-signed access tokens from an issuer configured
+  with `--jwt-secret`, kept apart from issuers verified by a JWKS
+  ([#809](https://github.com/linagora/ldap-rest/issues/809),
+  [JWT](docs/usage/plugins/auth/jwt.md#shared-secret-issuers))
+
 ## v2.6.2 (2026-12-01)
 
 ### Fixed

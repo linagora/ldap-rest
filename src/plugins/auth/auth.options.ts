@@ -208,20 +208,32 @@ const JWT_DEFAULT_ALGORITHMS = [
   'Ed25519',
 ];
 
-/**
- * What `--jwt-algorithm` accepts. Asymmetric only: a JWKS publishes public
- * keys, never an HMAC secret. ML-DSA needs a Node.js whose Web Crypto has it.
- */
-export const JWT_ALGORITHMS = [
+/** Algorithms a JWKS can verify: asymmetric only */
+export const JWT_SIGNATURE_ALGORITHMS = [
   ...JWT_DEFAULT_ALGORITHMS,
   'ML-DSA-44',
   'ML-DSA-65',
   'ML-DSA-87',
 ];
 
+/** Algorithms a shared secret verifies; never read from a JWKS */
+export const JWT_HMAC_ALGORITHMS = ['HS256', 'HS384', 'HS512'];
+
+/** What `--jwt-algorithm` accepts */
+export const JWT_ALGORITHMS = [
+  ...JWT_SIGNATURE_ALGORITHMS,
+  ...JWT_HMAC_ALGORITHMS,
+];
+
 export const jwtOptions = defineOptions({
   jwt_issuer: opt.string({ env: 'DM_JWT_ISSUER', default: '' }),
   jwt_jwks_uri: opt.string({ env: 'DM_JWT_JWKS_URI', default: '' }),
+  jwt_secret: opt.array({
+    env: 'DM_JWT_SECRETS',
+    default: [],
+    plural: 'jwt-secrets',
+    kind: 'phrases',
+  }),
   jwt_audience: opt.array({
     env: 'DM_JWT_AUDIENCES',
     default: [],
@@ -263,6 +275,8 @@ export type JwtOptions = OptionsOf<typeof jwtOptions>;
  */
 export interface JwtIssuerSettings {
   jwks_uri?: string;
+  /** Shared secret(s) verifying HS* tokens; exclusive with jwks_uri */
+  secret?: string | string[];
   audience?: string[];
   algorithm?: string[];
   identity_claim?: string;

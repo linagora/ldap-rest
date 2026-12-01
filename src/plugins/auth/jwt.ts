@@ -34,6 +34,7 @@ import type { Role } from '../../abstract/plugin.js';
 
 import {
   JWT_ALGORITHMS,
+  JWT_HMAC_ALGORITHMS,
   jwtOptions,
   type JwtIssuerSettings,
   type JwtOptions,
@@ -73,14 +74,25 @@ const loopback = (url: URL): boolean =>
   ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
 
 /** The fields an entry of `--jwt-issuers` may hold, and their type */
-const ISSUER_FIELDS: Record<keyof JwtIssuerSettings, 'string' | 'array'> = {
+const ISSUER_FIELDS: Record<
+  keyof JwtIssuerSettings,
+  'string' | 'array' | 'string-or-array'
+> = {
   jwks_uri: 'string',
+  secret: 'string-or-array',
   audience: 'array',
   algorithm: 'array',
   identity_claim: 'string',
   allowed_client: 'array',
   type: 'string',
   identity_prefix: 'string',
+};
+
+/** The minimum secret size each HMAC algorithm requires, in bytes */
+const HMAC_SECRET_BYTES: Record<string, number> = {
+  HS256: 32,
+  HS384: 48,
+  HS512: 64,
 };
 
 /**
@@ -92,6 +104,8 @@ interface Trusted {
   /** Where the administrator names it, for the messages */
   option: string;
   jwksUri?: URL;
+  /** HMAC secrets, in the order they are tried; exclusive with jwksUri */
+  secrets?: Uint8Array[];
   claim: string;
   /** Put before the identity, so that two issuers' clients stay apart */
   prefix: string;
@@ -157,14 +171,22 @@ export default class AuthJwt extends AuthBase {
             `${this.name}: ${where}unknown field "${field}" ` +
               `(expected ${Object.keys(ISSUER_FIELDS).join(', ')})`
           );
+        const list =
+          Array.isArray(value) && value.every(v => typeof v === 'string');
         const ok =
           kind === 'string'
             ? typeof value === 'string'
-            : Array.isArray(value) && value.every(v => typeof v === 'string');
+            : kind === 'array'
+              ? list
+              : typeof value === 'string' || list;
         if (!ok)
           throw new Error(
             `${this.name}: ${where}"${field}" must be ` +
-              (kind === 'string' ? 'a string' : 'a list of strings')
+              (kind === 'string'
+                ? 'a string'
+                : kind === 'array'
+                  ? 'a list of strings'
+                  : 'a string or a list of strings')
           );
       }
       // The key is compared with the token's iss as is: no trimming
@@ -221,25 +243,65 @@ export default class AuthJwt extends AuthBase {
       .map(c => c.trim())
       .filter(Boolean);
     const algorithms = entry.algorithm ?? s.jwt_algorithm;
+    const rawSecret = entry.secret ?? s.jwt_secret;
+    const secrets = (Array.isArray(rawSecret) ? rawSecret : [rawSecret])
+      .filter((value): value is string => typeof value === 'string')
+      .map(value => value.trim())
+      .filter(Boolean);
+    const secretOption =
+      entry.secret !== undefined ? option('secret') : '--jwt-secret';
     if (!claim)
       throw new Error(`${this.name}: ${option('identity_claim')} is empty`);
     if (algorithms.length === 0)
       throw new Error(
         `${this.name}: ${option('algorithm')} lists no algorithm`
       );
-    // HS* would verify with a public key read as an HMAC secret: anyone
-    // holding the published key could sign tokens
     const refused = algorithms.filter(alg => !JWT_ALGORITHMS.includes(alg));
     if (refused.length > 0)
       throw new Error(
         `${this.name}: ${option('algorithm')} ${refused.join(', ')} refused; ` +
-          `known asymmetric algorithms: ${JWT_ALGORITHMS.join(', ')}`
+          `known algorithms: ${JWT_ALGORITHMS.join(', ')}`
       );
+    // A JWKS publishes public keys: reading one as an HMAC secret would let
+    // anyone holding the published key sign tokens. HS* therefore needs its
+    // own shared secret, and the two key sources never mix.
+    const hmac = algorithms.filter(alg => JWT_HMAC_ALGORITHMS.includes(alg));
+    if (secrets.length > 0) {
+      if (jwksUri)
+        throw new Error(
+          `${this.name}: ${secretOption} and ${option('jwks_uri')} are ` +
+            'exclusive: a shared secret verifies HS* tokens, a JWKS ' +
+            'asymmetric ones'
+        );
+      if (hmac.length !== algorithms.length)
+        throw new Error(
+          `${this.name}: ${option('algorithm')} must list only HS* ` +
+            `algorithms when ${secretOption} is set`
+        );
+      const required = Math.max(...hmac.map(alg => HMAC_SECRET_BYTES[alg]));
+      for (const secret of secrets) {
+        const bytes = Buffer.byteLength(secret, 'utf8');
+        if (bytes < required)
+          throw new Error(
+            `${this.name}: ${secretOption} is ${bytes} bytes, but ` +
+              `${hmac.join(', ')} needs at least ${required}`
+          );
+      }
+    } else if (hmac.length > 0) {
+      throw new Error(
+        `${this.name}: ${option('algorithm')} lists ${hmac.join(', ')}, ` +
+          `which needs ${secretOption}`
+      );
+    }
     this.httpUrl(issuer, where ? `--jwt-issuers "${issuer}"` : '--jwt-issuer');
     this.trusted.set(issuer, {
       issuer,
       option: where ? `--jwt-issuers "${issuer}"` : '--jwt-issuer',
       jwksUri: jwksUri ? this.httpUrl(jwksUri, option('jwks_uri')) : undefined,
+      secrets:
+        secrets.length > 0
+          ? secrets.map(secret => new TextEncoder().encode(secret))
+          : undefined,
       claim,
       prefix: entry.identity_prefix ?? '',
       allowed,
@@ -375,6 +437,7 @@ export default class AuthJwt extends AuthBase {
   }
 
   private async verified(token: string, t: Trusted): Promise<JWTPayload> {
+    if (t.secrets) return this.hmacVerified(token, t);
     const keys = await this.keySet(t);
     try {
       return (await jwtVerify(token, keys, t.verifyOptions)).payload;
@@ -392,6 +455,24 @@ export default class AuthJwt extends AuthBase {
       }
       throw new errors.JWSSignatureVerificationFailed();
     }
+  }
+
+  /**
+   * Check an HS* token against each of the issuer's secrets, in order, so a
+   * rotation keeps the previous secret valid until its tokens expire.
+   */
+  private async hmacVerified(token: string, t: Trusted): Promise<JWTPayload> {
+    let refused: Error | undefined;
+    for (const secret of t.secrets ?? []) {
+      try {
+        return (await jwtVerify(token, secret, t.verifyOptions)).payload;
+      } catch (err) {
+        // A claim failure is final: another secret would not fix it
+        if (codeOf(err) !== 'ERR_JWS_SIGNATURE_VERIFICATION_FAILED') throw err;
+        refused = err instanceof Error ? err : undefined;
+      }
+    }
+    throw refused ?? new errors.JWSSignatureVerificationFailed();
   }
 
   /**

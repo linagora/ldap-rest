@@ -24,8 +24,9 @@ carries its token.
 | ----------------------- | ---------------------------------- | ---------------------------------------------------------------------------------------------- |
 | `--jwt-issuer`          | (required, unless `--jwt-issuers`) | Expected `iss`; the discovery document is read under it                                        |
 | `--jwt-jwks-uri`        | from discovery                     | The provider's JWKS, when it publishes no discovery document                                   |
+| `--jwt-secret`          | none                               | Shared secret(s) verifying HS* tokens; exclusive with a JWKS                                   |
 | `--jwt-audience`        | none                               | Accepted `aud` values; a token must name one of them                                           |
-| `--jwt-algorithm`       | every asymmetric                   | Accepted signature algorithms (`RS*`, `PS*`, `ES*`, `EdDSA`, `Ed25519`; `ML-DSA-*` on request) |
+| `--jwt-algorithm`       | every asymmetric                   | Accepted algorithms (`RS*`, `PS*`, `ES*`, `EdDSA`, `Ed25519`, `ML-DSA-*`; `HS*` with a secret) |
 | `--jwt-clock-tolerance` | `30`                               | Seconds of clock skew allowed on `exp` and `nbf`                                               |
 | `--jwt-identity-claim`  | `client_id`                        | Claim published as `req.user` and `req.userName`                                               |
 | `--jwt-allowed-client`  | none: every client                 | Identities allowed in; another valid token is answered 403                                     |
@@ -57,15 +58,16 @@ DM_JWT_ISSUERS='{
 Each entry takes the fields below; one left out takes the value of the
 option of the same name.
 
-| Field             | Default                | Meaning                                            |
-| ----------------- | ---------------------- | -------------------------------------------------- |
-| `jwks_uri`        | from discovery         | This issuer's JWKS, when it publishes no discovery |
-| `audience`        | `--jwt-audience`       | Accepted `aud` values for this issuer's tokens     |
-| `algorithm`       | `--jwt-algorithm`      | Accepted algorithms for this issuer's tokens       |
-| `identity_claim`  | `--jwt-identity-claim` | Claim published as the caller                      |
-| `allowed_client`  | `--jwt-allowed-client` | Identities allowed in, before the prefix           |
-| `type`            | `--jwt-type`           | Required `typ` header                              |
-| `identity_prefix` | none                   | Text put before the identity, required, see below  |
+| Field             | Default                | Meaning                                                |
+| ----------------- | ---------------------- | ------------------------------------------------------ |
+| `jwks_uri`        | from discovery         | This issuer's JWKS, when it publishes no discovery     |
+| `secret`          | `--jwt-secret`         | Shared secret(s) for HS* tokens, exclusive with a JWKS |
+| `audience`        | `--jwt-audience`       | Accepted `aud` values for this issuer's tokens         |
+| `algorithm`       | `--jwt-algorithm`      | Accepted algorithms for this issuer's tokens           |
+| `identity_claim`  | `--jwt-identity-claim` | Claim published as the caller                          |
+| `allowed_client`  | `--jwt-allowed-client` | Identities allowed in, before the prefix               |
+| `type`            | `--jwt-type`           | Required `typ` header                                  |
+| `identity_prefix` | none                   | Text put before the identity, required, see below      |
 
 An unknown field, or a value of the wrong type, stops the server: a
 misspelt `audiences` would otherwise drop the audience check.
@@ -94,6 +96,32 @@ Loading `core/auth/jwt` twice on the same routes does not do this: two
 authenticators on one path must both accept a request
 ([authentication dispatch](../../../architecture/adr/0002-authentication-dispatch.md)).
 
+## Shared-secret issuers
+
+A provider that signs its access tokens with HS256, HS384 or HS512 shares a
+secret with this server instead of publishing a JWKS:
+
+```bash
+--jwt-issuer https://sso.example.com \
+--jwt-algorithm HS256 \
+--jwt-secret "$(cat /run/secrets/access-token-secret)"
+```
+
+An issuer with a secret accepts only HS* algorithms, and an issuer with a
+`jwks_uri` accepts only asymmetric ones: the two key sources never mix, and
+the server refuses to start on a configuration that sets both. Listing an HS*
+algorithm without a secret, or a secret without an HS* algorithm, also stops
+the server.
+
+`--jwt-secret` may be repeated, or `DM_JWT_SECRETS` may hold a list: the
+secrets are tried in order, so a rotation keeps the previous one valid until
+its tokens expire. Each secret must be at least 32 bytes for HS256, 48 for
+HS384 and 64 for HS512, as RFC 7518 requires.
+
+Whoever holds the secret can sign tokens for that issuer: prefer an
+asymmetric key where the provider offers one, and never reuse the secret
+elsewhere.
+
 ## What is checked
 
 - The signature, with a key from the provider's JWKS, read from
@@ -105,10 +133,11 @@ authenticators on one path must both accept a request
   provider moving its JWKS needs a restart. The set is cached for 10 minutes,
   and fetched again sooner when a token names a key it does not hold, at most
   every 30 seconds, so key rotation needs no restart.
-- The algorithm: only those listed. HMAC algorithms and `none` are refused at
-  startup, since a JWKS publishes public keys, which must never be read as a
-  shared secret. `ML-DSA-44`, `ML-DSA-65` and `ML-DSA-87` are accepted when
-  listed, on a Node.js whose Web Crypto implements them (24 and later).
+- The algorithm: only those listed. `none` is refused at startup. An HMAC
+  algorithm is accepted only when the issuer has a shared secret: a JWKS
+  publishes public keys, which must never be read as an HMAC secret.
+  `ML-DSA-44`, `ML-DSA-65` and `ML-DSA-87` are accepted when listed, on a
+  Node.js whose Web Crypto implements them (24 and later).
 - `iss`, `exp` (required), `nbf`, `aud` when `--jwt-audience` is set, and the
   `typ` header when `--jwt-type` is.
 - The identity claim: a token without it is refused.
