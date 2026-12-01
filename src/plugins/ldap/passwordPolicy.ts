@@ -644,8 +644,9 @@ export default class PasswordPolicy extends DmPlugin {
      * @openapi
      * summary: Unlock user account
      * description: |
-     *   Removes the `pwdAccountLockedTime` and `pwdFailureTime` operational
-     *   attributes from the user entry, effectively clearing the lockout state.
+     *   Removes the `pwdAccountLockedTime` operational attribute from the
+     *   user entry, clearing the lockout state. The directory handles
+     *   `pwdFailureTime` itself.
      *   If the account was not locked the operation still succeeds (idempotent).
      * responses:
      *   '200':
@@ -1176,7 +1177,7 @@ export default class PasswordPolicy extends DmPlugin {
   }
 
   /**
-   * Unlock a user account by removing pwdAccountLockedTime and pwdFailureTime
+   * Unlock a user account by removing pwdAccountLockedTime
    */
   private async unlockAccount(userId: string, req?: Request): Promise<void> {
     const dn = this.resolveUserDn(userId);
@@ -1188,7 +1189,7 @@ export default class PasswordPolicy extends DmPlugin {
         {
           filter: '(objectClass=*)',
           scope: 'base',
-          attributes: ['pwdAccountLockedTime', 'pwdFailureTime'],
+          attributes: ['pwdAccountLockedTime'],
           paged: false,
         },
         dn,
@@ -1204,23 +1205,13 @@ export default class PasswordPolicy extends DmPlugin {
       throw new NotFoundError(`User not found: ${userId}`);
     }
 
-    const entry = userEntry(result.searchEntries[0]);
-
-    // Build delete changes for existing attributes only
-    const deleteAttrs: Record<string, string[]> = {};
-    if (entry.pwdAccountLockedTime) {
-      deleteAttrs.pwdAccountLockedTime = [];
-    }
-    if (entry.pwdFailureTime?.length) {
-      deleteAttrs.pwdFailureTime = [];
-    }
-
-    if (Object.keys(deleteAttrs).length > 0) {
+    // pwdFailureTime is NO-USER-MODIFICATION: a write naming it is refused
+    // (constraint violation). OpenLDAP 2.6 clears it along with the lock,
+    // 2.4 on the next successful bind.
+    if (userEntry(result.searchEntries[0]).pwdAccountLockedTime) {
       await this.server.ldap.modify(
         dn,
-        {
-          delete: deleteAttrs,
-        },
+        { delete: { pwdAccountLockedTime: [] } },
         req
       );
       this.logger.info(`Account unlocked: ${dn}`);

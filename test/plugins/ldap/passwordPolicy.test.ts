@@ -1,6 +1,7 @@
 import { expect } from 'chai';
 import supertest from 'supertest';
 import type { Request } from 'express';
+import { Client } from 'ldapts';
 
 import { DM } from '../../../src/bin';
 import PasswordPolicy from '../../../src/plugins/ldap/passwordPolicy';
@@ -938,6 +939,121 @@ describe('PasswordPolicy Plugin: policy management', () => {
       expect(res.body.pwdMaxAge).to.equal(pwdMaxAge);
       await dm.ldap.delete(`cn=huge,${policyBase}`).catch(() => undefined);
     }
+  });
+});
+
+describe('PasswordPolicy Plugin: unlocking an account', () => {
+  let dm: DM;
+  let request: ReturnType<typeof supertest>;
+  let policyDn: string;
+  let userDn: string;
+  const password = 'Unlock-Passw0rd';
+
+  const bind = async (pwd: string): Promise<void> => {
+    const client = new Client({
+      url: (process.env.DM_TEST_LDAP_URI || process.env.DM_LDAP_URL) as string,
+    });
+    try {
+      await client.bind(userDn, pwd);
+    } finally {
+      await client.unbind();
+    }
+  };
+
+  before(function () {
+    skipIfMissingEnvVars(this, [...LDAP_ENV_VARS]);
+  });
+
+  before(async () => {
+    const base = process.env.DM_LDAP_BASE as string;
+    policyDn = `cn=ppolicyLockout,${base}`;
+    userDn = `uid=ppolicy.lockout,ou=users,${base}`;
+    dm = new DM();
+    await dm.ready;
+    await dm.ldap.delete(userDn).catch(() => undefined);
+    await dm.ldap.delete(policyDn).catch(() => undefined);
+    await dm.ldap.add(policyDn, {
+      objectClass: ['top', 'person', 'pwdPolicy'],
+      cn: 'ppolicyLockout',
+      sn: 'ppolicyLockout',
+      pwdAttribute: 'userPassword',
+      pwdLockout: 'TRUE',
+      pwdMaxFailure: '2',
+      pwdLockoutDuration: '0',
+    });
+    await dm.ldap.add(userDn, {
+      objectClass: ['top', 'inetOrgPerson'],
+      uid: 'ppolicy.lockout',
+      cn: 'Ppolicy Lockout',
+      sn: 'Lockout',
+      userPassword: password,
+      pwdPolicySubentry: policyDn,
+    });
+    dm.config.ldap_users_base = `ou=users,${base}`;
+    await dm.registerPlugin('passwordPolicy', new PasswordPolicy(dm));
+    dm.setupErrorMiddleware();
+    request = supertest(dm.app);
+  });
+
+  before(async function () {
+    // Without the ppolicy overlay, the directory counts no failure
+    await bind('wrong').catch(() => undefined);
+    const status = await request.get(
+      '/api/v1/users/ppolicy.lockout/password-status'
+    );
+    if (!status.body.failureCount) this.skip();
+    await bind(password);
+  });
+
+  after(async () => {
+    if (!dm) return;
+    await dm.ldap.delete(userDn).catch(() => undefined);
+    await dm.ldap.delete(policyDn).catch(() => undefined);
+    dm.stop();
+  });
+
+  it('unlocks an account the directory locked after failed binds', async () => {
+    for (let i = 0; i < 3; i++) await bind('wrong').catch(() => undefined);
+    let status = await request.get(
+      '/api/v1/users/ppolicy.lockout/password-status'
+    );
+    expect(status.body.isLocked).to.equal(true);
+    expect(status.body.failureCount).to.be.greaterThan(0);
+    let refused = false;
+    await bind(password).catch(() => (refused = true));
+    expect(refused).to.equal(true);
+
+    const res = await request.post('/api/v1/users/ppolicy.lockout/unlock');
+    expect(res.status).to.equal(200);
+    expect(res.body).to.deep.equal({
+      success: true,
+      message: 'Account unlocked',
+    });
+
+    status = await request.get('/api/v1/users/ppolicy.lockout/password-status');
+    expect(status.body.isLocked).to.equal(false);
+    await bind(password);
+    status = await request.get('/api/v1/users/ppolicy.lockout/password-status');
+    expect(status.body.failureCount).to.equal(0);
+  });
+
+  it('leaves the failures of an account that is not locked', async () => {
+    await bind('wrong').catch(() => undefined);
+    const status = await request.get(
+      '/api/v1/users/ppolicy.lockout/password-status'
+    );
+    expect(status.body.isLocked).to.equal(false);
+    expect(status.body.failureCount).to.equal(1);
+    // By DN, which bypasses ldap_users_base
+    const res = await request.post(
+      `/api/v1/users/${encodeURIComponent(userDn)}/unlock`
+    );
+    expect(res.status).to.equal(200);
+    const after = await request.get(
+      '/api/v1/users/ppolicy.lockout/password-status'
+    );
+    expect(after.body.failureCount).to.equal(1);
+    await bind(password);
   });
 });
 

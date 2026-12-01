@@ -2185,7 +2185,7 @@
     "/api/v1/users/{id}/unlock": {
       "post": {
         "summary": "Unlock user account",
-        "description": "Removes the `pwdAccountLockedTime` and `pwdFailureTime` operational\nattributes from the user entry, effectively clearing the lockout state.\nIf the account was not locked the operation still succeeds (idempotent).\n",
+        "description": "Removes the `pwdAccountLockedTime` operational attribute from the\nuser entry, clearing the lockout state. The directory handles\n`pwdFailureTime` itself.\nIf the account was not locked the operation still succeeds (idempotent).\n",
         "parameters": [
           {
             "name": "id",
