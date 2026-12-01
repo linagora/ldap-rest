@@ -1,4 +1,5 @@
-import { randomUUID } from 'crypto';
+import { createPrivateKey, randomUUID, type KeyObject } from 'crypto';
+import { readFileSync } from 'fs';
 
 import type { Express, RequestHandler, Response } from 'express';
 import oidc from 'express-openid-connect';
@@ -30,7 +31,26 @@ import {
 import { DM } from '../../bin/index.js';
 import type { OidcLogoutToken, OidcSessionClaims } from '../../hooks.js';
 
-import { openidconnectOptions } from './auth.options.js';
+import {
+  OIDC_CLIENT_ASSERTION_ALGORITHMS,
+  openidconnectOptions,
+  type OpenidconnectOptions,
+} from './auth.options.js';
+
+/** What signs a `private_key_jwt` assertion, loaded once at startup */
+interface ClientAssertion {
+  /** Handed to the library as is: a PEM string or a JWK object */
+  key: NonNullable<ConfigParams['clientAssertionSigningKey']>;
+  alg: NonNullable<ConfigParams['clientAssertionSigningAlg']>;
+}
+
+/** The key type each signing algorithm needs */
+const keyTypeOf = (alg: string): string | undefined => {
+  if (alg.startsWith('RS') || alg.startsWith('PS')) return 'rsa';
+  if (alg.startsWith('ES')) return 'ec';
+  if (alg === 'Ed25519') return 'ed25519';
+  return undefined;
+};
 
 /** Where the provider sends the browser back, and posts a logout token */
 const CALLBACK = '/callback';
@@ -139,18 +159,23 @@ export default class OpenIDConnect extends AuthBase {
   private readonly origins: readonly string[];
   /** The routes the provider posts to, as `routeKey` writes them */
   private providerRoutes: ReadonlySet<string> = new Set();
+  /** The key `private_key_jwt` signs with, read and checked once */
+  private readonly clientAssertion?: ClientAssertion;
 
   constructor(server: DM) {
     super(server);
-    for (const p of [
-      'oidc_server',
-      'oidc_client_id',
-      'oidc_client_secret',
-      'base_url',
-    ] as const) {
+    for (const p of ['oidc_server', 'oidc_client_id', 'base_url'] as const) {
       if (!this.config[p]) throw new Error(`Missing config parameter ${p}`);
     }
     const settings = this.options(openidconnectOptions);
+    // `private_key_jwt` authenticates with a key, the other methods with the
+    // client secret
+    if (
+      settings.oidc_client_auth_method !== 'private_key_jwt' &&
+      !settings.oidc_client_secret
+    )
+      throw new Error('Missing config parameter oidc_client_secret');
+    this.clientAssertion = this.assertion(settings);
     const sessionSecrets = settings.oidc_session_secret;
     // Not `required: true`: the parser refuses an environment variable that
     // is set but empty for a required option, and the Dockerfile declares
@@ -159,8 +184,16 @@ export default class OpenIDConnect extends AuthBase {
     if (sessionSecrets.length === 0)
       throw new Error('Missing config parameter oidc_session_secret');
     const clientSecret = settings.oidc_client_secret;
+    if (
+      settings.oidc_client_auth_method === 'client_secret_jwt' &&
+      Buffer.byteLength(clientSecret, 'utf8') < 32
+    )
+      this.logger.warn(
+        `${this.name}: the client secret is shorter than the 32 bytes RFC ` +
+          '7518 sets as the minimum for HS256, which client_secret_jwt uses'
+      );
     for (const secret of sessionSecrets) {
-      if (clientSecret.includes(secret))
+      if (clientSecret && clientSecret.includes(secret))
         throw new Error(
           'oidc_session_secret must differ from oidc_client_secret: the ' +
             'session cookie key must not be the client secret nor a ' +
@@ -190,6 +223,142 @@ export default class OpenIDConnect extends AuthBase {
   }
 
   /**
+   * The key a `private_key_jwt` assertion is signed with.
+   *
+   * The file is read and the key parsed here rather than on the first login:
+   * a missing file or an algorithm the key cannot use is a configuration
+   * mistake, and the server should say so when it starts.
+   *
+   * @param settings the plugin's options
+   * @returns the key and algorithm, or undefined for the other methods
+   */
+  private assertion(
+    settings: OpenidconnectOptions
+  ): ClientAssertion | undefined {
+    const method = settings.oidc_client_auth_method;
+    const inline = settings.oidc_client_assertion_signing_key.trim();
+    const file = settings.oidc_client_assertion_signing_key_file.trim();
+    const configured = settings.oidc_client_assertion_signing_alg.trim();
+    if (method !== 'private_key_jwt') {
+      if (inline || file || configured)
+        throw new Error(
+          `${this.name}: the client assertion signing key and algorithm ` +
+            'are only for --oidc-client-auth-method private_key_jwt'
+        );
+      return undefined;
+    }
+    if (inline && file)
+      throw new Error(
+        `${this.name}: --oidc-client-assertion-signing-key and ` +
+          '--oidc-client-assertion-signing-key-file are exclusive'
+      );
+    if (!inline && !file)
+      throw new Error(
+        `${this.name}: --oidc-client-auth-method private_key_jwt requires ` +
+          '--oidc-client-assertion-signing-key or ' +
+          '--oidc-client-assertion-signing-key-file'
+      );
+    let raw: string;
+    try {
+      raw = inline || readFileSync(file, 'utf8');
+    } catch (err) {
+      throw new Error(
+        `${this.name}: cannot read --oidc-client-assertion-signing-key-file ` +
+          `${file}: ${String(err)}`
+      );
+    }
+    return this.parseAssertion(
+      raw,
+      configured,
+      file ? `--oidc-client-assertion-signing-key-file ${file}` : 'the key'
+    );
+  }
+
+  /**
+   * Read a PEM or a JWK, check that its type can sign with the chosen
+   * algorithm, and return what the library takes.
+   *
+   * @param raw the file or option contents
+   * @param configured `--oidc-client-assertion-signing-alg`, possibly empty
+   * @param where what to name in an error
+   * @returns the key as the library expects it, and its algorithm
+   */
+  private parseAssertion(
+    raw: string,
+    configured: string,
+    where: string
+  ): ClientAssertion {
+    const value = raw.trim();
+    if (!value) throw new Error(`${this.name}: ${where} is empty`);
+    let key: string | Record<string, unknown> = value;
+    let embedded = '';
+    let parsed: KeyObject;
+    if (value.startsWith('{')) {
+      let jwk: unknown;
+      try {
+        jwk = JSON.parse(value);
+      } catch (err) {
+        throw new Error(
+          `${this.name}: ${where} is not valid JSON: ${String(err)}`
+        );
+      }
+      if (!jwk || typeof jwk !== 'object' || Array.isArray(jwk))
+        throw new Error(`${this.name}: ${where} is not a JWK object`);
+      const named = (jwk as { alg?: unknown }).alg;
+      if (typeof named === 'string') embedded = named;
+      try {
+        parsed = createPrivateKey({
+          key: jwk as JsonWebKey,
+          format: 'jwk',
+        });
+      } catch (err) {
+        throw new Error(
+          `${this.name}: ${where} is not a private JWK: ${String(err)}`
+        );
+      }
+      key = jwk as Record<string, unknown>;
+    } else {
+      try {
+        parsed = createPrivateKey(value);
+      } catch (err) {
+        throw new Error(
+          `${this.name}: ${where} is not an unencrypted PEM private key: ` +
+            String(err)
+        );
+      }
+    }
+    // Providers name the Ed25519 algorithm EdDSA in their JWKs; the library
+    // knows it as Ed25519
+    const normalize = (alg: string): string =>
+      alg === 'EdDSA' ? 'Ed25519' : alg;
+    const alg = normalize(configured || embedded);
+    if (!alg)
+      throw new Error(
+        `${this.name}: --oidc-client-assertion-signing-alg is required when ` +
+          'the key names no algorithm'
+      );
+    if (!(OIDC_CLIENT_ASSERTION_ALGORITHMS as readonly string[]).includes(alg))
+      throw new Error(
+        `${this.name}: --oidc-client-assertion-signing-alg ${alg} refused; ` +
+          `expected one of ${OIDC_CLIENT_ASSERTION_ALGORITHMS.join(', ')}`
+      );
+    if (configured && embedded && normalize(configured) !== normalize(embedded))
+      throw new Error(
+        `${this.name}: ${where} names algorithm ${embedded}, not ${configured}`
+      );
+    const expected = keyTypeOf(alg);
+    if (parsed.asymmetricKeyType !== expected)
+      throw new Error(
+        `${this.name}: ${where} is a ${parsed.asymmetricKeyType ?? 'non-asymmetric'} ` +
+          `key, not ${expected} as ${alg} requires`
+      );
+    return {
+      key: key as NonNullable<ConfigParams['clientAssertionSigningKey']>,
+      alg: alg as NonNullable<ConfigParams['clientAssertionSigningAlg']>,
+    };
+  }
+
+  /**
    * What is handed to `express-openid-connect`.
    *
    * Built apart from `api` so it can be looked at: leaving `onLogin` out of
@@ -200,6 +369,7 @@ export default class OpenIDConnect extends AuthBase {
   buildConfig(): ConfigParams {
     const settings = this.options(openidconnectOptions);
     const sessionSecrets = settings.oidc_session_secret;
+    const method = settings.oidc_client_auth_method;
     const config: ConfigParams = {
       // The router reads the session and stops there. Whether a request
       // needs one is asked after it, by `requiresAuth()` in `authMethod`:
@@ -212,7 +382,12 @@ export default class OpenIDConnect extends AuthBase {
       clientID: settings.oidc_client_id,
       secret: sessionSecrets.length === 1 ? sessionSecrets[0] : sessionSecrets,
       baseURL: settings.base_url,
-      clientSecret: settings.oidc_client_secret,
+      clientAuthMethod: method,
+      // `private_key_jwt` carries no secret: the library refuses one, and the
+      // secret may be absent from the configuration
+      ...(method === 'private_key_jwt'
+        ? {}
+        : { clientSecret: settings.oidc_client_secret }),
       authorizationParams: {
         response_type: 'code',
         scope: 'openid profile email',
@@ -321,6 +496,12 @@ export default class OpenIDConnect extends AuthBase {
         isLoggedOut: (req: DmRequest): Promise<boolean> => this.loggedOut(req),
       },
     };
+    if (method === 'private_key_jwt') {
+      if (!this.clientAssertion)
+        throw new Error(`${this.name}: private_key_jwt has no signing key`);
+      config.clientAssertionSigningKey = this.clientAssertion.key;
+      config.clientAssertionSigningAlg = this.clientAssertion.alg;
+    }
     return config;
   }
 

@@ -1052,6 +1052,30 @@
     "env": "DM_MIGRATION_PROXY_URL"
   },
   {
+    "cli": "--oidc-client-assertion-signing-alg",
+    "type": "string",
+    "default": "",
+    "env": "DM_OIDC_CLIENT_ASSERTION_SIGNING_ALG"
+  },
+  {
+    "cli": "--oidc-client-assertion-signing-key",
+    "type": "string",
+    "default": "",
+    "env": "DM_OIDC_CLIENT_ASSERTION_SIGNING_KEY"
+  },
+  {
+    "cli": "--oidc-client-assertion-signing-key-file",
+    "type": "string",
+    "default": "",
+    "env": "DM_OIDC_CLIENT_ASSERTION_SIGNING_KEY_FILE"
+  },
+  {
+    "cli": "--oidc-client-auth-method",
+    "type": "string",
+    "default": "client_secret_basic",
+    "env": "DM_OIDC_CLIENT_AUTH_METHOD"
+  },
+  {
     "cli": "--oidc-client-id",
     "type": "string",
     "default": "",

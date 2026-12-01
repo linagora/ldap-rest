@@ -23,6 +23,47 @@ DM_OIDC_SESSION_SECRET="a-session-key-of-32-characters-min"
 DM_BASE_URL="https://api.example.com"
 ```
 
+## Client authentication
+
+`--oidc-client-auth-method` says how the relying party authenticates to the
+provider's token endpoint:
+
+| Method                | What is sent                                       | Requires                    |
+| --------------------- | -------------------------------------------------- | --------------------------- |
+| `client_secret_basic` | the client id and secret in `Authorization: Basic` | `--oidc-client-secret`      |
+| `client_secret_post`  | the client id and secret in the form body          | `--oidc-client-secret`      |
+| `client_secret_jwt`   | a JWT assertion signed with the client secret      | `--oidc-client-secret`      |
+| `private_key_jwt`     | a JWT assertion signed with the client's key       | a signing key and algorithm |
+
+`client_secret_basic` is the default. `client_secret_post` is the method to
+use with a LemonLDAP::NG older than 2.23: `oauth4webapi` percent-encodes the
+Basic credentials as RFC 6749 section 2.3.1 asks, and those versions do not
+decode them, so a client id holding `-` reaches the token endpoint as
+`ldap%2Drest` and the login fails. Every LLNG version decodes the form body.
+
+`client_secret_jwt` signs the assertion with HS256, the only algorithm
+`oauth4webapi` implements for it. A secret shorter than the 32 bytes RFC 7518
+requires for HS256 is reported at startup.
+
+`private_key_jwt` signs with a private key, read once at startup:
+
+```bash
+--oidc-client-auth-method private_key_jwt \
+--oidc-client-assertion-signing-key-file /run/secrets/oidc-client-key.pem \
+--oidc-client-assertion-signing-alg RS256
+```
+
+The key is an unencrypted PKCS#8 PEM or a private JWK, inline with
+`--oidc-client-assertion-signing-key` or in a file with
+`--oidc-client-assertion-signing-key-file`. The two are exclusive.
+`--oidc-client-assertion-signing-alg` takes `RS*`, `PS*`, `ES*` or
+`Ed25519`; it is required with a PEM and optional when the JWK carries `alg`.
+The key type must match the algorithm, and the server refuses to start
+otherwise. `--oidc-client-secret` is not needed with this method.
+
+The client assertion signing key and algorithm are refused with the other
+methods: they would otherwise be silently ignored.
+
 ## Session key
 
 `--oidc-session-secret` is the key of the `appSession` cookie, and the

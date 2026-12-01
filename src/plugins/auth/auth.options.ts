@@ -164,6 +164,31 @@ export const linid1Options = defineOptions({
 });
 export type Linid1Options = OptionsOf<typeof linid1Options>;
 
+/**
+ * How the relying party authenticates to the provider's token endpoint.
+ * `client_secret_jwt` is HS256 only: `oauth4webapi` hard-codes it.
+ */
+export const OIDC_CLIENT_AUTH_METHODS = [
+  'client_secret_basic',
+  'client_secret_post',
+  'client_secret_jwt',
+  'private_key_jwt',
+] as const;
+
+/** Signature algorithms `private_key_jwt` may use */
+export const OIDC_CLIENT_ASSERTION_ALGORITHMS = [
+  'RS256',
+  'RS384',
+  'RS512',
+  'PS256',
+  'PS384',
+  'PS512',
+  'ES256',
+  'ES384',
+  'ES512',
+  'Ed25519',
+] as const;
+
 export const openidconnectOptions = defineOptions({
   oidc_server: opt.string({ env: 'DM_OIDC_SERVER', default: '' }),
   oidc_username_claim: opt.string({
@@ -173,6 +198,23 @@ export const openidconnectOptions = defineOptions({
   oidc_client_id: opt.string({ env: 'DM_OIDC_CLIENT_ID', default: '' }),
   oidc_client_secret: opt.string({
     env: 'DM_OIDC_CLIENT_SECRET',
+    default: '',
+  }),
+  oidc_client_auth_method: opt.string({
+    env: 'DM_OIDC_CLIENT_AUTH_METHOD',
+    default: 'client_secret_basic',
+    choices: OIDC_CLIENT_AUTH_METHODS,
+  }),
+  oidc_client_assertion_signing_key: opt.string({
+    env: 'DM_OIDC_CLIENT_ASSERTION_SIGNING_KEY',
+    default: '',
+  }),
+  oidc_client_assertion_signing_key_file: opt.string({
+    env: 'DM_OIDC_CLIENT_ASSERTION_SIGNING_KEY_FILE',
+    default: '',
+  }),
+  oidc_client_assertion_signing_alg: opt.string({
+    env: 'DM_OIDC_CLIENT_ASSERTION_SIGNING_ALG',
     default: '',
   }),
   // Separate from the client secret on purpose: the library derives the

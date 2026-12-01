@@ -12,6 +12,8 @@ import { DM } from '../../src/bin';
 import OpenIDConnect from '../../src/plugins/auth/openidconnect';
 import ConfigApi from '../../src/plugins/configApi';
 
+import type { FetchRequest } from './nock';
+
 export const SECRET = 'a-secret-long-enough-for-the-library';
 export const SESSION_SECRET = 'a-session-key-long-enough-for-the-library';
 export const BASE_URL = 'http://localhost:3000';
@@ -59,7 +61,9 @@ export const login = async (
   request: ReturnType<typeof supertest>,
   issuer: string,
   tokens: Record<string, unknown> = {},
-  cookie?: string
+  cookie?: string,
+  /** Looks at the token request, to check how the client authenticated */
+  onToken?: (headers: Headers, body: URLSearchParams) => void
 ): Promise<{ cookie: string; idToken: string }> => {
   const start = await request.get('/login');
   const authorize = new URL(start.headers.location);
@@ -82,11 +86,14 @@ export const login = async (
   const idToken = `${header}.${payload}.${signature}`;
   nock(issuer)
     .post('/token')
-    .reply(200, {
-      access_token: 'at',
-      token_type: 'Bearer',
-      id_token: idToken,
-      ...tokens,
+    .reply(200, async (req: FetchRequest) => {
+      onToken?.(req.headers, new URLSearchParams(await req.text()));
+      return {
+        access_token: 'at',
+        token_type: 'Bearer',
+        id_token: idToken,
+        ...tokens,
+      };
     });
   const back = await request
     .get('/callback')
