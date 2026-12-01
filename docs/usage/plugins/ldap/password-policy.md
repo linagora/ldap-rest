@@ -165,13 +165,15 @@ range is reported as no expiry: `expiresAt` and `daysUntilExpiration` are
 POST /api/v1/users/{id}/unlock
 ```
 
-Unlocks a locked account by removing its `pwdAccountLockedTime`. An account
-that is not locked is left as it is, with the same answer.
+Unlocks a locked account by removing its `pwdAccountLockedTime`, a lock whose
+duration has run out included. An account without `pwdAccountLockedTime` is
+left untouched, with the same answer.
 
 `pwdFailureTime` is not written: the schema marks it `NO-USER-MODIFICATION`,
 and the directory refuses a change naming it. OpenLDAP 2.6 removes it along
-with the lock; 2.4 keeps the failures until the user's next successful bind,
-so one more failure before it locks the account again.
+with the lock (observed on 2.6.10); 2.4 keeps the failures until the user's
+next successful bind (observed on 2.4.57), so one more failure before it
+locks the account again.
 
 The "locked forever" marker (`000001010000Z`), which SCIM writes for
 `active: false`, is a `pwdAccountLockedTime` too: unlocking removes it, and

@@ -995,6 +995,16 @@ describe('PasswordPolicy Plugin: unlocking an account', () => {
     request = supertest(dm.app);
   });
 
+  before(async function () {
+    // Without the ppolicy overlay, the directory counts no failure
+    await bind('wrong').catch(() => undefined);
+    const status = await request.get(
+      '/api/v1/users/ppolicy.lockout/password-status'
+    );
+    if (!status.body.failureCount) this.skip();
+    await bind(password);
+  });
+
   after(async () => {
     if (!dm) return;
     await dm.ldap.delete(userDn).catch(() => undefined);
@@ -1002,13 +1012,12 @@ describe('PasswordPolicy Plugin: unlocking an account', () => {
     dm.stop();
   });
 
-  it('unlocks an account the directory locked after failed binds', async function () {
+  it('unlocks an account the directory locked after failed binds', async () => {
     for (let i = 0; i < 3; i++) await bind('wrong').catch(() => undefined);
     let status = await request.get(
       '/api/v1/users/ppolicy.lockout/password-status'
     );
-    // No lock: the directory runs no ppolicy overlay
-    if (!status.body.isLocked) this.skip();
+    expect(status.body.isLocked).to.equal(true);
     expect(status.body.failureCount).to.be.greaterThan(0);
     let refused = false;
     await bind(password).catch(() => (refused = true));
@@ -1035,11 +1044,15 @@ describe('PasswordPolicy Plugin: unlocking an account', () => {
     );
     expect(status.body.isLocked).to.equal(false);
     expect(status.body.failureCount).to.equal(1);
-    // By DN, as a client reaching an account outside the users' base does
+    // By DN, which bypasses ldap_users_base
     const res = await request.post(
       `/api/v1/users/${encodeURIComponent(userDn)}/unlock`
     );
     expect(res.status).to.equal(200);
+    const after = await request.get(
+      '/api/v1/users/ppolicy.lockout/password-status'
+    );
+    expect(after.body.failureCount).to.equal(1);
     await bind(password);
   });
 });
