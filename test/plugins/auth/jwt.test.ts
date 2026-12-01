@@ -511,9 +511,22 @@ describe('core/auth/jwt', () => {
     const ecPem = generateKeyPairSync('ec', { namedCurve: 'P-256' })
       .privateKey.export({ type: 'pkcs8', format: 'pem' })
       .toString();
-    const shortRsaPem = generateKeyPairSync('rsa', { modulusLength: 1024 })
-      .privateKey.export({ type: 'pkcs8', format: 'pem' })
-      .toString();
+    const shortRsaPem = `-----BEGIN PRIVATE KEY-----
+MIICdwIBADANBgkqhkiG9w0BAQEFAASCAmEwggJdAgEAAoGBALoG7aOC2Hoshl/8
+X4efvBQ37a6pxTqOUJyIusiux7xtKePrHAiOobp1/ze7AzjPTSPhfgwumF1HT245
+1X93v+fjjkyZMR1oqV+M4YHFITDc87iep3QOmPybMzS3LG+ZTIVNfu2bXTd0wzLC
+epBsYW+a9Z6NQuPtQ2HmHnqs8IwbAgMBAAECgYEArANsCh4bfh1dw7Phwc76Yte0
+eCWTsimWcKgdzyOOnbVzXsUwDtmUwo4JiMbsm8NUWTFRFIKhcN9Xm1zvBgb88yNo
+ttPPF3x6RnI1FdExWFvcHDkZYBJJZkojbSCXBoIG98ZdclaHVywaVwAwoyILXFqt
+NIYmHg2GwZQ48CpOXEECQQDldWFJOui+qZethofBIHtDd+pqvzByWuCpzJpZSP0j
+HsmsSMv9Gh/dkDUCNOZ7QEWM59MNoRKgUe5eIckTPeKlAkEAz4t54D41slbTRsEb
+LRn7VMri5bcE8C8ipz8Za6AqEUa74Kg4t6tLAzyTdDND3lh+e+qEEyNFGhg351Av
+AFc3vwJARUSSAdFOwX/g0flysdJkY5GnqmHc9iiI+blSPvHRuPBqYR/4tIdWZ0RJ
+PElL6pkUZdz10X92Z/9Tvgbk9HISIQJALrxz14FqyhwvO5GkswVUyYVejugl3ohe
+v1bAPLI2hulsyWxYSVPzcmkjs1kQAXPgF7t5vm2E1Bl8DUTLMMJzNQJBAM8E4vBw
+2TNLQk+Kwit1ccZIZZrbTWM4P7jerheAsAohGwR/eRND9gRehorw1bnoWWm3gwVS
+MmRZooeNuSLFsrw=
+-----END PRIVATE KEY-----`;
 
     const encrypted = (
       env: Record<string, string> = {}
