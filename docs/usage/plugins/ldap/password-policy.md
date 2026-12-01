@@ -173,6 +173,12 @@ and the directory refuses a change naming it. OpenLDAP 2.6 removes it along
 with the lock; 2.4 keeps the failures until the user's next successful bind,
 so one more failure before it locks the account again.
 
+The "locked forever" marker (`000001010000Z`), which SCIM writes for
+`active: false`, is a `pwdAccountLockedTime` too: unlocking removes it, and
+reactivates an account deactivated that way. `password-status` reports it
+with `isLocked: true` and `lockedAt: null`, which tells it from a lock after
+failed binds.
+
 **Path Parameter:**
 
 - `id`: User uid or full DN

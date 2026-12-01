@@ -1030,6 +1030,11 @@ describe('PasswordPolicy Plugin: unlocking an account', () => {
 
   it('leaves the failures of an account that is not locked', async () => {
     await bind('wrong').catch(() => undefined);
+    const status = await request.get(
+      '/api/v1/users/ppolicy.lockout/password-status'
+    );
+    expect(status.body.isLocked).to.equal(false);
+    expect(status.body.failureCount).to.equal(1);
     // By DN, as a client reaching an account outside the users' base does
     const res = await request.post(
       `/api/v1/users/${encodeURIComponent(userDn)}/unlock`
