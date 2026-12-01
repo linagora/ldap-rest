@@ -511,6 +511,9 @@ describe('core/auth/jwt', () => {
     const ecPem = generateKeyPairSync('ec', { namedCurve: 'P-256' })
       .privateKey.export({ type: 'pkcs8', format: 'pem' })
       .toString();
+    const shortRsaPem = generateKeyPairSync('rsa', { modulusLength: 1024 })
+      .privateKey.export({ type: 'pkcs8', format: 'pem' })
+      .toString();
 
     const encrypted = (
       env: Record<string, string> = {}
@@ -709,6 +712,58 @@ describe('core/auth/jwt', () => {
       expect(res.body.user).to.equal('b:backup');
     });
 
+    it('accepts two issuers naming the same decryption key', async () => {
+      const other = 'https://b.example';
+      const { app } = await server({
+        DM_JWT_ISSUER: '',
+        DM_JWT_ISSUERS: JSON.stringify({
+          [provider.issuer]: {
+            jwks_uri: `${provider.issuer}/certs`,
+            decryption_key: pem,
+            key_management_algorithm: ['RSA-OAEP-256'],
+            content_encryption: ['A256GCM'],
+            identity_prefix: 'a:',
+          },
+          [other]: {
+            jwks_uri: `${provider.issuer}/certs`,
+            decryption_key: pem,
+            key_management_algorithm: ['RSA-OAEP-256'],
+            content_encryption: ['A256GCM'],
+            identity_prefix: 'b:',
+          },
+        }),
+      });
+      const a = await call(
+        app,
+        await encrypt(await sign({}), publicKey)
+      ).expect(200);
+      expect(a.body.user).to.equal('a:backup');
+      const b = await call(
+        app,
+        await encrypt(await sign({ iss: other }), publicKey)
+      ).expect(200);
+      expect(b.body.user).to.equal('b:backup');
+    });
+
+    it('refuses a JWE whose inner alg is not listed, without fetching keys', async () => {
+      const { app } = await server({
+        DM_JWT_JWKS_URI: `${provider.issuer}/certs`,
+        DM_JWT_ALGORITHMS: 'RS256',
+        DM_JWT_DECRYPTION_KEY: pem,
+        DM_JWT_KEY_MANAGEMENT_ALGORITHMS: 'RSA-OAEP-256',
+        DM_JWT_CONTENT_ENCRYPTIONS: 'A256GCM',
+      });
+      const hits = provider.jwksHits;
+      await call(
+        app,
+        await encrypt(
+          await sign({}, others.ES256, { alg: 'ES256', kid: 'ES256' }),
+          publicKey
+        )
+      ).expect(401);
+      expect(provider.jwksHits).to.equal(hits);
+    });
+
     it('refuses a JWE when the inner issuer does not accept its key', async () => {
       const other = 'https://b.example';
       const otherPem = generateKeyPairSync('rsa', { modulusLength: 2048 })
@@ -782,6 +837,25 @@ describe('core/auth/jwt', () => {
           DM_JWT_CONTENT_ENCRYPTIONS: 'A256GCM',
         },
         'not rsa',
+      ],
+      [
+        {
+          DM_JWT_DECRYPTION_KEY: JSON.stringify({
+            kty: 'oct',
+            k: Buffer.alloc(16).toString('base64url'),
+          }),
+          DM_JWT_KEY_MANAGEMENT_ALGORITHMS: 'dir',
+          DM_JWT_CONTENT_ENCRYPTIONS: 'A256GCM',
+        },
+        'dir with A256GCM needs 32',
+      ],
+      [
+        {
+          DM_JWT_DECRYPTION_KEY: shortRsaPem,
+          DM_JWT_KEY_MANAGEMENT_ALGORITHMS: 'RSA-OAEP-256',
+          DM_JWT_CONTENT_ENCRYPTIONS: 'A256GCM',
+        },
+        '1024-bit RSA key; RSA-OAEP needs at least 2048 bits',
       ],
       [{ DM_JWT_ENCRYPTED_ONLY: 'true' }, 'needs a decryption key'],
     ] as Array<[Record<string, string>, string]>) {

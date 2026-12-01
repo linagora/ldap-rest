@@ -117,6 +117,26 @@ const HMAC_SECRET_BYTES: Record<string, number> = {
   HS512: 64,
 };
 
+/** The key size each symmetric key-wrap algorithm requires, in bytes */
+const KEY_WRAP_BYTES: Record<string, number> = {
+  A128KW: 16,
+  A192KW: 24,
+  A256KW: 32,
+  A128GCMKW: 16,
+  A192GCMKW: 24,
+  A256GCMKW: 32,
+};
+
+/** The content encryption key size each `enc` requires, in bytes */
+const CONTENT_KEY_BYTES: Record<string, number> = {
+  A128GCM: 16,
+  A192GCM: 24,
+  A256GCM: 32,
+  'A128CBC-HS256': 32,
+  'A192CBC-HS384': 48,
+  'A256CBC-HS512': 64,
+};
+
 /** The JWE key management algorithms a symmetric key can serve */
 const symmetricKeyManagement = (alg: string): boolean =>
   alg === 'dir' || /^A(128|192|256)(GCM)?KW$/.test(alg);
@@ -552,6 +572,34 @@ export default class AuthJwt extends AuthBase {
         `${this.name}: ${where} is a ${actual ?? 'non-asymmetric'} key, ` +
           `not ${expected} as ${keyManagement.join(', ')} requires`
       );
+    // A key of the wrong size only fails when a token arrives, as a 401
+    // with no hint at the configuration
+    if (key instanceof Uint8Array) {
+      for (const alg of keyManagement) {
+        const size = KEY_WRAP_BYTES[alg];
+        if (size !== undefined && key.length !== size)
+          throw new Error(
+            `${this.name}: ${where} is ${key.length} bytes, but ${alg} ` +
+              `needs ${size}`
+          );
+        if (alg === 'dir')
+          for (const enc of contentEncryption) {
+            const needed = CONTENT_KEY_BYTES[enc];
+            if (needed !== undefined && key.length !== needed)
+              throw new Error(
+                `${this.name}: ${where} is ${key.length} bytes, but dir ` +
+                  `with ${enc} needs ${needed}`
+              );
+          }
+      }
+    } else if (expected === 'rsa') {
+      const bits = key.asymmetricKeyDetails?.modulusLength ?? 0;
+      if (bits > 0 && bits < 2048)
+        throw new Error(
+          `${this.name}: ${where} is a ${bits}-bit RSA key; RSA-OAEP needs ` +
+            'at least 2048 bits'
+        );
+    }
     return { key, keyManagement, contentEncryption, kid };
   }
 
@@ -666,7 +714,7 @@ export default class AuthJwt extends AuthBase {
       cty?: unknown;
       zip?: unknown;
     };
-    // jose would decompress it, without a bound by default
+    // Refused rather than decompressed: this server never issues one
     if (zip !== undefined) return this.refuse(res, 'compressed JWE refused');
     if (typeof alg !== 'string' || typeof enc !== 'string')
       return this.refuse(res, 'JWE without alg or enc');
@@ -684,6 +732,7 @@ export default class AuthJwt extends AuthBase {
     );
     if (candidates.length === 0)
       return this.refuse(res, 'no trusted key decrypts this JWE');
+    let refusedKey = false;
     for (const d of candidates) {
       let plaintext: Uint8Array;
       try {
@@ -709,16 +758,34 @@ export default class AuthJwt extends AuthBase {
           res,
           'the inner JWT names an issuer that does not accept encrypted tokens'
         );
-      if (trusted.decryption !== d)
-        return this.refuse(
-          res,
-          'the inner JWT names an issuer that does not accept this key'
-        );
+      // The same pre-check as a plain JWS, before any key is fetched
+      let innerAlg: unknown;
+      try {
+        ({ alg: innerAlg } = decodeProtectedHeader(inner));
+      } catch {
+        return this.refuse(res, 'unreadable inner JWT header');
+      }
+      if (
+        typeof innerAlg !== 'string' ||
+        !trusted.algorithms.includes(innerAlg)
+      )
+        return this.refuse(res, 'unreadable, or alg not allowed');
+      // Two entries may name the same key: another candidate can be the one
+      // this issuer accepts
+      if (trusted.decryption !== d) {
+        refusedKey = true;
+        continue;
+      }
       const payload = await this.checked(inner, trusted, res);
       if (payload) this.identity(req, res, next, payload, trusted);
       return;
     }
-    return this.refuse(res, 'no key decrypts this JWE');
+    return this.refuse(
+      res,
+      refusedKey
+        ? 'the inner JWT names an issuer that does not accept this key'
+        : 'no key decrypts this JWE'
+    );
   }
 
   /**

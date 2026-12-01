@@ -79,6 +79,12 @@ option of the same name.
 | `type`                     | `--jwt-type`                     | Required `typ` header                                  |
 | `identity_prefix`          | none                             | Text put before the identity, required, see below      |
 
+The four decryption fields form a block: an entry that sets any of
+`decryption_key`, `decryption_key_file`, `key_management_algorithm` or
+`content_encryption` replaces the global decryption configuration as a
+whole. It must then name a key and both algorithm lists; they do not fall
+back field by field.
+
 An unknown field, or a value of the wrong type, stops the server: a
 misspelt `audiences` would otherwise drop the audience check.
 `--jwt-issuers` replaces `--jwt-issuer`, `--jwt-jwks-uri` and
@@ -157,7 +163,7 @@ a key of its own, then verifies the inner JWS with the issuer's keys.
 The key is ldap-rest's own: with RSA-OAEP or ECDH-ES, it is a key pair whose
 public half is registered at the provider, and the same key can be registered
 at several providers. `--jwt-decryption-key` is the global key; an entry of
-`--jwt-issuers` may name its own `decryption_key`, for a provider that uses a
+`--jwt-issuers` may name its own decryption block, for a provider that uses a
 different key. The inline and `-file` forms are exclusive, and the file is
 read once at startup and trimmed.
 
@@ -166,7 +172,9 @@ The key is an unencrypted PEM private key, a private JWK, or an `oct` JWK for
 and refused without one. `--jwt-key-management-algorithm` takes `dir`,
 `RSA-OAEP*`, `ECDH-ES*`, `A*KW` and `A*GCMKW`; `--jwt-content-encryption`
 takes `A*GCM` and `A*CBC-HS*`. PBES2 is refused: it derives the key from a
-password, which this server does not hold.
+password, which this server does not hold. The key size is checked at
+startup: an `oct` key must fit `dir` with every listed `enc` and every
+`A*KW`, and an RSA key must be at least 2048 bits.
 
 The outer header is read before decryption: a `zip` (compressed) token is
 refused, and `alg`/`enc` must be listed. The `kid` of the outer header
