@@ -7,10 +7,13 @@
  * See `docs/usage/plugins/auth/jwt.md`.
  * @group Plugins
  */
+import { createPrivateKey, type KeyObject } from 'crypto';
+import { readFileSync } from 'fs';
 import { performance } from 'perf_hooks';
 
 import type { Response } from 'express';
 import {
+  compactDecrypt,
   createLocalJWKSet,
   createRemoteJWKSet,
   customFetch,
@@ -34,7 +37,9 @@ import type { Role } from '../../abstract/plugin.js';
 
 import {
   JWT_ALGORITHMS,
+  JWT_CONTENT_ENCRYPTIONS,
   JWT_HMAC_ALGORITHMS,
+  JWT_KEY_MANAGEMENT_ALGORITHMS,
   jwtOptions,
   type JwtIssuerSettings,
   type JwtOptions,
@@ -55,6 +60,8 @@ const TOKEN_ERRORS = new Set([
   'ERR_JWS_SIGNATURE_VERIFICATION_FAILED',
   'ERR_JOSE_ALG_NOT_ALLOWED',
   'ERR_JOSE_NOT_SUPPORTED',
+  'ERR_JWE_INVALID',
+  'ERR_JWE_DECRYPTION_FAILED',
   'ERR_JWKS_NO_MATCHING_KEY',
 ]);
 
@@ -62,6 +69,16 @@ const BEARER = /^Bearer[ \t]+([^\s]+)[ \t]*$/i;
 
 const codeOf = (err: unknown): unknown =>
   err && typeof err === 'object' ? (err as { code?: unknown }).code : undefined;
+
+/** The `iss` an unverified token carries, when it is readable */
+const issuerOf = (token: string): string | undefined => {
+  try {
+    const { iss } = decodeJwt(token);
+    return typeof iss === 'string' ? iss : undefined;
+  } catch {
+    return undefined;
+  }
+};
 
 /**
  * The keys are unavailable, and the failure was logged where it happened:
@@ -76,10 +93,15 @@ const loopback = (url: URL): boolean =>
 /** The fields an entry of `--jwt-issuers` may hold, and their type */
 const ISSUER_FIELDS: Record<
   keyof JwtIssuerSettings,
-  'string' | 'array' | 'string-or-array'
+  'string' | 'array' | 'string-or-array' | 'boolean'
 > = {
   jwks_uri: 'string',
   secret: 'string-or-array',
+  decryption_key: 'string',
+  decryption_key_file: 'string',
+  key_management_algorithm: 'array',
+  content_encryption: 'array',
+  encrypted_only: 'boolean',
   audience: 'array',
   algorithm: 'array',
   identity_claim: 'string',
@@ -95,6 +117,57 @@ const HMAC_SECRET_BYTES: Record<string, number> = {
   HS512: 64,
 };
 
+/** The key size each symmetric key-wrap algorithm requires, in bytes */
+const KEY_WRAP_BYTES: Record<string, number> = {
+  A128KW: 16,
+  A192KW: 24,
+  A256KW: 32,
+  A128GCMKW: 16,
+  A192GCMKW: 24,
+  A256GCMKW: 32,
+};
+
+/** The content encryption key size each `enc` requires, in bytes */
+const CONTENT_KEY_BYTES: Record<string, number> = {
+  A128GCM: 16,
+  A192GCM: 24,
+  A256GCM: 32,
+  'A128CBC-HS256': 32,
+  'A192CBC-HS384': 48,
+  'A256CBC-HS512': 64,
+};
+
+/** The JWE key management algorithms a symmetric key can serve */
+const symmetricKeyManagement = (alg: string): boolean =>
+  alg === 'dir' || /^A(128|192|256)(GCM)?KW$/.test(alg);
+
+/** The key type a JWE key management algorithm needs */
+const keyTypeOf = (alg: string): 'rsa' | 'ec' | 'oct' | undefined => {
+  if (alg.startsWith('RSA-OAEP')) return 'rsa';
+  if (alg.startsWith('ECDH-ES')) return 'ec';
+  if (symmetricKeyManagement(alg)) return 'oct';
+  return undefined;
+};
+
+/** What decrypts a JWE token, loaded once at startup */
+interface Decryption {
+  /** A private key, or the raw key `dir` and the AES key-wrap algorithms use */
+  key: KeyObject | Uint8Array;
+  keyManagement: string[];
+  contentEncryption: string[];
+  /** The `kid` the key names, when it names one */
+  kid?: string;
+}
+
+/** `cty` of a JWT carrying a nested JWT, case-insensitively */
+const isJwtContentType = (cty: string): boolean => {
+  const normalized = cty.toLowerCase();
+  return (
+    (normalized.includes('/') ? normalized : `application/${normalized}`) ===
+    'application/jwt'
+  );
+};
+
 /**
  * An issuer this server trusts, with its own keys: a provider that cannot be
  * reached answers 503 for its own tokens only.
@@ -106,6 +179,10 @@ interface Trusted {
   jwksUri?: URL;
   /** HMAC secrets, in the order they are tried; exclusive with jwksUri */
   secrets?: Uint8Array[];
+  /** What decrypts this issuer's JWE tokens, when it issues any */
+  decryption?: Decryption;
+  /** Refuse a plain JWS from this issuer */
+  encryptedOnly: boolean;
   claim: string;
   /** Put before the identity, so that two issuers' clients stay apart */
   prefix: string;
@@ -136,10 +213,22 @@ export default class AuthJwt extends AuthBase {
   private readonly trusted = new Map<string, Trusted>();
   /** Whether `--jwt-issuers` lists them, rather than `--jwt-issuer` */
   private readonly several: boolean;
+  /**
+   * ldap-rest's own decryption key, shared by every issuer that does not
+   * name one: the same key can be registered at several providers
+   */
+  private readonly globalDecryption?: Decryption;
 
   constructor(...args: ConstructorParameters<typeof AuthBase>) {
     super(...args);
     this.settings = this.options(jwtOptions);
+    this.globalDecryption = this.decryption(
+      this.settings.jwt_decryption_key.trim(),
+      this.settings.jwt_decryption_key_file.trim(),
+      this.settings.jwt_key_management_algorithm,
+      this.settings.jwt_content_encryption,
+      ''
+    );
     const issuers = Object.entries(this.settings.jwt_issuers ?? {});
     this.several = issuers.length > 0;
     if (!this.several) {
@@ -184,7 +273,9 @@ export default class AuthJwt extends AuthBase {
             ? typeof value === 'string'
             : kind === 'array'
               ? list
-              : typeof value === 'string' || list;
+              : kind === 'boolean'
+                ? typeof value === 'boolean'
+                : typeof value === 'string' || list;
         if (!ok)
           throw new Error(
             `${this.name}: ${where}"${field}" must be ` +
@@ -192,7 +283,9 @@ export default class AuthJwt extends AuthBase {
                 ? 'a string'
                 : kind === 'array'
                   ? 'a list of strings'
-                  : 'a string or a list of strings')
+                  : kind === 'boolean'
+                    ? 'true or false'
+                    : 'a string or a list of strings')
           );
       }
       // The key is compared with the token's iss as is: no trimming
@@ -300,6 +393,28 @@ export default class AuthJwt extends AuthBase {
           `which needs ${secretOption}`
       );
     }
+    // A per-issuer key is for a provider that registered its own key; left
+    // out, the global key is ldap-rest's, shared by every issuer
+    const ownDecryption =
+      entry.decryption_key !== undefined ||
+      entry.decryption_key_file !== undefined ||
+      entry.key_management_algorithm !== undefined ||
+      entry.content_encryption !== undefined;
+    const decryption = ownDecryption
+      ? this.decryption(
+          (entry.decryption_key ?? '').trim(),
+          (entry.decryption_key_file ?? '').trim(),
+          entry.key_management_algorithm ?? [],
+          entry.content_encryption ?? [],
+          where
+        )
+      : this.globalDecryption;
+    const encryptedOnly = entry.encrypted_only ?? s.jwt_encrypted_only;
+    if (encryptedOnly && !decryption)
+      throw new Error(
+        `${this.name}: ${where ? `${where}encrypted_only` : '--jwt-encrypted-only'} ` +
+          'needs a decryption key'
+      );
     this.httpUrl(issuer, where ? `--jwt-issuers "${issuer}"` : '--jwt-issuer');
     this.trusted.set(issuer, {
       issuer,
@@ -309,6 +424,8 @@ export default class AuthJwt extends AuthBase {
         secrets.length > 0
           ? secrets.map(secret => new TextEncoder().encode(secret))
           : undefined,
+      decryption,
+      encryptedOnly,
       claim,
       prefix: entry.identity_prefix ?? '',
       allowed,
@@ -322,6 +439,168 @@ export default class AuthJwt extends AuthBase {
         ...(type ? { typ: type } : {}),
       },
     });
+  }
+
+  /**
+   * What decrypts this issuer's JWE tokens, if it issues any. A JWE carries
+   * no readable `iss`, so the key and the algorithms it serves are checked
+   * here, once, rather than on the request path.
+   */
+  private decryption(
+    inline: string,
+    file: string,
+    keyManagement: string[],
+    contentEncryption: string[],
+    where: string
+  ): Decryption | undefined {
+    const keyOption = where ? `${where}decryption_key` : '--jwt-decryption-key';
+    const fileOption = where
+      ? `${where}decryption_key_file`
+      : '--jwt-decryption-key-file';
+    const algOption = where
+      ? `${where}key_management_algorithm`
+      : '--jwt-key-management-algorithm';
+    const encOption = where
+      ? `${where}content_encryption`
+      : '--jwt-content-encryption';
+    if (inline && file)
+      throw new Error(
+        `${this.name}: ${keyOption} and ${fileOption} are exclusive`
+      );
+    if (!inline && !file) {
+      if (keyManagement.length > 0 || contentEncryption.length > 0)
+        throw new Error(
+          `${this.name}: ${algOption} and ${encOption} need ${keyOption}`
+        );
+      return undefined;
+    }
+    if (keyManagement.length === 0)
+      throw new Error(`${this.name}: ${keyOption} needs ${algOption}`);
+    if (contentEncryption.length === 0)
+      throw new Error(`${this.name}: ${keyOption} needs ${encOption}`);
+    const refusedAlg = keyManagement.filter(
+      alg => !JWT_KEY_MANAGEMENT_ALGORITHMS.includes(alg)
+    );
+    if (refusedAlg.length > 0)
+      throw new Error(
+        `${this.name}: ${algOption} ${refusedAlg.join(', ')} refused; ` +
+          `known algorithms: ${JWT_KEY_MANAGEMENT_ALGORITHMS.join(', ')}`
+      );
+    const refusedEnc = contentEncryption.filter(
+      enc => !JWT_CONTENT_ENCRYPTIONS.includes(enc)
+    );
+    if (refusedEnc.length > 0)
+      throw new Error(
+        `${this.name}: ${encOption} ${refusedEnc.join(', ')} refused; ` +
+          `known content encryptions: ${JWT_CONTENT_ENCRYPTIONS.join(', ')}`
+      );
+    let raw: string;
+    try {
+      raw = inline || readFileSync(file, 'utf8');
+    } catch (err) {
+      throw new Error(
+        `${this.name}: cannot read ${fileOption} ${file}: ${String(err)}`
+      );
+    }
+    return this.parseDecryptionKey(
+      raw.trim(),
+      keyManagement,
+      contentEncryption,
+      file ? `${fileOption} ${file}` : keyOption
+    );
+  }
+
+  /**
+   * Read a private key or an `oct` JWK and check that it can serve every
+   * algorithm the issuer accepts.
+   */
+  private parseDecryptionKey(
+    raw: string,
+    keyManagement: string[],
+    contentEncryption: string[],
+    where: string
+  ): Decryption {
+    if (!raw) throw new Error(`${this.name}: ${where} is empty`);
+    let key: KeyObject | Uint8Array;
+    let kid: string | undefined;
+    if (raw.startsWith('{')) {
+      let jwk: unknown;
+      try {
+        jwk = JSON.parse(raw);
+      } catch (err) {
+        throw new Error(
+          `${this.name}: ${where} is not valid JSON: ${String(err)}`
+        );
+      }
+      if (!jwk || typeof jwk !== 'object' || Array.isArray(jwk))
+        throw new Error(`${this.name}: ${where} is not a JWK object`);
+      const record = jwk as Record<string, unknown>;
+      if (typeof record.kid === 'string') kid = record.kid;
+      if (record.kty === 'oct') {
+        if (typeof record.k !== 'string')
+          throw new Error(`${this.name}: ${where} has no "k" member`);
+        key = new Uint8Array(Buffer.from(record.k, 'base64url'));
+      } else {
+        try {
+          key = createPrivateKey({ key: jwk as JsonWebKey, format: 'jwk' });
+        } catch (err) {
+          throw new Error(
+            `${this.name}: ${where} is not a private JWK: ${String(err)}`
+          );
+        }
+      }
+    } else {
+      try {
+        key = createPrivateKey(raw);
+      } catch (err) {
+        throw new Error(
+          `${this.name}: ${where} is not an unencrypted PEM private key: ` +
+            String(err)
+        );
+      }
+    }
+    const types = new Set(keyManagement.map(keyTypeOf));
+    if (types.size !== 1 || types.has(undefined))
+      throw new Error(
+        `${this.name}: ${where}: ${keyManagement.join(', ')} do not all ` +
+          'use the same kind of key'
+      );
+    const expected = [...types][0];
+    const actual = key instanceof Uint8Array ? 'oct' : key.asymmetricKeyType;
+    if (actual !== expected)
+      throw new Error(
+        `${this.name}: ${where} is a ${actual ?? 'non-asymmetric'} key, ` +
+          `not ${expected} as ${keyManagement.join(', ')} requires`
+      );
+    // A key of the wrong size only fails when a token arrives, as a 401
+    // with no hint at the configuration
+    if (key instanceof Uint8Array) {
+      for (const alg of keyManagement) {
+        const size = KEY_WRAP_BYTES[alg];
+        if (size !== undefined && key.length !== size)
+          throw new Error(
+            `${this.name}: ${where} is ${key.length} bytes, but ${alg} ` +
+              `needs ${size}`
+          );
+        if (alg === 'dir')
+          for (const enc of contentEncryption) {
+            const needed = CONTENT_KEY_BYTES[enc];
+            if (needed !== undefined && key.length !== needed)
+              throw new Error(
+                `${this.name}: ${where} is ${key.length} bytes, but dir ` +
+                  `with ${enc} needs ${needed}`
+              );
+          }
+      }
+    } else if (expected === 'rsa') {
+      const bits = key.asymmetricKeyDetails?.modulusLength ?? 0;
+      if (bits > 0 && bits < 2048)
+        throw new Error(
+          `${this.name}: ${where} is a ${bits}-bit RSA key; RSA-OAEP needs ` +
+            'at least 2048 bits'
+        );
+    }
+    return { key, keyManagement, contentEncryption, kid };
   }
 
   /**
@@ -390,6 +669,9 @@ export default class AuthJwt extends AuthBase {
     res: Response,
     next: () => void
   ): Promise<void> {
+    const parts = token.split('.').length;
+    if (parts === 5) return this.verifyEncrypted(token, req, res, next);
+    if (parts !== 3) return this.refuse(res, 'not a compact JWT');
     // Refused before the keys are fetched: a token that cannot verify is
     // answered 401 even with the provider unreachable, and does not reach it
     let alg: unknown;
@@ -400,29 +682,158 @@ export default class AuthJwt extends AuthBase {
     }
     const trusted = this.trustedFor(token);
     if (!trusted) return this.refuse(res, 'unreadable, or issuer not trusted');
+    if (trusted.encryptedOnly)
+      return this.refuse(res, 'this issuer requires an encrypted token');
     if (typeof alg !== 'string' || !trusted.algorithms.includes(alg))
       return this.refuse(res, 'unreadable, or alg not allowed');
-    let payload: JWTPayload;
+    const payload = await this.checked(token, trusted, res);
+    if (payload) this.identity(req, res, next, payload, trusted);
+  }
+
+  /**
+   * A JWE token, whose plaintext is the signed JWT. The outer key only says
+   * who can read it: the `iss` of the inner JWS is what selects the keys that
+   * authenticate it, as for a plain JWS.
+   */
+  private async verifyEncrypted(
+    token: string,
+    req: DmRequest,
+    res: Response,
+    next: () => void
+  ): Promise<void> {
+    let header: ReturnType<typeof decodeProtectedHeader>;
     try {
-      payload = await this.verified(token, trusted);
+      header = decodeProtectedHeader(token);
+    } catch {
+      return this.refuse(res, 'unreadable JWE header');
+    }
+    const { alg, enc, kid, cty, zip } = header as {
+      alg?: unknown;
+      enc?: unknown;
+      kid?: unknown;
+      cty?: unknown;
+      zip?: unknown;
+    };
+    // Refused rather than decompressed: this server never issues one
+    if (zip !== undefined) return this.refuse(res, 'compressed JWE refused');
+    if (typeof alg !== 'string' || typeof enc !== 'string')
+      return this.refuse(res, 'JWE without alg or enc');
+    // The decryption key is ldap-rest's: the same key can be registered at
+    // several providers, so the keys are tried once each, not once per issuer
+    const keys = new Set<Decryption>();
+    for (const t of this.trusted.values())
+      if (t.decryption) keys.add(t.decryption);
+    if (this.globalDecryption) keys.add(this.globalDecryption);
+    const candidates = [...keys].filter(
+      d =>
+        d.keyManagement.includes(alg) &&
+        d.contentEncryption.includes(enc) &&
+        (typeof kid !== 'string' || d.kid === undefined || d.kid === kid)
+    );
+    if (candidates.length === 0)
+      return this.refuse(res, 'no trusted key decrypts this JWE');
+    let refusedKey = false;
+    for (const d of candidates) {
+      let plaintext: Uint8Array;
+      try {
+        ({ plaintext } = await compactDecrypt(token, d.key, {
+          keyManagementAlgorithms: [alg],
+          contentEncryptionAlgorithms: [enc],
+        }));
+      } catch {
+        // Another configured key may be the one the token was encrypted to
+        continue;
+      }
+      if (typeof cty === 'string' && !isJwtContentType(cty))
+        return this.refuse(res, `JWE cty ${cty} is not JWT`);
+      const inner = new TextDecoder().decode(plaintext);
+      if (inner.split('.').length !== 3)
+        return this.refuse(res, 'JWE payload is not a JWS');
+      const issuer = issuerOf(inner);
+      const trusted = issuer ? this.trusted.get(issuer) : undefined;
+      if (!trusted)
+        return this.refuse(res, 'the inner JWT names an untrusted issuer');
+      if (!trusted.decryption)
+        return this.refuse(
+          res,
+          'the inner JWT names an issuer that does not accept encrypted tokens'
+        );
+      // The same pre-check as a plain JWS, before any key is fetched
+      let innerAlg: unknown;
+      try {
+        ({ alg: innerAlg } = decodeProtectedHeader(inner));
+      } catch {
+        return this.refuse(res, 'unreadable inner JWT header');
+      }
+      if (
+        typeof innerAlg !== 'string' ||
+        !trusted.algorithms.includes(innerAlg)
+      )
+        return this.refuse(res, 'unreadable, or alg not allowed');
+      // Two entries may name the same key: another candidate can be the one
+      // this issuer accepts
+      if (trusted.decryption !== d) {
+        refusedKey = true;
+        continue;
+      }
+      const payload = await this.checked(inner, trusted, res);
+      if (payload) this.identity(req, res, next, payload, trusted);
+      return;
+    }
+    return this.refuse(
+      res,
+      refusedKey
+        ? 'the inner JWT names an issuer that does not accept this key'
+        : 'no key decrypts this JWE'
+    );
+  }
+
+  /**
+   * Verify a token, and answer the request when it cannot be: 401 for a
+   * token jose refuses, 503 when the keys could not be had.
+   *
+   * @returns the claims, or undefined once the response is sent
+   */
+  private async checked(
+    token: string,
+    t: Trusted,
+    res: Response
+  ): Promise<JWTPayload | undefined> {
+    try {
+      return await this.verified(token, t);
     } catch (err) {
       const code = codeOf(err);
       if (typeof code === 'string' && TOKEN_ERRORS.has(code))
-        return this.refuse(res, code);
-      if (err instanceof KeysUnavailable)
-        this.logger.debug(`${this.name}: 503: ${err.message}`);
-      else
-        this.logger.error(`${this.name}: cannot verify tokens: ${String(err)}`);
-      return serviceUnavailable(res);
+        this.refuse(res, code);
+      else {
+        if (err instanceof KeysUnavailable)
+          this.logger.debug(`${this.name}: 503: ${err.message}`);
+        else
+          this.logger.error(
+            `${this.name}: cannot verify tokens: ${String(err)}`
+          );
+        serviceUnavailable(res);
+      }
+      return undefined;
     }
-    const identity = payload[trusted.claim];
+  }
+
+  /** Publish the caller a verified token names, or refuse it */
+  private identity(
+    req: DmRequest,
+    res: Response,
+    next: () => void,
+    payload: JWTPayload,
+    t: Trusted
+  ): void {
+    const identity = payload[t.claim];
     if (typeof identity !== 'string' || identity.length === 0)
-      return this.refuse(res, `no "${trusted.claim}" claim`);
-    if (trusted.allowed.length > 0 && !trusted.allowed.includes(identity)) {
+      return this.refuse(res, `no "${t.claim}" claim`);
+    if (t.allowed.length > 0 && !t.allowed.includes(identity)) {
       this.logger.warn(`${this.name}: client ${identity} is not allowed`);
       return forbidden(res);
     }
-    this.publishIdentity(req, trusted.prefix + identity);
+    this.publishIdentity(req, t.prefix + identity);
     next();
   }
 
@@ -434,13 +845,8 @@ export default class AuthJwt extends AuthBase {
    * naming another. An unknown issuer is refused without fetching anything.
    */
   private trustedFor(token: string): Trusted | undefined {
-    let iss: unknown;
-    try {
-      ({ iss } = decodeJwt(token));
-    } catch {
-      return undefined;
-    }
-    return typeof iss === 'string' ? this.trusted.get(iss) : undefined;
+    const issuer = issuerOf(token);
+    return issuer ? this.trusted.get(issuer) : undefined;
   }
 
   private async verified(token: string, t: Trusted): Promise<JWTPayload> {
