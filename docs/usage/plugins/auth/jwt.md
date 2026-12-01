@@ -118,12 +118,13 @@ the server. The default algorithm list is asymmetric, so a secret needs
 
 `--jwt-secret` may be repeated, or `DM_JWT_SECRETS` may hold a list: the
 secrets are tried in order, so a rotation keeps the previous one valid until
-its tokens expire. `DM_JWT_SECRETS` splits on `,`, `;` and newlines: a secret
-holding one of those characters must be given with repeated `--jwt-secret`,
-or with the JSON form for `--jwt-issuers`. Each secret must be at least 32
-bytes for HS256, 48 for HS384 and 64 for HS512, as RFC 7518 requires. The
-value is used as written, in UTF-8 bytes: a provider that base64-decodes its
-secret before using it needs the decoded value here.
+its tokens expire. `DM_JWT_SECRETS` splits on `;` when the value holds one,
+otherwise on `,` and newlines: a secret holding one of those characters must
+be given with repeated `--jwt-secret`, or with the JSON form for
+`--jwt-issuers`. Each secret is trimmed, then measured in UTF-8 bytes: at
+least 32 bytes for HS256, 48 for HS384 and 64 for HS512, as RFC 7518
+requires. A provider that base64-decodes its secret before using it needs
+the decoded value here.
 
 Whoever holds the secret can sign tokens for that issuer: prefer an
 asymmetric key where the provider offers one, and never reuse the secret
