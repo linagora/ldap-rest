@@ -152,11 +152,17 @@ export default class AuthJwt extends AuthBase {
       this.trust(issuer, {}, '');
       return;
     }
-    // Two sources of trust would leave it unclear which one a token answers to
-    if (this.settings.jwt_issuer.trim() || this.settings.jwt_jwks_uri.trim())
+    // Two sources of trust would leave it unclear which one a token answers
+    // to. A global secret would also let its holder sign for every issuer.
+    if (
+      this.settings.jwt_issuer.trim() ||
+      this.settings.jwt_jwks_uri.trim() ||
+      this.settings.jwt_secret.length > 0
+    )
       throw new Error(
-        `${this.name}: --jwt-issuers replaces --jwt-issuer and --jwt-jwks-uri; ` +
-          'name every issuer, and its jwks_uri, in --jwt-issuers'
+        `${this.name}: --jwt-issuers replaces --jwt-issuer, --jwt-jwks-uri ` +
+          'and --jwt-secret; name every issuer, its jwks_uri or its secret, ' +
+          'in --jwt-issuers'
       );
     for (const [issuer, entry] of issuers) {
       const where = `--jwt-issuers "${issuer}": `;
@@ -243,13 +249,14 @@ export default class AuthJwt extends AuthBase {
       .map(c => c.trim())
       .filter(Boolean);
     const algorithms = entry.algorithm ?? s.jwt_algorithm;
-    const rawSecret = entry.secret ?? s.jwt_secret;
+    // --jwt-secret never applies to --jwt-issuers: one secret would let its
+    // holder sign for every issuer
+    const rawSecret = where ? entry.secret : s.jwt_secret;
     const secrets = (Array.isArray(rawSecret) ? rawSecret : [rawSecret])
       .filter((value): value is string => typeof value === 'string')
       .map(value => value.trim())
       .filter(Boolean);
-    const secretOption =
-      entry.secret !== undefined ? option('secret') : '--jwt-secret';
+    const secretOption = where ? option('secret') : '--jwt-secret';
     if (!claim)
       throw new Error(`${this.name}: ${option('identity_claim')} is empty`);
     if (algorithms.length === 0)
@@ -276,7 +283,7 @@ export default class AuthJwt extends AuthBase {
       if (hmac.length !== algorithms.length)
         throw new Error(
           `${this.name}: ${option('algorithm')} must list only HS* ` +
-            `algorithms when ${secretOption} is set`
+            `algorithms when ${secretOption} is set, such as HS256`
         );
       const required = Math.max(...hmac.map(alg => HMAC_SECRET_BYTES[alg]));
       for (const secret of secrets) {

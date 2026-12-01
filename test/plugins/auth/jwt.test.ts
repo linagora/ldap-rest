@@ -776,6 +776,11 @@ describe('core/auth/jwt', () => {
         { DM_JWT_ISSUER: 'https://b.example' },
         '--jwt-issuers replaces --jwt-issuer',
       ],
+      [
+        { 'https://a.example': {} },
+        { DM_JWT_SECRETS: 'a'.repeat(32) },
+        '--jwt-issuers replaces',
+      ],
       // A's client "b:admin" would be taken for B's "admin"
       [
         {
