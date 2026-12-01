@@ -1,12 +1,11 @@
 # Changelog
 
-## Unreleased
+## v2.6.2 (2026-12-01)
 
 ### Fixed
 
-- `POST /api/v1/users/{id}/unlock` unlocks a locked account again: the
-  change named `pwdFailureTime`, which the directory refuses, so every unlock
-  failed
+- `POST /api/v1/users/{id}/unlock` unlocks the account: it no longer writes
+  `pwdFailureTime`, which the directory refuses
   ([password policy](docs/usage/plugins/ldap/password-policy.md#unlock-user-account))
 
 ## v2.6.1 (2026-11-28)
