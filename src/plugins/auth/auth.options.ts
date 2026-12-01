@@ -287,6 +287,10 @@ export const jwtOptions = defineOptions({
     plural: 'jwt-content-encryptions',
     kind: 'identifiers',
   }),
+  jwt_encrypted_only: opt.boolean({
+    env: 'DM_JWT_ENCRYPTED_ONLY',
+    default: false,
+  }),
   jwt_audience: opt.array({
     env: 'DM_JWT_AUDIENCES',
     default: [],
@@ -338,6 +342,8 @@ export interface JwtIssuerSettings {
   key_management_algorithm?: string[];
   /** JWE `enc` values accepted for this issuer */
   content_encryption?: string[];
+  /** Refuse a plain JWS from this issuer; a decryption key is required */
+  encrypted_only?: boolean;
   audience?: string[];
   algorithm?: string[];
   identity_claim?: string;

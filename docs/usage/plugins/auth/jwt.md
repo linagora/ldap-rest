@@ -29,6 +29,7 @@ carries its token.
 | `--jwt-decryption-key-file`      | none                               | Path to that key; exclusive with the inline option                                             |
 | `--jwt-key-management-algorithm` | none                               | Accepted JWE `alg` values; a JWE is refused unless one is listed                               |
 | `--jwt-content-encryption`       | none                               | Accepted JWE `enc` values                                                                      |
+| `--jwt-encrypted-only`           | `false`                            | Refuse a plain JWS; a decryption key is required                                               |
 | `--jwt-audience`                 | none                               | Accepted `aud` values; a token must name one of them                                           |
 | `--jwt-algorithm`                | every asymmetric                   | Accepted algorithms (`RS*`, `PS*`, `ES*`, `EdDSA`, `Ed25519`, `ML-DSA-*`; `HS*` with a secret) |
 | `--jwt-clock-tolerance`          | `30`                               | Seconds of clock skew allowed on `exp` and `nbf`                                               |
@@ -70,6 +71,7 @@ option of the same name.
 | `decryption_key_file`      | `--jwt-decryption-key-file`      | Path to that key, exclusive with `decryption_key`      |
 | `key_management_algorithm` | `--jwt-key-management-algorithm` | Accepted JWE `alg` values for this issuer              |
 | `content_encryption`       | `--jwt-content-encryption`       | Accepted JWE `enc` values for this issuer              |
+| `encrypted_only`           | `--jwt-encrypted-only`           | Refuse a plain JWS from this issuer                    |
 | `audience`                 | `--jwt-audience`                 | Accepted `aud` values for this issuer's tokens         |
 | `algorithm`                | `--jwt-algorithm`                | Accepted algorithms for this issuer's tokens           |
 | `identity_claim`           | `--jwt-identity-claim`           | Claim published as the caller                          |
@@ -152,6 +154,13 @@ a key of its own, then verifies the inner JWS with the issuer's keys.
 --jwt-content-encryption A256GCM
 ```
 
+The key is ldap-rest's own: with RSA-OAEP or ECDH-ES, it is a key pair whose
+public half is registered at the provider, and the same key can be registered
+at several providers. `--jwt-decryption-key` is the global key; an entry of
+`--jwt-issuers` may name its own `decryption_key`, for a provider that uses a
+different key. The inline and `-file` forms are exclusive, and the file is
+read once at startup and trimmed.
+
 The key is an unencrypted PEM private key, a private JWK, or an `oct` JWK for
 `dir` and the AES key-wrap algorithms. The two lists are required with a key
 and refused without one. `--jwt-key-management-algorithm` takes `dir`,
@@ -160,12 +169,25 @@ takes `A*GCM` and `A*CBC-HS*`. PBES2 is refused: it derives the key from a
 password, which this server does not hold.
 
 The outer header is read before decryption: a `zip` (compressed) token is
-refused, and `alg`/`enc` must be listed. With several issuers, the `kid` of
-the outer header selects the key when the key names one; otherwise the keys
-of the issuers that accept the token's `alg`/`enc` are tried in turn. The
-inner JWS is what names the issuer and authenticates it: a JWE without a
-signed payload is refused, and so is a `cty` other than `JWT`. Encryption
-gives confidentiality, not authenticity.
+refused, and `alg`/`enc` must be listed. The `kid` of the outer header
+selects the key when the key names one; otherwise the configured keys that
+accept the token's `alg`/`enc` are tried in turn. Decryption proves only that
+the token was encrypted to this server, not who signed it: the inner JWS is
+what names the issuer and authenticates it, with the keys of the issuer its
+`iss` names. That issuer must accept encrypted tokens — have a decryption
+key, global or its own — and accept the key that decrypted the token.
+
+An issuer accepts both plain JWS and JWE by default. `--jwt-encrypted-only`
+(or `encrypted_only` in its entry) refuses a plain JWS from that issuer, so
+that confidentiality is enforced; it needs a decryption key.
+
+RFC 7519 section 5.2 requires a `cty` of `JWT` on a nested JWT. This plugin
+refuses a `cty` naming another type, but accepts a missing one for
+interoperability.
+
+Each five-segment token costs a private-key operation per candidate key
+before anything else is checked. Name the key with `kid` where the provider
+does, and keep the configured key set small.
 
 A token no key decrypts is answered `401`; the provider's JWKS being
 unavailable for the inner JWS still answers `503`.

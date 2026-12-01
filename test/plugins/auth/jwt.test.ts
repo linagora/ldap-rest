@@ -67,6 +67,7 @@ const ENV = [
   'DM_JWT_DECRYPTION_KEY_FILE',
   'DM_JWT_KEY_MANAGEMENT_ALGORITHMS',
   'DM_JWT_CONTENT_ENCRYPTIONS',
+  'DM_JWT_ENCRYPTED_ONLY',
   'DM_JWT_AUDIENCES',
   'DM_JWT_ALGORITHMS',
   'DM_JWT_IDENTITY_CLAIM',
@@ -660,6 +661,84 @@ describe('core/auth/jwt', () => {
       await call(app, await encrypt(await sign({}), publicKey)).expect(200);
     });
 
+    it('refuses a plain JWS when the issuer requires encryption', async () => {
+      const { app } = await encrypted({ DM_JWT_ENCRYPTED_ONLY: 'true' });
+      await call(app, await sign({})).expect(401);
+      await call(app, await encrypt(await sign({}), publicKey)).expect(200);
+    });
+
+    it('takes encrypted_only from an issuer entry', async () => {
+      const { app } = await server({
+        DM_JWT_ISSUER: '',
+        DM_JWT_ISSUERS: JSON.stringify({
+          [provider.issuer]: {
+            jwks_uri: `${provider.issuer}/certs`,
+            decryption_key: pem,
+            key_management_algorithm: ['RSA-OAEP-256'],
+            content_encryption: ['A256GCM'],
+            encrypted_only: true,
+          },
+        }),
+      });
+      await call(app, await sign({})).expect(401);
+      await call(app, await encrypt(await sign({}), publicKey)).expect(200);
+    });
+
+    it('accepts the global key for a token signed by another issuer', async () => {
+      const other = 'https://b.example';
+      const { app } = await server({
+        DM_JWT_ISSUER: '',
+        DM_JWT_ISSUERS: JSON.stringify({
+          [provider.issuer]: {
+            jwks_uri: `${provider.issuer}/certs`,
+            identity_prefix: 'a:',
+          },
+          [other]: {
+            jwks_uri: `${provider.issuer}/certs`,
+            identity_prefix: 'b:',
+          },
+        }),
+        DM_JWT_DECRYPTION_KEY: pem,
+        DM_JWT_KEY_MANAGEMENT_ALGORITHMS: 'RSA-OAEP-256',
+        DM_JWT_CONTENT_ENCRYPTIONS: 'A256GCM',
+      });
+      const res = await call(
+        app,
+        await encrypt(await sign({ iss: other }), publicKey)
+      ).expect(200);
+      expect(res.body.user).to.equal('b:backup');
+    });
+
+    it('refuses a JWE when the inner issuer does not accept its key', async () => {
+      const other = 'https://b.example';
+      const otherPem = generateKeyPairSync('rsa', { modulusLength: 2048 })
+        .privateKey.export({ type: 'pkcs8', format: 'pem' })
+        .toString();
+      const { app } = await server({
+        DM_JWT_ISSUER: '',
+        DM_JWT_ISSUERS: JSON.stringify({
+          [provider.issuer]: {
+            jwks_uri: `${provider.issuer}/certs`,
+            decryption_key: pem,
+            key_management_algorithm: ['RSA-OAEP-256'],
+            content_encryption: ['A256GCM'],
+            identity_prefix: 'a:',
+          },
+          [other]: {
+            jwks_uri: `${provider.issuer}/certs`,
+            decryption_key: otherPem,
+            key_management_algorithm: ['RSA-OAEP-256'],
+            content_encryption: ['A256GCM'],
+            identity_prefix: 'b:',
+          },
+        }),
+      });
+      await call(
+        app,
+        await encrypt(await sign({ iss: other }), publicKey)
+      ).expect(401);
+    });
+
     for (const [env, message] of [
       [{ DM_JWT_DECRYPTION_KEY: pem }, 'needs --jwt-key-management-algorithm'],
       [
@@ -704,6 +783,7 @@ describe('core/auth/jwt', () => {
         },
         'not rsa',
       ],
+      [{ DM_JWT_ENCRYPTED_ONLY: 'true' }, 'needs a decryption key'],
     ] as Array<[Record<string, string>, string]>) {
       it(`refuses to start on ${JSON.stringify(env)}`, async () => {
         for (const name of ENV) delete process.env[name];

@@ -750,6 +750,12 @@
     "env": "DM_JWT_DECRYPTION_KEY_FILE"
   },
   {
+    "cli": "--jwt-encrypted-only",
+    "type": "boolean",
+    "default": false,
+    "env": "DM_JWT_ENCRYPTED_ONLY"
+  },
+  {
     "cli": "--jwt-identity-claim",
     "type": "string",
     "default": "client_id",

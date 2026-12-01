@@ -93,7 +93,7 @@ const loopback = (url: URL): boolean =>
 /** The fields an entry of `--jwt-issuers` may hold, and their type */
 const ISSUER_FIELDS: Record<
   keyof JwtIssuerSettings,
-  'string' | 'array' | 'string-or-array'
+  'string' | 'array' | 'string-or-array' | 'boolean'
 > = {
   jwks_uri: 'string',
   secret: 'string-or-array',
@@ -101,6 +101,7 @@ const ISSUER_FIELDS: Record<
   decryption_key_file: 'string',
   key_management_algorithm: 'array',
   content_encryption: 'array',
+  encrypted_only: 'boolean',
   audience: 'array',
   algorithm: 'array',
   identity_claim: 'string',
@@ -160,6 +161,8 @@ interface Trusted {
   secrets?: Uint8Array[];
   /** What decrypts this issuer's JWE tokens, when it issues any */
   decryption?: Decryption;
+  /** Refuse a plain JWS from this issuer */
+  encryptedOnly: boolean;
   claim: string;
   /** Put before the identity, so that two issuers' clients stay apart */
   prefix: string;
@@ -190,10 +193,22 @@ export default class AuthJwt extends AuthBase {
   private readonly trusted = new Map<string, Trusted>();
   /** Whether `--jwt-issuers` lists them, rather than `--jwt-issuer` */
   private readonly several: boolean;
+  /**
+   * ldap-rest's own decryption key, shared by every issuer that does not
+   * name one: the same key can be registered at several providers
+   */
+  private readonly globalDecryption?: Decryption;
 
   constructor(...args: ConstructorParameters<typeof AuthBase>) {
     super(...args);
     this.settings = this.options(jwtOptions);
+    this.globalDecryption = this.decryption(
+      this.settings.jwt_decryption_key.trim(),
+      this.settings.jwt_decryption_key_file.trim(),
+      this.settings.jwt_key_management_algorithm,
+      this.settings.jwt_content_encryption,
+      ''
+    );
     const issuers = Object.entries(this.settings.jwt_issuers ?? {});
     this.several = issuers.length > 0;
     if (!this.several) {
@@ -238,7 +253,9 @@ export default class AuthJwt extends AuthBase {
             ? typeof value === 'string'
             : kind === 'array'
               ? list
-              : typeof value === 'string' || list;
+              : kind === 'boolean'
+                ? typeof value === 'boolean'
+                : typeof value === 'string' || list;
         if (!ok)
           throw new Error(
             `${this.name}: ${where}"${field}" must be ` +
@@ -246,7 +263,9 @@ export default class AuthJwt extends AuthBase {
                 ? 'a string'
                 : kind === 'array'
                   ? 'a list of strings'
-                  : 'a string or a list of strings')
+                  : kind === 'boolean'
+                    ? 'true or false'
+                    : 'a string or a list of strings')
           );
       }
       // The key is compared with the token's iss as is: no trimming
@@ -354,13 +373,28 @@ export default class AuthJwt extends AuthBase {
           `which needs ${secretOption}`
       );
     }
-    const decryption = this.decryption(
-      (entry.decryption_key ?? s.jwt_decryption_key).trim(),
-      (entry.decryption_key_file ?? s.jwt_decryption_key_file).trim(),
-      entry.key_management_algorithm ?? s.jwt_key_management_algorithm,
-      entry.content_encryption ?? s.jwt_content_encryption,
-      where
-    );
+    // A per-issuer key is for a provider that registered its own key; left
+    // out, the global key is ldap-rest's, shared by every issuer
+    const ownDecryption =
+      entry.decryption_key !== undefined ||
+      entry.decryption_key_file !== undefined ||
+      entry.key_management_algorithm !== undefined ||
+      entry.content_encryption !== undefined;
+    const decryption = ownDecryption
+      ? this.decryption(
+          (entry.decryption_key ?? '').trim(),
+          (entry.decryption_key_file ?? '').trim(),
+          entry.key_management_algorithm ?? [],
+          entry.content_encryption ?? [],
+          where
+        )
+      : this.globalDecryption;
+    const encryptedOnly = entry.encrypted_only ?? s.jwt_encrypted_only;
+    if (encryptedOnly && !decryption)
+      throw new Error(
+        `${this.name}: ${where ? `${where}encrypted_only` : '--jwt-encrypted-only'} ` +
+          'needs a decryption key'
+      );
     this.httpUrl(issuer, where ? `--jwt-issuers "${issuer}"` : '--jwt-issuer');
     this.trusted.set(issuer, {
       issuer,
@@ -371,6 +405,7 @@ export default class AuthJwt extends AuthBase {
           ? secrets.map(secret => new TextEncoder().encode(secret))
           : undefined,
       decryption,
+      encryptedOnly,
       claim,
       prefix: entry.identity_prefix ?? '',
       allowed,
@@ -599,6 +634,8 @@ export default class AuthJwt extends AuthBase {
     }
     const trusted = this.trustedFor(token);
     if (!trusted) return this.refuse(res, 'unreadable, or issuer not trusted');
+    if (trusted.encryptedOnly)
+      return this.refuse(res, 'this issuer requires an encrypted token');
     if (typeof alg !== 'string' || !trusted.algorithms.includes(alg))
       return this.refuse(res, 'unreadable, or alg not allowed');
     const payload = await this.checked(token, trusted, res);
@@ -633,26 +670,29 @@ export default class AuthJwt extends AuthBase {
     if (zip !== undefined) return this.refuse(res, 'compressed JWE refused');
     if (typeof alg !== 'string' || typeof enc !== 'string')
       return this.refuse(res, 'JWE without alg or enc');
-    const candidates = [...this.trusted.values()].filter(t => {
-      const d = t.decryption;
-      return (
-        d !== undefined &&
+    // The decryption key is ldap-rest's: the same key can be registered at
+    // several providers, so the keys are tried once each, not once per issuer
+    const keys = new Set<Decryption>();
+    for (const t of this.trusted.values())
+      if (t.decryption) keys.add(t.decryption);
+    if (this.globalDecryption) keys.add(this.globalDecryption);
+    const candidates = [...keys].filter(
+      d =>
         d.keyManagement.includes(alg) &&
         d.contentEncryption.includes(enc) &&
         (typeof kid !== 'string' || d.kid === undefined || d.kid === kid)
-      );
-    });
+    );
     if (candidates.length === 0)
       return this.refuse(res, 'no trusted key decrypts this JWE');
-    for (const t of candidates) {
+    for (const d of candidates) {
       let plaintext: Uint8Array;
       try {
-        ({ plaintext } = await compactDecrypt(token, t.decryption!.key, {
+        ({ plaintext } = await compactDecrypt(token, d.key, {
           keyManagementAlgorithms: [alg],
           contentEncryptionAlgorithms: [enc],
         }));
       } catch {
-        // Another issuer's key may be the one the token was encrypted to
+        // Another configured key may be the one the token was encrypted to
         continue;
       }
       if (typeof cty === 'string' && !isJwtContentType(cty))
@@ -664,6 +704,16 @@ export default class AuthJwt extends AuthBase {
       const trusted = issuer ? this.trusted.get(issuer) : undefined;
       if (!trusted)
         return this.refuse(res, 'the inner JWT names an untrusted issuer');
+      if (!trusted.decryption)
+        return this.refuse(
+          res,
+          'the inner JWT names an issuer that does not accept encrypted tokens'
+        );
+      if (trusted.decryption !== d)
+        return this.refuse(
+          res,
+          'the inner JWT names an issuer that does not accept this key'
+        );
       const payload = await this.checked(inner, trusted, res);
       if (payload) this.identity(req, res, next, payload, trusted);
       return;
