@@ -40,6 +40,9 @@ use with a LemonLDAP::NG older than 2.23: `oauth4webapi` percent-encodes the
 Basic credentials as RFC 6749 section 2.3.1 asks, and those versions do not
 decode them, so a client id holding `-` reaches the token endpoint as
 `ldap%2Drest` and the login fails. Every LLNG version decodes the form body.
+On the provider side, the relying party must accept the method:
+LemonLDAP::NG reads `oidcRPMetaDataOptionsAuthMethod`, which must be empty or
+`client_secret_post`.
 
 `client_secret_jwt` signs the assertion with HS256, the only algorithm
 `oauth4webapi` implements for it. A secret shorter than the 32 bytes RFC 7518
@@ -55,11 +58,17 @@ requires for HS256 is reported at startup.
 
 The key is an unencrypted PKCS#8 PEM or a private JWK, inline with
 `--oidc-client-assertion-signing-key` or in a file with
-`--oidc-client-assertion-signing-key-file`. The two are exclusive.
+`--oidc-client-assertion-signing-key-file`. The two are exclusive: the file
+is read once at startup and its contents trimmed.
 `--oidc-client-assertion-signing-alg` takes `RS*`, `PS*`, `ES*` or
 `Ed25519`; it is required with a PEM and optional when the JWK carries `alg`.
-The key type must match the algorithm, and the server refuses to start
-otherwise. `--oidc-client-secret` is not needed with this method.
+The key type and, for ECDSA, the curve must match the algorithm, and the
+server refuses to start otherwise. `--oidc-client-secret` is not needed with
+this method.
+
+The assertion carries no `kid`, and `openid-client` sets its `aud` to the
+issuer rather than the token endpoint URL. A provider that requires either
+refuses the assertion; this plugin cannot add them without a library change.
 
 The client assertion signing key and algorithm are refused with the other
 methods: they would otherwise be silently ignored.

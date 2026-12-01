@@ -395,6 +395,10 @@ Development only, refused with `NODE_ENV=production` — see [Fake Authenticatio
 | `--oidc-logout-origins`                            | `DM_OIDC_LOGOUT_ORIGINS`                    | `[]`                  | Kept for existing deployments; prefer `--auth-trusted-origin`. Its origins are trusted too, by this plugin only (see [OIDC](plugins/auth/oidc.md#logout))                                        |
 | `--base-url`                                       | `DM_BASE_URL`                               |                       | Public URL for callbacks                                                                                                                                                                         |
 
+For key material, the inline option and its `-file` form are exclusive: the
+file is read once at startup and its contents trimmed. `--oidc-client-assertion-signing-key`
+follows this convention, and so do the JWT decryption key options below.
+
 #### `core/auth/jwt`
 
 | CLI                                              | Env                      | Default          | Description                                                                                      |

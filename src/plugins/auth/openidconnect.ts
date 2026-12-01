@@ -52,6 +52,13 @@ const keyTypeOf = (alg: string): string | undefined => {
   return undefined;
 };
 
+/** The curve each ECDSA algorithm needs, as Node names it */
+const CURVES: Record<string, string> = {
+  ES256: 'prime256v1',
+  ES384: 'secp384r1',
+  ES512: 'secp521r1',
+};
+
 /** Where the provider sends the browser back, and posts a logout token */
 const CALLBACK = '/callback';
 const BACKCHANNEL_LOGOUT = '/backchannel-logout';
@@ -351,6 +358,15 @@ export default class OpenIDConnect extends AuthBase {
       throw new Error(
         `${this.name}: ${where} is a ${parsed.asymmetricKeyType ?? 'non-asymmetric'} ` +
           `key, not ${expected} as ${alg} requires`
+      );
+    // An EC key of the wrong curve type-checks as "ec" and only fails once
+    // the provider is asked for a token
+    const curve = CURVES[alg];
+    const namedCurve = parsed.asymmetricKeyDetails?.namedCurve;
+    if (curve && namedCurve !== curve)
+      throw new Error(
+        `${this.name}: ${where} uses curve ${namedCurve ?? 'unknown'}, not ` +
+          `${curve} as ${alg} requires`
       );
     return {
       key: key as NonNullable<ConfigParams['clientAssertionSigningKey']>,

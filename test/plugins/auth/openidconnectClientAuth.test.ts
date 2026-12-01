@@ -46,6 +46,9 @@ describe('OpenID Connect client authentication', () => {
     modulusLength: 2048,
   });
   const pem = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+  const ecPem = generateKeyPairSync('ec', { namedCurve: 'P-384' })
+    .privateKey.export({ type: 'pkcs8', format: 'pem' })
+    .toString();
 
   describe('configuration', () => {
     it('keeps client_secret_basic by default', async () => {
@@ -146,6 +149,14 @@ describe('OpenID Connect client authentication', () => {
           oidc_client_assertion_signing_alg: 'HS256',
         },
         'refused',
+      ],
+      [
+        {
+          oidc_client_auth_method: 'private_key_jwt',
+          oidc_client_assertion_signing_key: ecPem,
+          oidc_client_assertion_signing_alg: 'ES256',
+        },
+        'uses curve secp384r1, not prime256v1',
       ],
       [
         {
