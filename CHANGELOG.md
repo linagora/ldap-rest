@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `core/auth/jwt` accepts HS*-signed access tokens from an issuer configured
+  with `--jwt-secret`, kept apart from issuers verified by a JWKS
+  ([#809](https://github.com/linagora/ldap-rest/issues/809),
+  [JWT](docs/usage/plugins/auth/jwt.md#shared-secret-issuers))
+- `core/auth/jwt` decrypts JWE access tokens whose plaintext is the signed
+  JWT, with `--jwt-decryption-key` and the accepted `alg`/`enc` lists;
+  `--jwt-encrypted-only` refuses a plain JWS from an issuer
+  ([#810](https://github.com/linagora/ldap-rest/issues/810),
+  [JWT](docs/usage/plugins/auth/jwt.md#encrypted-tokens-jwe))
+
 ## v2.6.2 (2026-12-01)
 
 ### Fixed

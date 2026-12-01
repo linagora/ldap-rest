@@ -393,17 +393,23 @@ Development only, refused with `NODE_ENV=production` — see [Fake Authenticatio
 
 #### `core/auth/jwt`
 
-| CLI                                              | Env                      | Default          | Description                                                                                      |
-| ------------------------------------------------ | ------------------------ | ---------------- | ------------------------------------------------------------------------------------------------ |
-| `--jwt-issuer`                                   | `DM_JWT_ISSUER`          |                  | Expected issuer, whose discovery document names the JWKS; required unless `--jwt-issuers` is set |
-| `--jwt-jwks-uri`                                 | `DM_JWT_JWKS_URI`        |                  | JWKS URL, instead of discovery                                                                   |
-| `--jwt-audience` / `--jwt-audiences`             | `DM_JWT_AUDIENCES`       | `[]`             | Accepted audiences; empty, any                                                                   |
-| `--jwt-algorithm` / `--jwt-algorithms`           | `DM_JWT_ALGORITHMS`      | every asymmetric | Accepted algorithms; HMAC and `none` refused                                                     |
-| `--jwt-clock-tolerance`                          | `DM_JWT_CLOCK_TOLERANCE` | `30`             | Seconds of clock skew allowed                                                                    |
-| `--jwt-identity-claim`                           | `DM_JWT_IDENTITY_CLAIM`  | `client_id`      | Claim published as `req.user` and `req.userName`                                                 |
-| `--jwt-allowed-client` / `--jwt-allowed-clients` | `DM_JWT_ALLOWED_CLIENTS` | `[]`             | Clients allowed in; empty, any (see [JWT](plugins/auth/jwt.md))                                  |
-| `--jwt-type`                                     | `DM_JWT_TYPE`            |                  | Required `typ` header, such as `at+jwt`; empty, not checked                                      |
-| `--jwt-issuers`                                  | `DM_JWT_ISSUERS`         | `{}`             | Several trusted issuers, as JSON (see [JWT](plugins/auth/jwt.md#several-issuers))                |
+| CLI                                                                  | Env                                | Default          | Description                                                                                      |
+| -------------------------------------------------------------------- | ---------------------------------- | ---------------- | ------------------------------------------------------------------------------------------------ |
+| `--jwt-issuer`                                                       | `DM_JWT_ISSUER`                    |                  | Expected issuer, whose discovery document names the JWKS; required unless `--jwt-issuers` is set |
+| `--jwt-jwks-uri`                                                     | `DM_JWT_JWKS_URI`                  |                  | JWKS URL, instead of discovery                                                                   |
+| `--jwt-secret` / `--jwt-secrets`                                     | `DM_JWT_SECRETS`                   | `[]`             | Shared secret(s) verifying HS* tokens; exclusive with a JWKS                                     |
+| `--jwt-decryption-key`                                               | `DM_JWT_DECRYPTION_KEY`            |                  | Private key (PEM or JWK) decrypting JWE tokens                                                   |
+| `--jwt-decryption-key-file`                                          | `DM_JWT_DECRYPTION_KEY_FILE`       |                  | Path to that key; exclusive with the inline option                                               |
+| `--jwt-key-management-algorithm` / `--jwt-key-management-algorithms` | `DM_JWT_KEY_MANAGEMENT_ALGORITHMS` | `[]`             | Accepted JWE `alg` values                                                                        |
+| `--jwt-content-encryption` / `--jwt-content-encryptions`             | `DM_JWT_CONTENT_ENCRYPTIONS`       | `[]`             | Accepted JWE `enc` values                                                                        |
+| `--jwt-encrypted-only`                                               | `DM_JWT_ENCRYPTED_ONLY`            | `false`          | Refuse a plain JWS; a decryption key is required                                                 |
+| `--jwt-audience` / `--jwt-audiences`                                 | `DM_JWT_AUDIENCES`                 | `[]`             | Accepted audiences; empty, any                                                                   |
+| `--jwt-algorithm` / `--jwt-algorithms`                               | `DM_JWT_ALGORITHMS`                | every asymmetric | Accepted algorithms; `none` refused, `HS*` needs `--jwt-secret`                                  |
+| `--jwt-clock-tolerance`                                              | `DM_JWT_CLOCK_TOLERANCE`           | `30`             | Seconds of clock skew allowed                                                                    |
+| `--jwt-identity-claim`                                               | `DM_JWT_IDENTITY_CLAIM`            | `client_id`      | Claim published as `req.user` and `req.userName`                                                 |
+| `--jwt-allowed-client` / `--jwt-allowed-clients`                     | `DM_JWT_ALLOWED_CLIENTS`           | `[]`             | Clients allowed in; empty, any (see [JWT](plugins/auth/jwt.md))                                  |
+| `--jwt-type`                                                         | `DM_JWT_TYPE`                      |                  | Required `typ` header, such as `at+jwt`; empty, not checked                                      |
+| `--jwt-issuers`                                                      | `DM_JWT_ISSUERS`                   | `{}`             | Several trusted issuers, as JSON (see [JWT](plugins/auth/jwt.md#several-issuers))                |
 
 #### `core/bcl`
 
