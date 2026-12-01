@@ -20,17 +20,21 @@ carries its token.
 --jwt-allowed-client sync-service
 ```
 
-| Option                  | Default                            | Meaning                                                                                        |
-| ----------------------- | ---------------------------------- | ---------------------------------------------------------------------------------------------- |
-| `--jwt-issuer`          | (required, unless `--jwt-issuers`) | Expected `iss`; the discovery document is read under it                                        |
-| `--jwt-jwks-uri`        | from discovery                     | The provider's JWKS, when it publishes no discovery document                                   |
-| `--jwt-secret`          | none                               | Shared secret(s) verifying HS* tokens; exclusive with a JWKS                                   |
-| `--jwt-audience`        | none                               | Accepted `aud` values; a token must name one of them                                           |
-| `--jwt-algorithm`       | every asymmetric                   | Accepted algorithms (`RS*`, `PS*`, `ES*`, `EdDSA`, `Ed25519`, `ML-DSA-*`; `HS*` with a secret) |
-| `--jwt-clock-tolerance` | `30`                               | Seconds of clock skew allowed on `exp` and `nbf`                                               |
-| `--jwt-identity-claim`  | `client_id`                        | Claim published as `req.user` and `req.userName`                                               |
-| `--jwt-allowed-client`  | none: every client                 | Identities allowed in; another valid token is answered 403                                     |
-| `--jwt-type`            | none                               | Required `typ` header, such as `at+jwt` (RFC 9068); unset, not checked                         |
+| Option                           | Default                            | Meaning                                                                                        |
+| -------------------------------- | ---------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `--jwt-issuer`                   | (required, unless `--jwt-issuers`) | Expected `iss`; the discovery document is read under it                                        |
+| `--jwt-jwks-uri`                 | from discovery                     | The provider's JWKS, when it publishes no discovery document                                   |
+| `--jwt-secret`                   | none                               | Shared secret(s) verifying HS* tokens; exclusive with a JWKS                                   |
+| `--jwt-decryption-key`           | none                               | Private key (PEM or JWK) decrypting JWE tokens                                                 |
+| `--jwt-decryption-key-file`      | none                               | Path to that key; exclusive with the inline option                                             |
+| `--jwt-key-management-algorithm` | none                               | Accepted JWE `alg` values; a JWE is refused unless one is listed                               |
+| `--jwt-content-encryption`       | none                               | Accepted JWE `enc` values                                                                      |
+| `--jwt-audience`                 | none                               | Accepted `aud` values; a token must name one of them                                           |
+| `--jwt-algorithm`                | every asymmetric                   | Accepted algorithms (`RS*`, `PS*`, `ES*`, `EdDSA`, `Ed25519`, `ML-DSA-*`; `HS*` with a secret) |
+| `--jwt-clock-tolerance`          | `30`                               | Seconds of clock skew allowed on `exp` and `nbf`                                               |
+| `--jwt-identity-claim`           | `client_id`                        | Claim published as `req.user` and `req.userName`                                               |
+| `--jwt-allowed-client`           | none: every client                 | Identities allowed in; another valid token is answered 403                                     |
+| `--jwt-type`                     | none                               | Required `typ` header, such as `at+jwt` (RFC 9068); unset, not checked                         |
 
 Each has an environment variable, see
 [configuration](../../configuration.md#coreauthjwt).
@@ -58,16 +62,20 @@ DM_JWT_ISSUERS='{
 Each entry takes the fields below; one left out takes the value of the
 option of the same name.
 
-| Field             | Default                | Meaning                                                |
-| ----------------- | ---------------------- | ------------------------------------------------------ |
-| `jwks_uri`        | from discovery         | This issuer's JWKS, when it publishes no discovery     |
-| `secret`          | none                   | Shared secret(s) for HS* tokens, exclusive with a JWKS |
-| `audience`        | `--jwt-audience`       | Accepted `aud` values for this issuer's tokens         |
-| `algorithm`       | `--jwt-algorithm`      | Accepted algorithms for this issuer's tokens           |
-| `identity_claim`  | `--jwt-identity-claim` | Claim published as the caller                          |
-| `allowed_client`  | `--jwt-allowed-client` | Identities allowed in, before the prefix               |
-| `type`            | `--jwt-type`           | Required `typ` header                                  |
-| `identity_prefix` | none                   | Text put before the identity, required, see below      |
+| Field                      | Default                          | Meaning                                                |
+| -------------------------- | -------------------------------- | ------------------------------------------------------ |
+| `jwks_uri`                 | from discovery                   | This issuer's JWKS, when it publishes no discovery     |
+| `secret`                   | none                             | Shared secret(s) for HS* tokens, exclusive with a JWKS |
+| `decryption_key`           | `--jwt-decryption-key`           | Private key or `oct` JWK decrypting JWE tokens         |
+| `decryption_key_file`      | `--jwt-decryption-key-file`      | Path to that key, exclusive with `decryption_key`      |
+| `key_management_algorithm` | `--jwt-key-management-algorithm` | Accepted JWE `alg` values for this issuer              |
+| `content_encryption`       | `--jwt-content-encryption`       | Accepted JWE `enc` values for this issuer              |
+| `audience`                 | `--jwt-audience`                 | Accepted `aud` values for this issuer's tokens         |
+| `algorithm`                | `--jwt-algorithm`                | Accepted algorithms for this issuer's tokens           |
+| `identity_claim`           | `--jwt-identity-claim`           | Claim published as the caller                          |
+| `allowed_client`           | `--jwt-allowed-client`           | Identities allowed in, before the prefix               |
+| `type`                     | `--jwt-type`                     | Required `typ` header                                  |
+| `identity_prefix`          | none                             | Text put before the identity, required, see below      |
 
 An unknown field, or a value of the wrong type, stops the server: a
 misspelt `audiences` would otherwise drop the audience check.
@@ -130,8 +138,43 @@ Whoever holds the secret can sign tokens for that issuer: prefer an
 asymmetric key where the provider offers one, and never reuse the secret
 elsewhere.
 
+## Encrypted tokens (JWE)
+
+A provider may encrypt the access token: the five-segment token is a JWE whose
+plaintext is the signed JWT (RFC 7519 section 5.2). LDAP-Rest decrypts it with
+a key of its own, then verifies the inner JWS with the issuer's keys.
+
+```bash
+--jwt-issuer https://sso.example.com \
+--jwt-jwks-uri https://sso.example.com/jwks \
+--jwt-decryption-key-file /run/secrets/access-token-key.pem \
+--jwt-key-management-algorithm RSA-OAEP-256 \
+--jwt-content-encryption A256GCM
+```
+
+The key is an unencrypted PEM private key, a private JWK, or an `oct` JWK for
+`dir` and the AES key-wrap algorithms. The two lists are required with a key
+and refused without one. `--jwt-key-management-algorithm` takes `dir`,
+`RSA-OAEP*`, `ECDH-ES*`, `A*KW` and `A*GCMKW`; `--jwt-content-encryption`
+takes `A*GCM` and `A*CBC-HS*`. PBES2 is refused: it derives the key from a
+password, which this server does not hold.
+
+The outer header is read before decryption: a `zip` (compressed) token is
+refused, and `alg`/`enc` must be listed. With several issuers, the `kid` of
+the outer header selects the key when the key names one; otherwise the keys
+of the issuers that accept the token's `alg`/`enc` are tried in turn. The
+inner JWS is what names the issuer and authenticates it: a JWE without a
+signed payload is refused, and so is a `cty` other than `JWT`. Encryption
+gives confidentiality, not authenticity.
+
+A token no key decrypts is answered `401`; the provider's JWKS being
+unavailable for the inner JWS still answers `503`.
+
 ## What is checked
 
+- The format: a three-segment JWS, or a five-segment JWE whose plaintext is
+  a JWS. The inner JWS is verified as below, with the keys of the issuer its
+  `iss` names.
 - The signature, with a key from the provider's JWKS, read from
   `--jwt-jwks-uri` or from the `jwks_uri` of
   `<issuer>/.well-known/openid-configuration`, whose `issuer` must be

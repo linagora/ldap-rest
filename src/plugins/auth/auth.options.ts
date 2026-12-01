@@ -225,6 +225,39 @@ export const JWT_ALGORITHMS = [
   ...JWT_HMAC_ALGORITHMS,
 ];
 
+/**
+ * What `--jwt-key-management-algorithm` accepts: the JWE `alg` values that
+ * wrap the content encryption key. PBES2 is left out: it derives the key
+ * from a password, which this server does not hold.
+ */
+export const JWT_KEY_MANAGEMENT_ALGORITHMS = [
+  'dir',
+  'RSA-OAEP',
+  'RSA-OAEP-256',
+  'RSA-OAEP-384',
+  'RSA-OAEP-512',
+  'ECDH-ES',
+  'ECDH-ES+A128KW',
+  'ECDH-ES+A192KW',
+  'ECDH-ES+A256KW',
+  'A128KW',
+  'A192KW',
+  'A256KW',
+  'A128GCMKW',
+  'A192GCMKW',
+  'A256GCMKW',
+];
+
+/** What `--jwt-content-encryption` accepts: the JWE `enc` values */
+export const JWT_CONTENT_ENCRYPTIONS = [
+  'A128GCM',
+  'A192GCM',
+  'A256GCM',
+  'A128CBC-HS256',
+  'A192CBC-HS384',
+  'A256CBC-HS512',
+];
+
 export const jwtOptions = defineOptions({
   jwt_issuer: opt.string({ env: 'DM_JWT_ISSUER', default: '' }),
   jwt_jwks_uri: opt.string({ env: 'DM_JWT_JWKS_URI', default: '' }),
@@ -233,6 +266,26 @@ export const jwtOptions = defineOptions({
     default: [],
     plural: 'jwt-secrets',
     kind: 'phrases',
+  }),
+  jwt_decryption_key: opt.string({
+    env: 'DM_JWT_DECRYPTION_KEY',
+    default: '',
+  }),
+  jwt_decryption_key_file: opt.string({
+    env: 'DM_JWT_DECRYPTION_KEY_FILE',
+    default: '',
+  }),
+  jwt_key_management_algorithm: opt.array({
+    env: 'DM_JWT_KEY_MANAGEMENT_ALGORITHMS',
+    default: [],
+    plural: 'jwt-key-management-algorithms',
+    kind: 'identifiers',
+  }),
+  jwt_content_encryption: opt.array({
+    env: 'DM_JWT_CONTENT_ENCRYPTIONS',
+    default: [],
+    plural: 'jwt-content-encryptions',
+    kind: 'identifiers',
   }),
   jwt_audience: opt.array({
     env: 'DM_JWT_AUDIENCES',
@@ -277,6 +330,14 @@ export interface JwtIssuerSettings {
   jwks_uri?: string;
   /** Shared secret(s) verifying HS* tokens; exclusive with jwks_uri */
   secret?: string | string[];
+  /** Private key decrypting JWE tokens: PEM, JWK, or an `oct` JWK for `dir` */
+  decryption_key?: string;
+  /** Path to that key; exclusive with decryption_key */
+  decryption_key_file?: string;
+  /** JWE `alg` values accepted for this issuer */
+  key_management_algorithm?: string[];
+  /** JWE `enc` values accepted for this issuer */
+  content_encryption?: string[];
   audience?: string[];
   algorithm?: string[];
   identity_claim?: string;
