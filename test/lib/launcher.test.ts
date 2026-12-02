@@ -14,7 +14,10 @@ import {
   launchInstances,
   planInstances,
   serversAnswer,
+  shareUnknownVariables,
+  UNKNOWN_SHARED,
   type Environment,
+  type UnknownSharedReport,
 } from '../../src/lib/launcher';
 
 const fixtures = path.join(__dirname, '..', 'fixtures');
@@ -98,6 +101,9 @@ describe('Launcher', function () {
       });
       expect(api.env).to.not.have.property('DM_INSTANCES');
       expect(api.env).to.not.have.property('DM_INSTANCE_API_PORT');
+      // The common DM_* variables each did not set itself
+      expect(ui.shared).to.have.members(['DM_LDAP_URL', 'DM_AUTH_TOKENS']);
+      expect(api.shared).to.have.members(['DM_LDAP_URL', 'DM_PLUGINS']);
     });
 
     it('matches an instance name whatever its case', () => {
@@ -250,6 +256,55 @@ describe('Launcher', function () {
     });
   });
 
+  describe('shareUnknownVariables', () => {
+    const instance = {
+      LDAP_REST_INSTANCE: 'api',
+      LDAP_REST_INSTANCE_SHARED: 'DM_AUTH_TOKENS,DM_LDAP_URL',
+    };
+
+    it('hands the launcher the common variables, and keeps its own', () => {
+      const sent: UnknownSharedReport[] = [];
+      expect(
+        shareUnknownVariables(
+          ['DM_AUTH_TOKENS', 'DM_PLUGNS'],
+          true,
+          instance,
+          message => sent.push(message)
+        )
+      ).to.deep.equal(['DM_PLUGNS']);
+      expect(sent).to.deep.equal([
+        {
+          type: UNKNOWN_SHARED,
+          names: ['DM_AUTH_TOKENS'],
+          strict: true,
+        },
+      ]);
+    });
+
+    it('answers the launcher with nothing unknown too', () => {
+      const sent: UnknownSharedReport[] = [];
+      expect(
+        shareUnknownVariables([], false, instance, message =>
+          sent.push(message)
+        )
+      ).to.deep.equal([]);
+      expect(sent).to.have.length(1);
+      expect(sent[0].names).to.deep.equal([]);
+    });
+
+    it('keeps everything outside an instance, or without a channel', () => {
+      const sent: UnknownSharedReport[] = [];
+      const unknown = ['DM_AUTH_TOKENS', 'DM_PLUGNS'];
+      expect(
+        shareUnknownVariables(unknown, false, {}, message => sent.push(message))
+      ).to.deep.equal(unknown);
+      expect(
+        shareUnknownVariables(unknown, false, instance, undefined)
+      ).to.deep.equal(unknown);
+      expect(sent).to.deep.equal([]);
+    });
+  });
+
   describe('launchInstances', () => {
     const start = async (
       env: Environment
@@ -336,6 +391,60 @@ describe('Launcher', function () {
       launch.stop('SIGINT');
       expect(await launch.done).to.deep.equal({ signal: 'SIGTERM' });
       expect(lines).to.include('SIGINT again: killing every instance');
+    });
+
+    describe('the common variables', () => {
+      // One each reads, DM_SHARED_ONE by b, and one neither reads
+      const reports = {
+        DM_SHARED_ONE: '1',
+        DM_SHARED_TWO: '1',
+        DM_INSTANCE_A_TEST_LAUNCHER_UNKNOWN: 'DM_SHARED_ONE,DM_SHARED_TWO',
+        DM_INSTANCE_B_TEST_LAUNCHER_UNKNOWN: 'DM_SHARED_TWO',
+      };
+      const unknownLine =
+        'Unknown configuration: environment variable DM_SHARED_TWO — no ' +
+        'instance reads it';
+
+      it('reports those no instance reads, once all have answered', async () => {
+        const { launch, ports, lines } = await start(reports);
+        await until(async () =>
+          Promise.resolve(lines.some(line => line.startsWith('Unknown')))
+        );
+        expect(lines.filter(line => line.startsWith('Unknown'))).to.deep.equal([
+          unknownLine,
+        ]);
+        // A warning: the instances serve
+        expect(await answers(ports[0])).to.equal(true);
+        expect(await answers(ports[1])).to.equal(true);
+        launch.stop('SIGTERM');
+        expect(await launch.done).to.deep.equal({ signal: 'SIGTERM' });
+      });
+
+      it('reports nothing when every one is read', async () => {
+        const { launch, ports, lines } = await start({
+          ...reports,
+          DM_INSTANCE_B_TEST_LAUNCHER_UNKNOWN: '',
+        });
+        await until(async () => (await answers(ports[0])) && answers(ports[1]));
+        // Both have answered by the time they serve, and a little more
+        await new Promise(resolve => setTimeout(resolve, 200));
+        launch.stop('SIGTERM');
+        expect(await launch.done).to.deep.equal({ signal: 'SIGTERM' });
+        expect(lines.filter(line => line.startsWith('Unknown'))).to.deep.equal(
+          []
+        );
+      });
+
+      it('stops every instance under --strict-options in one', async () => {
+        const { launch, lines } = await start({
+          ...reports,
+          DM_INSTANCE_B_TEST_LAUNCHER_STRICT: 'yes',
+        });
+        expect(await launch.done).to.deep.equal({ code: 1 });
+        expect(lines).to.include(
+          `${unknownLine}; --strict-options: stopping every instance`
+        );
+      });
     });
 
     it('refuses to launch no instance', () => {

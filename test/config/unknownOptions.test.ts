@@ -9,6 +9,7 @@ import {
   unknownEnvironmentOptions,
 } from '../../src/config/options';
 import { DM } from '../../src/bin';
+import { UNKNOWN_SHARED } from '../../src/lib/launcher';
 
 describe('unknown options', () => {
   it('keeps the CLI arguments no entry declares', () => {
@@ -234,6 +235,48 @@ describe('unknown options', () => {
         /Unknown configuration: .*DM_NOT_AN_OPTION/
       );
     } finally {
+      for (const [name, value] of Object.entries(saved))
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+    }
+  });
+
+  it('hands the launcher the common variables, and judges its own', async () => {
+    // As an instance the launcher started: DM_SHARED_UNREAD is common,
+    // another instance may read it; DM_NOT_AN_OPTION is its own
+    const saved = {
+      DM_STRICT_OPTIONS: process.env.DM_STRICT_OPTIONS,
+      DM_NOT_AN_OPTION: process.env.DM_NOT_AN_OPTION,
+      DM_SHARED_UNREAD: process.env.DM_SHARED_UNREAD,
+      LDAP_REST_INSTANCE: process.env.LDAP_REST_INSTANCE,
+      LDAP_REST_INSTANCE_SHARED: process.env.LDAP_REST_INSTANCE_SHARED,
+    };
+    process.env.DM_STRICT_OPTIONS = 'true';
+    process.env.DM_NOT_AN_OPTION = 'x';
+    process.env.DM_SHARED_UNREAD = 'x';
+    process.env.LDAP_REST_INSTANCE = 'api';
+    process.env.LDAP_REST_INSTANCE_SHARED = 'DM_SHARED_UNREAD';
+    const channel = process as { send?: (message: unknown) => boolean };
+    const send = channel.send;
+    const sent: unknown[] = [];
+    channel.send = (message: unknown): boolean => sent.push(message) > 0;
+    try {
+      let error: Error | undefined;
+      try {
+        await new DM().ready;
+      } catch (caught) {
+        error = caught as Error;
+      }
+      expect(error?.message).to.match(
+        /Unknown configuration: .*DM_NOT_AN_OPTION/
+      );
+      expect(error?.message).to.not.contain('DM_SHARED_UNREAD');
+      expect(sent).to.deep.equal([
+        { type: UNKNOWN_SHARED, names: ['DM_SHARED_UNREAD'], strict: true },
+      ]);
+    } finally {
+      if (send === undefined) delete channel.send;
+      else channel.send = send;
       for (const [name, value] of Object.entries(saved))
         if (value === undefined) delete process.env[name];
         else process.env[name] = value;

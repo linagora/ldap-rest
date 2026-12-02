@@ -85,9 +85,7 @@ describe('An authenticated identity the model cannot resolve', function () {
       .get('/api/v1/ldap/users')
       .set('X-Test-User', STRANGER);
     expect(res.status, JSON.stringify(res.body)).to.equal(403);
-    expect(res.body.error).to.equal(
-      'Permission denied on this branch'
-    );
+    expect(res.body.error).to.equal('Permission denied on this branch');
   });
 
   it('should refuse a delete the same way', async () => {

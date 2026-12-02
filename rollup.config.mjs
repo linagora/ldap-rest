@@ -155,7 +155,11 @@ export default async () => {
       require: `./static/schemas/${spec}`,
     };
   });
-  writeFileSync('package.json', sortPackageJson(JSON.stringify(pkg, null, 2)));
+  // With its final newline, as an editor and prettier leave it
+  writeFileSync(
+    'package.json',
+    sortPackageJson(JSON.stringify(pkg, null, 2)) + '\n'
+  );
 
   return [
     {
