@@ -23,6 +23,22 @@ export const OVERRIDE_PREFIX = 'DM_INSTANCE_';
 /** Set in each instance's environment to its name: it runs under a launcher */
 export const INSTANCE_MARKER = 'LDAP_REST_INSTANCE';
 
+/**
+ * Set in each instance's environment to the `DM_*` variables it got from
+ * the common environment, comma-separated: whether one of them is read is
+ * not the instance's alone to say, see {@link shareUnknownVariables}
+ */
+export const SHARED_MARKER = 'LDAP_REST_INSTANCE_SHARED';
+
+/** What an instance tells the launcher of the common variables it does not read */
+export interface UnknownSharedReport {
+  type: 'ldap-rest:unknown-shared';
+  /** Common variables none of its options reads */
+  names: string[];
+  /** Whether it runs with `--strict-options` */
+  strict: boolean;
+}
+
 /** How long past its own `--shutdown-timeout` an instance gets before SIGKILL */
 export const KILL_GRACE_MS = 5000;
 
@@ -45,6 +61,8 @@ export interface Instance {
   port: number;
   /** Its `--shutdown-timeout`, in ms */
   shutdownTimeout: number;
+  /** The `DM_*` variables of its environment that are common, not its own */
+  shared: string[];
 }
 
 /** How the launcher ended: by a signal it got, or because an instance left */
@@ -197,11 +215,15 @@ export function planInstances(
           `each its own with ${OVERRIDE_PREFIX}<NAME>_PORT`
       );
     byPort.set(port, name);
+    const own = overrides.get(name.toUpperCase()) ?? {};
     return {
       name,
       env: instanceEnv,
       port,
       shutdownTimeout: shutdownTimeoutOf(instanceEnv),
+      shared: Object.keys(common).filter(
+        variable => variable.startsWith('DM_') && !(variable in own)
+      ),
     };
   });
 }
@@ -267,6 +289,11 @@ const say = (message: string): void => {
  * look healthy. An instance still running its own `--shutdown-timeout` plus
  * {@link KILL_GRACE_MS} after it was told to stop is killed.
  *
+ * Once every instance has said which common variables it does not read
+ * ({@link shareUnknownVariables}), those none of them reads are reported;
+ * when one instance runs with `--strict-options`, every instance is then
+ * stopped and the launcher ends with 1.
+ *
  * @param instances what {@link planInstances} returned, one at least
  * @param options `command` and `args` start a server, `log` replaces the
  *        lines written to stderr
@@ -296,6 +323,28 @@ export function launchInstances(
     for (const { child } of running.values()) child.kill('SIGKILL');
   };
 
+  const unread = new Map<string, UnknownSharedReport>();
+  const judgeShared = (): void => {
+    if (unread.size < instances.length) return;
+    const reports = [...unread.values()];
+    const [first, ...others] = reports;
+    const names = first.names.filter(variable =>
+      others.every(report => report.names.includes(variable))
+    );
+    if (names.length === 0) return;
+    const message =
+      'Unknown configuration: ' +
+      names.map(variable => `environment variable ${variable}`).join(', ') +
+      ' — no instance reads it';
+    if (!reports.some(report => report.strict) || ending) {
+      log(message);
+      return;
+    }
+    log(`${message}; --strict-options: stopping every instance`);
+    ending = { code: 1 };
+    stopAll('SIGTERM');
+  };
+
   const stopAll = (signal: StopSignal): void => {
     for (const [name, entry] of running) {
       entry.child.kill(signal);
@@ -309,11 +358,32 @@ export function launchInstances(
 
   for (const instance of instances) {
     const child = spawn(options.command, options.args, {
-      env: { ...instance.env, [INSTANCE_MARKER]: instance.name },
+      env: {
+        ...instance.env,
+        [INSTANCE_MARKER]: instance.name,
+        [SHARED_MARKER]: instance.shared.join(','),
+      },
       stdio: ['inherit', 'inherit', 'inherit', 'ipc'],
       detached: true,
     });
     running.set(instance.name, { child, instance });
+    child.on('message', (message: unknown) => {
+      const report = message as Partial<UnknownSharedReport> | null;
+      if (
+        report?.type !== 'ldap-rest:unknown-shared' ||
+        !Array.isArray(report.names) ||
+        unread.has(instance.name)
+      )
+        return;
+      unread.set(instance.name, {
+        type: report.type,
+        names: report.names.filter(
+          (variable): variable is string => typeof variable === 'string'
+        ),
+        strict: report.strict === true,
+      });
+      judgeShared();
+    });
     let gone = false;
     const left = (what: string, code: number): void => {
       if (gone) return;
@@ -417,4 +487,39 @@ export function followLauncher(): void {
   process.once('disconnect', stop);
   process.channel?.unref();
   if (!process.connected || !process.channel) stop();
+}
+
+/**
+ * In an instance the launcher started, hand it the common variables among
+ * `unknown`: another instance may read one, so only the launcher, hearing
+ * from every instance, can tell one nothing reads. The instance's own
+ * variables, `DM_INSTANCE_<NAME>_*`, stay its own to report. Elsewhere, or
+ * without a channel to the launcher, nothing is handed over.
+ *
+ * Called once per instance, even with nothing unknown: the launcher judges
+ * when every instance has answered.
+ *
+ * @param unknown the `DM_*` variables no option of this server reads
+ * @param strict whether this server runs with `--strict-options`
+ * @param env this process's environment
+ * @param send the channel to the launcher
+ * @returns the variables this server reports itself
+ */
+export function shareUnknownVariables(
+  unknown: string[],
+  strict: boolean,
+  env: Environment = process.env,
+  send: ((message: UnknownSharedReport) => unknown) | undefined = process.send
+    ? (message: UnknownSharedReport): unknown => process.send?.(message)
+    : undefined
+): string[] {
+  if (!env[INSTANCE_MARKER] || env[SHARED_MARKER] === undefined || !send)
+    return unknown;
+  const shared = new Set(env[SHARED_MARKER].split(',').filter(Boolean));
+  send({
+    type: 'ldap-rest:unknown-shared',
+    names: unknown.filter(variable => shared.has(variable)),
+    strict,
+  });
+  return unknown.filter(variable => !shared.has(variable));
 }

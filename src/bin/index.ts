@@ -24,6 +24,7 @@ import type { Request, Response, NextFunction, RequestHandler } from 'express';
 
 import { ConfigParser } from '../lib/parseConfig.js';
 import { unknownEnvironmentOptions } from '../config/options.js';
+import { shareUnknownVariables } from '../lib/launcher.js';
 import { keepRawBody } from '../lib/rawBody.js';
 import { installApiFallback } from '../lib/apiFallback.js';
 import configArgs, { type Config } from '../config/args.js';
@@ -491,7 +492,9 @@ export class DM {
   /**
    * Name the CLI arguments and `DM_*` variables nothing declares, among the
    * plugins `--plugins` loaded and their `optionDefinitions`. A host that
-   * registers its own plugins after `ready` is not covered.
+   * registers its own plugins after `ready` is not covered. In an instance,
+   * the common variables are the launcher's to judge, see
+   * {@link shareUnknownVariables}.
    */
   private reportUnknownOptions(): void {
     const definitions = Object.values(this.loadedPlugins).map(
@@ -512,9 +515,10 @@ export class DM {
     );
     const unknown = [
       ...unknownCli.map(name => `option ${name}`),
-      ...unknownEnvironmentOptions(configArgs, process.env, definitions).map(
-        name => `environment variable ${name}`
-      ),
+      ...shareUnknownVariables(
+        unknownEnvironmentOptions(configArgs, process.env, definitions),
+        Boolean(this.config.strict_options)
+      ).map(name => `environment variable ${name}`),
     ];
     if (unknown.length === 0) return;
     const message =

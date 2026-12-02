@@ -9,6 +9,15 @@
   whatever authenticated the request; its `code` is still `forbidden`
   ([#817](https://github.com/linagora/ldap-rest/issues/817))
 
+### Fixed
+
+- With `DM_INSTANCES`, an instance no longer reports as unknown a common
+  variable that another instance reads; the launcher reports the common
+  variables no instance reads, and stops them all when one runs with
+  `--strict-options`
+  ([#818](https://github.com/linagora/ldap-rest/issues/818),
+  [operations](docs/usage/operations.md#several-instances-in-one-container))
+
 ## v2.7.0 (2026-12-02)
 
 ### Added
