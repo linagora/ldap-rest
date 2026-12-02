@@ -156,6 +156,31 @@ describe('App Accounts API Plugin', function () {
       expect(res.body).to.have.lengthOf(0);
     });
 
+    it('should list an account without a name', async () => {
+      await dm.ldap.add(testUserDN, {
+        objectClass: 'inetOrgPerson',
+        uid: testUser,
+        cn: 'Test User',
+        sn: 'User',
+        mail: `${testUser}@example.com`,
+      });
+      await waitForEntry(dm, `uid=${principalEmail},${applicativeBase}`);
+
+      await request(dm.app)
+        .post(`/api/v1/users/${principalEmail}/app-accounts`)
+        .set('Authorization', `Bearer ${testToken}`)
+        .send({})
+        .expect(200);
+
+      const listRes = await request(dm.app)
+        .get(`/api/v1/users/${principalEmail}/app-accounts`)
+        .set('Authorization', `Bearer ${testToken}`)
+        .expect(200);
+
+      expect(listRes.body).to.have.lengthOf(1);
+      expect(listRes.body[0]).to.not.have.property('name');
+    });
+
     it('should list app accounts for user', async () => {
       // Create user
       await dm.ldap.add(testUserDN, {
@@ -170,11 +195,14 @@ describe('App Accounts API Plugin', function () {
       await waitForEntry(dm, `uid=${principalEmail},${applicativeBase}`);
 
       // Create app accounts via API
+      // createTimestamp has no milliseconds
+      const beforeCreation = Math.floor(Date.now() / 1000) * 1000;
       const res1 = await request(dm.app)
         .post(`/api/v1/users/${principalEmail}/app-accounts`)
         .set('Authorization', `Bearer ${testToken}`)
         .send({ name: 'My Phone' })
         .expect(200);
+      const afterCreation = Date.now();
 
       const res2 = await request(dm.app)
         .post(`/api/v1/users/${principalEmail}/app-accounts`)
@@ -201,6 +229,13 @@ describe('App Accounts API Plugin', function () {
       const acc2 = listRes.body.find((a: any) => a.uid === res2.body.uid);
       expect(acc1.name).to.equal('My Phone');
       expect(acc2.name).to.equal('My Laptop');
+      expect(acc1.createdAt).to.match(
+        /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/
+      );
+      expect(Date.parse(acc1.createdAt)).to.be.within(
+        beforeCreation,
+        afterCreation
+      );
     });
   });
 
