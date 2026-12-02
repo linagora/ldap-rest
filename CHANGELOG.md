@@ -1,22 +1,19 @@
 # Changelog
 
-## Unreleased
-
-### Changed
-
-- An authorization refusal says `Permission denied on this branch` instead
-  of `Token does not have permission on this branch`, which named a token
-  whatever authenticated the request; its `code` is still `forbidden`
-  ([#817](https://github.com/linagora/ldap-rest/issues/817))
+## v2.7.1 (2026-12-02)
 
 ### Fixed
 
-- With `DM_INSTANCES`, an instance no longer reports as unknown a common
-  variable that another instance reads; the launcher reports the common
-  variables no instance reads, and stops them all when one runs with
-  `--strict-options`
-  ([#818](https://github.com/linagora/ldap-rest/issues/818),
-  [operations](docs/usage/operations.md#several-instances-in-one-container))
+- With `DM_INSTANCES`, a common variable read by one instance only is no
+  longer reported as unknown by the others: the launcher reports those no
+  instance reads, and stops them all under `--strict-options`
+  ([#818](https://github.com/linagora/ldap-rest/issues/818))
+
+### Changed
+
+- An authorization refusal says `Permission denied on this branch`, not
+  `Token does not have permission…`; its `code` is still `forbidden`
+  ([#817](https://github.com/linagora/ldap-rest/issues/817))
 
 ## v2.7.0 (2026-12-02)
 
