@@ -1,1 +1,7 @@
-[]
+[
+  {
+    "id": "tar",
+    "until": "2026-12-31",
+    "reason": "Every tar 7.x is affected and the fixes are in 8.x, which node-gyp 13.1.0 cannot use (its header extraction fails with tar 8). tar reaches production only through re2's install-time build (re2 > node-gyp > tar), which extracts the Node headers node-gyp downloads from nodejs.org; the server never loads tar nor reads a caller's archive. Drop once node-gyp takes tar 8."
+  }
+]

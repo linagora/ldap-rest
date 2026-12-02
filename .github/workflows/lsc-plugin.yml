@@ -23,6 +23,9 @@ concurrency:
 
 jobs:
   lsc-plugin-test:
+    # GitHub-hosted: on the linagora runners the cache of LSC core is never
+    # found, and building it again from the Maven repositories takes over
+    # ten minutes instead of seconds
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-latest' }}
     name: LSC ldap-rest plugin (Java)
     env:

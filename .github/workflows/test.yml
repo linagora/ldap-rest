@@ -28,7 +28,7 @@ concurrency:
 
 jobs:
   test:
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_RUNNER || 'linagora') || 'ubuntu-latest' }}
 
     strategy:
       # Each version answers for itself: one of them stumbling should report
@@ -64,6 +64,11 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install what the runner lacks
+        uses: ./.github/actions/runner-packages
+        with:
+          packages: make libatomic1
 
       - name: Setup Node.js ${{ matrix.node-version }}
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -144,13 +149,18 @@ jobs:
   # release.yml lints after the image is pushed, and the image it builds,
   # from the Dockerfile committed here.
   package:
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_RUNNER || 'linagora') || 'ubuntu-latest' }}
     name: Helm chart and Docker image
     timeout-minutes: 20
 
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install what the runner lacks
+        uses: ./.github/actions/runner-packages
+        with:
+          packages: make
 
       - name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
