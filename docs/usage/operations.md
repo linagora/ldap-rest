@@ -267,7 +267,14 @@ A name takes letters and digits only, and is matched whatever its case:
 `DM_INSTANCE_<NAME>_<VARIABLE>` ends the name at the first underscore. The
 instances do not see `DM_INSTANCES` nor any `DM_INSTANCE_*` variable, so
 `--strict-options` holds in each; they see `LDAP_REST_INSTANCE`, set to
-their name. An empty `DM_INSTANCES` runs a single server, as if unset.
+their name. An empty `DM_INSTANCES` runs a single server, as if unset;
+`DM_INSTANCE_*` variables left beside it are then options nothing reads,
+reported at startup, refused with `--strict-options`.
+
+A misspelt variable, `DM_INSTANCE_UI_PLUGNS`, is not the launcher's to
+refuse, as it cannot know every plugin's options: the instance gets
+`DM_PLUGNS`, and reports it at startup as any unknown option, refused with
+`--strict-options`.
 
 Before starting anything, the launcher refuses, and exits with 1:
 
@@ -289,15 +296,16 @@ The instances run together or not at all:
 - `SIGTERM`, `SIGINT` and `SIGHUP` (relayed as `SIGTERM`) reach every
   instance from the launcher only, and each stops as
   [a single server does](#shutdown); the launcher then ends by the signal
-  it got, as a single server does. An instance still running
+  it got, as a single server does. An instance still running its own
   `--shutdown-timeout` plus 5 s later is killed. A second signal kills them
-  all at once, unless it comes within 1 s of the first: that is the same
-  Ctrl-C delivered twice, by the terminal and by `npx`, which forwards it.
+  all at once, unless it is the same signal within 1 s of the first: that is
+  one Ctrl-C delivered twice, by the terminal and by `npx`, which forwards
+  it.
 - An instance that exits on its own, or never starts, stops the others, and
   the launcher exits with its code (1 when it was 0), for the container's
   supervisor to start it again.
 - An instance whose launcher is gone, however it ended, `SIGKILL` included,
-  stops as on `SIGTERM` rather than keep its port.
+  stops as on `SIGTERM` rather than keep its port, while it starts as well.
 
 The image's health check asks `/healthz` of every instance, and fails when
 one does not answer. Their logs go to the container's output as they are,

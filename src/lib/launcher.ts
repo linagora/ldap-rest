@@ -264,40 +264,47 @@ const say = (message: string): void => {
  * stops when it does ({@link followLauncher}). When one
  * instance exits on its own, the others are stopped and the launcher ends
  * with its code (1 when that was 0): a container missing a server must not
- * look healthy. An instance still running `--shutdown-timeout` plus
+ * look healthy. An instance still running its own `--shutdown-timeout` plus
  * {@link KILL_GRACE_MS} after it was told to stop is killed.
  *
- * @param instances what {@link planInstances} returned
+ * @param instances what {@link planInstances} returned, one at least
  * @param options `command` and `args` start a server, `log` replaces the
  *        lines written to stderr
  * @returns the running instances
+ * @throws Error when there is no instance to run
  */
 export function launchInstances(
   instances: Instance[],
   options: { command: string; args: string[]; log?: (line: string) => void }
 ): Launch {
+  if (instances.length === 0) throw new Error('No instance to launch');
   const log = options.log ?? say;
-  const running = new Map<string, ChildProcess>();
+  const running = new Map<
+    string,
+    {
+      child: ChildProcess;
+      instance: Instance;
+      timer?: ReturnType<typeof setTimeout>;
+    }
+  >();
   let ending: LauncherEnd | undefined;
-  let firstSignal: number | undefined;
-  let killTimer: ReturnType<typeof setTimeout> | undefined;
+  let firstSignal: { signal: StopSignal; at: number } | undefined;
   let settle: (end: LauncherEnd) => void = () => undefined;
   const done = new Promise<LauncherEnd>(resolve => (settle = resolve));
-  const grace =
-    Math.max(...instances.map(instance => instance.shutdownTimeout)) +
-    KILL_GRACE_MS;
 
   const kill = (): void => {
-    for (const child of running.values()) child.kill('SIGKILL');
+    for (const { child } of running.values()) child.kill('SIGKILL');
   };
 
   const stopAll = (signal: StopSignal): void => {
-    for (const child of running.values()) child.kill(signal);
-    killTimer = setTimeout(() => {
-      for (const name of running.keys())
+    for (const [name, entry] of running) {
+      entry.child.kill(signal);
+      const grace = entry.instance.shutdownTimeout + KILL_GRACE_MS;
+      entry.timer = setTimeout(() => {
         log(`instance ${name} did not stop in ${grace} ms: killed`);
-      kill();
-    }, grace);
+        entry.child.kill('SIGKILL');
+      }, grace);
+    }
   };
 
   for (const instance of instances) {
@@ -306,11 +313,12 @@ export function launchInstances(
       stdio: ['inherit', 'inherit', 'inherit', 'ipc'],
       detached: true,
     });
-    running.set(instance.name, child);
+    running.set(instance.name, { child, instance });
     let gone = false;
     const left = (what: string, code: number): void => {
       if (gone) return;
       gone = true;
+      clearTimeout(running.get(instance.name)?.timer);
       running.delete(instance.name);
       if (ending) log(`instance ${instance.name} ${what}`);
       else {
@@ -318,9 +326,7 @@ export function launchInstances(
         ending = { code: code === 0 ? 1 : code };
         stopAll('SIGTERM');
       }
-      if (running.size > 0) return;
-      clearTimeout(killTimer);
-      settle(ending);
+      if (running.size === 0) settle(ending);
     };
     child.once('spawn', () =>
       log(
@@ -341,12 +347,13 @@ export function launchInstances(
     stop(signal: StopSignal): void {
       const now = Date.now();
       if (firstSignal !== undefined) {
-        if (now - firstSignal < REPEAT_MS) return;
+        if (signal === firstSignal.signal && now - firstSignal.at < REPEAT_MS)
+          return;
         log(`${signal} again: killing every instance`);
         kill();
         return;
       }
-      firstSignal = now;
+      firstSignal = { signal, at: now };
       if (ending) return;
       ending = { signal };
       log(`${signal}: stopping every instance`);
@@ -391,14 +398,22 @@ export async function runLauncher(options: {
 
 /**
  * In an instance the launcher started, stop when the launcher is gone: its
- * IPC channel closes however it ends, SIGKILL included, and the server then
- * shuts down as on SIGTERM rather than keep its port. Elsewhere, nothing.
+ * IPC channel closes however it ends, SIGKILL included, and the process
+ * then gets SIGTERM rather than keep its port — at once when the channel
+ * closed before this call. Called first thing, so that a launcher gone while
+ * the server starts ends it too. Elsewhere, nothing.
  */
 export function followLauncher(): void {
-  if (!process.env[INSTANCE_MARKER] || !process.channel) return;
-  process.channel.unref();
-  process.once('disconnect', () => {
-    say(`instance ${process.env[INSTANCE_MARKER]}: the launcher is gone`);
+  const name = process.env[INSTANCE_MARKER];
+  if (!name) return;
+  const stop = (): void => {
+    say(`instance ${name}: the launcher is gone`);
     process.kill(process.pid, 'SIGTERM');
-  });
+  };
+  if (!process.connected || !process.channel) {
+    stop();
+    return;
+  }
+  process.channel.unref();
+  process.once('disconnect', stop);
 }

@@ -19,7 +19,7 @@ Description:
 
 Main options:
   --help, -h                Show this help message
-  --port PORT               Server port (default: 8080)
+  --port PORT               Server port (default: 8081)
   --ldap-url URL            LDAP server URL
   --ldap-dn DN              LDAP bind DN (required)
   --ldap-pwd PASSWORD       LDAP bind password (required)
@@ -64,6 +64,10 @@ if (process.env.DM_INSTANCES?.trim()) {
 } else {
   // Empty, it names no instance and no option reads it
   delete process.env.DM_INSTANCES;
+  if (process.env.LDAP_REST_INSTANCE) {
+    const { followLauncher } = await import('../dist/lib/launcher.js');
+    followLauncher();
+  }
   const { DM } = await import('../dist/bin/index.js');
   const server = new DM();
 
@@ -71,8 +75,4 @@ if (process.env.DM_INSTANCES?.trim()) {
   await server.run();
   server.shutdownOnSignals();
   server.exitOnCrash();
-  if (process.env.LDAP_REST_INSTANCE) {
-    const { followLauncher } = await import('../dist/lib/launcher.js');
-    followLauncher();
-  }
 }

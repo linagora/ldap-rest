@@ -21,18 +21,27 @@ const fixtures = path.join(__dirname, '..', 'fixtures');
 const child = path.join(fixtures, 'launcherChild.ts');
 const runner = path.join(fixtures, 'launcherRun.ts');
 
-/** A port nothing listens on, for a moment */
-const freePort = (): Promise<number> =>
-  new Promise((resolve, reject) => {
-    const server = createServer();
-    server.once('error', reject);
-    server.listen(0, () => {
-      const address = server.address();
-      server.close(() =>
-        resolve(typeof address === 'object' && address ? address.port : 0)
-      );
+/**
+ * Two ports nothing listens on, for a moment: both held while the second is
+ * taken, so that they differ
+ */
+const freePorts = async (): Promise<[number, number]> => {
+  const open = (): Promise<ReturnType<typeof createServer>> =>
+    new Promise((resolve, reject) => {
+      const server = createServer();
+      server.once('error', reject);
+      server.listen(0, () => resolve(server));
     });
+  const servers = [await open(), await open()];
+  const ports = servers.map(server => {
+    const address = server.address();
+    return typeof address === 'object' && address ? address.port : 0;
   });
+  await Promise.all(
+    servers.map(server => new Promise(resolve => server.close(resolve)))
+  );
+  return [ports[0], ports[1]];
+};
 
 const answers = async (port: number): Promise<boolean> =>
   fetch(`http://127.0.0.1:${port}/`).then(
@@ -41,7 +50,8 @@ const answers = async (port: number): Promise<boolean> =>
   );
 
 const until = async (check: () => Promise<boolean>): Promise<void> => {
-  for (let i = 0; i < 100; i++) {
+  // 20 s: two tsx start-ups on a loaded runner
+  for (let i = 0; i < 400; i++) {
     if (await check()) return;
     await new Promise(resolve => setTimeout(resolve, 50));
   }
@@ -212,7 +222,7 @@ describe('Launcher', function () {
 
   describe('serversAnswer', () => {
     it('asks every instance, and fails when one does not answer', async () => {
-      const ports = [await freePort(), await freePort()];
+      const ports = await freePorts();
       const env = {
         PATH: process.env.PATH,
         DM_INSTANCES: 'a,b',
@@ -248,7 +258,7 @@ describe('Launcher', function () {
       ports: number[];
       lines: string[];
     }> => {
-      const ports = [await freePort(), await freePort()];
+      const ports = await freePorts();
       const lines: string[] = [];
       const launch = launchInstances(
         planInstances({
@@ -288,17 +298,21 @@ describe('Launcher', function () {
       ).to.have.length(2);
     });
 
-    it('kills an instance that does not stop in time', async function () {
+    it('kills an instance that does not stop in its own time', async function () {
       this.timeout(15000);
+      // b keeps the default 20 s: a is killed on its own 100 ms, not on b's
       const { launch, ports, lines } = await start({
-        DM_SHUTDOWN_TIMEOUT: '100',
+        DM_INSTANCE_A_SHUTDOWN_TIMEOUT: '100',
         DM_INSTANCE_A_TEST_LAUNCHER_MODE: 'hang',
       });
       await until(async () => (await answers(ports[0])) && answers(ports[1]));
+      const sent = Date.now();
       launch.stop('SIGTERM');
       expect(await launch.done).to.deep.equal({ signal: 'SIGTERM' });
+      expect(Date.now() - sent).to.be.below(10000);
       expect(lines).to.include('instance a did not stop in 5100 ms: killed');
       expect(lines).to.include('instance a ended by SIGKILL');
+      expect(lines).to.include('instance b exited with 0');
     });
 
     it('kills every instance on a second signal', async () => {
@@ -311,6 +325,23 @@ describe('Launcher', function () {
       launch.stop('SIGINT');
       expect(await launch.done).to.deep.equal({ signal: 'SIGTERM' });
       expect(lines).to.include('SIGINT again: killing every instance');
+    });
+
+    it('kills every instance on another signal, however soon', async () => {
+      const { launch, ports, lines } = await start({
+        DM_TEST_LAUNCHER_MODE: 'hang',
+      });
+      await until(async () => (await answers(ports[0])) && answers(ports[1]));
+      launch.stop('SIGTERM');
+      launch.stop('SIGINT');
+      expect(await launch.done).to.deep.equal({ signal: 'SIGTERM' });
+      expect(lines).to.include('SIGINT again: killing every instance');
+    });
+
+    it('refuses to launch no instance', () => {
+      expect(() =>
+        launchInstances([], { command: process.execPath, args: [] })
+      ).to.throw('No instance to launch');
     });
 
     it('takes a signal repeated at once as the same one', async () => {
@@ -383,11 +414,12 @@ describe('Launcher', function () {
       });
 
     it('ends by the signal it got, once every instance is gone', async () => {
+      const ports = await freePorts();
       const out = await run(
         {
           DM_INSTANCES: 'a,b',
-          DM_INSTANCE_A_PORT: String(await freePort()),
-          DM_INSTANCE_B_PORT: String(await freePort()),
+          DM_INSTANCE_A_PORT: String(ports[0]),
+          DM_INSTANCE_B_PORT: String(ports[1]),
         },
         [],
         'SIGTERM'
@@ -398,23 +430,25 @@ describe('Launcher', function () {
     });
 
     it('ends with the code of the instance that left', async () => {
+      const ports = await freePorts();
       const out = await run({
         DM_INSTANCES: 'a,b',
-        DM_INSTANCE_A_PORT: String(await freePort()),
-        DM_INSTANCE_B_PORT: String(await freePort()),
+        DM_INSTANCE_A_PORT: String(ports[0]),
+        DM_INSTANCE_B_PORT: String(ports[1]),
         DM_INSTANCE_B_TEST_LAUNCHER_MODE: 'crash',
       });
       expect(out.code).to.equal(3);
     });
 
-    it('leaves no instance behind when it is killed', async () => {
-      const ports = [await freePort(), await freePort()];
+    const killed = async (followDelay: number): Promise<void> => {
+      const ports = await freePorts();
       const proc = spawn(process.execPath, ['--import', 'tsx', runner], {
         env: {
           PATH: process.env.PATH,
           DM_INSTANCES: 'a,b',
           DM_INSTANCE_A_PORT: String(ports[0]),
           DM_INSTANCE_B_PORT: String(ports[1]),
+          DM_TEST_LAUNCHER_FOLLOW_DELAY: String(followDelay),
         },
         stdio: ['ignore', 'ignore', 'pipe'],
       });
@@ -427,7 +461,13 @@ describe('Launcher', function () {
       proc.kill('SIGKILL');
       expect(pids).to.have.length(2);
       await until(async () => pids.every(pid => !alive(pid)));
-    });
+    };
+
+    it('leaves no instance behind when it is killed', () => killed(0));
+
+    it('leaves no instance behind when it is killed before they follow it', () =>
+      // Both serve before following the launcher, which is gone by then
+      killed(1500));
 
     it('starts nothing when the configuration cannot run', async () => {
       const out = await run({ DM_INSTANCES: 'a,b' });
