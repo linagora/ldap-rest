@@ -225,9 +225,7 @@ describe('Authorization for Organization Move', function () {
       });
 
     expect(res.status).to.equal(403);
-    expect(res.body.error).to.equal(
-      'Permission denied on this branch'
-    );
+    expect(res.body.error).to.equal('Permission denied on this branch');
   });
 
   it('should reject move when user lacks write access to destination', async () => {
@@ -251,9 +249,7 @@ describe('Authorization for Organization Move', function () {
         });
 
       expect(res.status).to.equal(403);
-      expect(res.body.error).to.equal(
-        'Permission denied on this branch'
-      );
+      expect(res.body.error).to.equal('Permission denied on this branch');
     } finally {
       await server.ldap.delete(siblingOrgDn);
     }
