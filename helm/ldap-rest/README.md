@@ -68,8 +68,66 @@ secrets:
 | `lifecycle`                        | `{}`                         | Container lifecycle hooks, a `preStop` sleep for a rollout. |
 | `metrics.enabled` / `metrics.port` | `false` / `9464`             | Expose the port of `core/metrics` (in `DM_PLUGINS`).        |
 | `metrics.serviceMonitor.enabled`   | `false`                      | Render a ServiceMonitor where its CRD is installed.         |
+| `instances`                        | `[]`                         | More servers in the pod, each on its own port (below).      |
 
 See [`values.yaml`](./values.yaml) for the full list.
+
+### Several servers in one pod
+
+`instances` runs more servers in the same pod, each with its own
+configuration and port — an SSO console and an API for machines, on the
+same paths, say. The image runs one process per server, see
+[several instances in one container](../../docs/usage/operations.md#several-instances-in-one-container).
+Empty, the default, the chart renders as before.
+
+The server `env` and `secrets` configure becomes the instance `main`, on
+`service.port`. Each entry gets the same `env` and `secrets`, then its own
+`env` on top:
+
+```yaml
+instances:
+  - name: api # a lowercase letter, then letters and digits, 13 at most
+    port: 8082 # container and Service port, named `api`
+    metricsPort: 9465 # where it loads core/metrics; `m-api` with metrics.enabled
+    env:
+      - name: DM_PLUGINS
+        value: core/auth/hmac,core/ldap/flatGeneric
+      - name: DM_AUTH_HMAC
+        valueFrom:
+          secretKeyRef:
+            name: ldap-rest-secrets
+            key: DM_AUTH_HMAC
+
+ingress:
+  enabled: true
+  hosts:
+    - host: directory.example.com
+      paths:
+        - path: /
+          pathType: Prefix # main, on `http`
+    - host: api.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+          port: api
+```
+
+- The Service and the container expose every instance's port; an Ingress
+  path reaches one with `port: <name>`, and the ServiceMonitor scrapes each
+  `metricsPort`.
+- With instances, an `httpGet` liveness or readiness probe becomes the
+  image's health check script, which asks `/healthz` (`/readyz`) of every
+  server; its timings are kept. A probe of another kind is left as written.
+- Each instance is a server of its own in memory: raise `resources`.
+- An instance loading `core/metrics` without a `metricsPort` inherits
+  `DM_METRICS_PORT`, the main server's: the second one to start cannot take
+  it, and the pod stops. Give it its own `metricsPort`.
+- Refused at render: a name that is not one, a name listed twice or taken
+  in the pod (`main`, `http`, and `metrics` with `metrics.enabled`), a
+  missing port, a port already taken in the pod, an `env` entry that is not
+  a `DM_*` variable or sets `DM_PORT`, `DM_METRICS_PORT`, `DM_INSTANCES` or
+  a `DM_INSTANCE_*`, and an Ingress path to a port that is neither `http`
+  nor an instance.
 
 > The ServiceMonitor is skipped, silently, when the cluster does not serve
 > `monitoring.coreos.com/v1`; a `helm template` run needs

@@ -80,6 +80,7 @@ ingress:
       paths:
         - path: /
           pathType: Prefix
+          # port: api   # an instance's name; http (the main server) when unset
   # -- TLS configuration
   tls: []
   # - secretName: ldap-rest-tls
@@ -101,6 +102,36 @@ resources:
 # `--shutdown-timeout` together stay under terminationGracePeriodSeconds.
 # Set to {} for none.
 lifecycle: {}
+
+# -- More servers in the same pod, each with its own configuration and port,
+# run by the image as one process each (DM_INSTANCES, see
+# docs/usage/operations.md#several-instances-in-one-container): an SSO
+# console and an API for machines on the same paths, say. Empty: one server.
+#
+# The server `env` and `secrets` configure is the instance `main`, on
+# `service.port`. Each entry gets the same `env` and `secrets`, then its own
+# `env` on top: DM_* names, with `value` or `valueFrom`. Every instance is a
+# server of its own in memory, so raise `resources` with them.
+#
+#   instances:
+#     - name: api            # a lowercase letter, then letters and digits, 13 at most;
+#                            # not main, http, nor metrics with metrics.enabled
+#       port: 8082           # on the container and the Service, port name `api`
+#       metricsPort: 9465    # where it loads core/metrics, which otherwise takes the main
+#                            # server's DM_METRICS_PORT; port `m-api` with metrics.enabled
+#       env:
+#         - name: DM_PLUGINS
+#           value: core/auth/hmac,core/ldap/flatGeneric
+#         - name: DM_AUTH_HMAC
+#           valueFrom:
+#             secretKeyRef:
+#               name: ldap-rest-secrets
+#               key: DM_AUTH_HMAC
+#
+# An Ingress path reaches an instance with `port: <name>`. With instances, an
+# httpGet probe below becomes the image's health check script, which asks
+# every server; its timings are kept.
+instances: []
 
 # -- Liveness probe: `GET /healthz` answers as long as the process serves.
 # Set to {} to disable.

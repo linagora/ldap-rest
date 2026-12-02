@@ -20,6 +20,14 @@
   `--jwt-encrypted-only` refuses a plain JWS from an issuer
   ([#810](https://github.com/linagora/ldap-rest/issues/810),
   [JWT](docs/usage/plugins/auth/jwt.md#encrypted-tokens-jwe))
+- The binary runs several servers, each in its own process, when
+  `DM_INSTANCES` names them: each gets the common environment and its own
+  `DM_INSTANCE_<NAME>_<VARIABLE>` settings, so one container can serve the
+  directory with two authentication modes; the image's health check asks
+  every instance
+  ([operations](docs/usage/operations.md#several-instances-in-one-container)).
+  The Helm chart's `instances` value runs them in one Deployment, a port
+  each ([chart](helm/ldap-rest/README.md#several-servers-in-one-pod))
 
 ## v2.6.2 (2026-12-01)
 

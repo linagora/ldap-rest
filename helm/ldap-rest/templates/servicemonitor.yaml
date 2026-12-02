@@ -16,4 +16,11 @@ spec:
     - port: metrics
       path: /metrics
       interval: {{ .Values.metrics.serviceMonitor.interval }}
+    {{- range .Values.instances }}
+    {{- if .metricsPort }}
+    - port: m-{{ .name }}
+      path: /metrics
+      interval: {{ $.Values.metrics.serviceMonitor.interval }}
+    {{- end }}
+    {{- end }}
 {{- end }}

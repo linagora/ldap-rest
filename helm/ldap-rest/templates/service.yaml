@@ -21,5 +21,17 @@ spec:
       targetPort: metrics
       protocol: TCP
     {{- end }}
+    {{- range .Values.instances }}
+    - name: {{ .name }}
+      port: {{ .port }}
+      targetPort: {{ .name }}
+      protocol: TCP
+    {{- if and $.Values.metrics.enabled .metricsPort }}
+    - name: m-{{ .name }}
+      port: {{ .metricsPort }}
+      targetPort: m-{{ .name }}
+      protocol: TCP
+    {{- end }}
+    {{- end }}
   selector:
     {{- include "ldap-rest.selectorLabels" . | nindent 4 }}

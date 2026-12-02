@@ -2,6 +2,10 @@ ldap-rest has been deployed as release "{{ .Release.Name }}".
 
 The API is reachable inside the cluster at:
   http://{{ include "ldap-rest.fullname" . }}.{{ .Release.Namespace }}.svc:{{ .Values.service.port }}
+{{- range .Values.instances }}
+and its instance {{ .name }} at:
+  http://{{ include "ldap-rest.fullname" $ }}.{{ $.Release.Namespace }}.svc:{{ .port }}
+{{- end }}
 
 {{- if .Values.ingress.enabled }}
 
