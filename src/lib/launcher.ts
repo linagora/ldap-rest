@@ -219,6 +219,34 @@ export function healthPorts(env: Environment): number[] {
     : [portOf(env)];
 }
 
+/**
+ * Whether every server of the container answers a probe with a 2xx: the
+ * image's health check, and the Helm chart's probes under `DM_INSTANCES`.
+ *
+ * @param env the container's environment
+ * @param path `/healthz` or `/readyz`
+ * @param timeoutMs how long each server gets to answer
+ * @returns true when every one did
+ * @throws Error when the instances cannot run, as {@link planInstances}
+ */
+export async function serversAnswer(
+  env: Environment,
+  path = '/healthz',
+  timeoutMs = 4000
+): Promise<boolean> {
+  const answers = await Promise.all(
+    healthPorts(env).map(port =>
+      fetch(`http://127.0.0.1:${port}${path}`, {
+        signal: AbortSignal.timeout(timeoutMs),
+      }).then(
+        res => res.ok,
+        () => false
+      )
+    )
+  );
+  return answers.every(Boolean);
+}
+
 const exitCodeOf = (signal: keyof typeof osConstants.signals): number =>
   128 + osConstants.signals[signal];
 

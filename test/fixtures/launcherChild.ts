@@ -13,7 +13,12 @@ const mode = process.env.DM_TEST_LAUNCHER_MODE ?? 'serve';
 if (mode === 'crash') setTimeout(() => process.exit(3), 300);
 else {
   const server = http
-    .createServer((_req, res) => res.end('ok'))
+    .createServer((req, res) => {
+      // Not ready: /readyz answers 503, as a server whose directory is away
+      if (req.url === '/readyz' && process.env.DM_TEST_LAUNCHER_READY === 'no')
+        res.statusCode = 503;
+      res.end('ok');
+    })
     .listen(Number(process.env.DM_PORT));
   process.on('SIGTERM', () => {
     if (mode !== 'hang') server.close(() => process.exit(0));

@@ -23,19 +23,26 @@ spec:
       secretName: {{ .secretName }}
     {{- end }}
   {{- end }}
+  {{- $ports := list "http" }}
+  {{- range .Values.instances }}
+  {{- $ports = append $ports .name }}
+  {{- end }}
   rules:
     {{- range .Values.ingress.hosts }}
     - host: {{ .host | quote }}
       http:
         paths:
           {{- range .paths }}
+          {{- if not (has (.port | default "http") $ports) }}
+          {{- fail (printf "ingress: path %s routes to port %q, which is neither http nor an instance" .path .port) }}
+          {{- end }}
           - path: {{ .path }}
             pathType: {{ .pathType }}
             backend:
               service:
                 name: {{ include "ldap-rest.fullname" $ }}
                 port:
-                  name: http
+                  name: {{ .port | default "http" }}
           {{- end }}
     {{- end }}
 {{- end }}

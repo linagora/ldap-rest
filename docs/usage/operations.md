@@ -312,5 +312,6 @@ Two things are each instance's own, and therefore twice there:
   propagating them (James, calendar, the broker's events) belong in each
   instance that writes.
 
-The Helm chart serves one port, so in Kubernetes run one Deployment per
-configuration instead.
+The Helm chart does the same with its `instances` value: one Deployment, a
+port per instance on the container and the Service, and probes asking every
+server, see its [README](../../helm/ldap-rest/README.md#several-servers-in-one-pod).

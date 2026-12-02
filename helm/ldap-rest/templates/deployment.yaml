@@ -1,3 +1,4 @@
+{{- include "ldap-rest.validateInstances" . }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -51,7 +52,17 @@ spec:
               containerPort: {{ .Values.metrics.port }}
               protocol: TCP
             {{- end }}
-          {{- if or .Values.env .Values.secrets .Values.metrics.enabled }}
+            {{- range .Values.instances }}
+            - name: {{ .name }}
+              containerPort: {{ .port }}
+              protocol: TCP
+            {{- if and $.Values.metrics.enabled .metricsPort }}
+            - name: m-{{ .name }}
+              containerPort: {{ .metricsPort }}
+              protocol: TCP
+            {{- end }}
+            {{- end }}
+          {{- if or .Values.env .Values.secrets .Values.metrics.enabled .Values.instances }}
           env:
             {{- if .Values.metrics.enabled }}
             - name: DM_METRICS_PORT
@@ -63,6 +74,25 @@ spec:
             {{- with .Values.secrets }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
+            {{- with .Values.instances }}
+            - name: DM_INSTANCES
+              value: {{ include "ldap-rest.instanceNames" $ | quote }}
+            - name: DM_INSTANCE_MAIN_PORT
+              value: {{ $.Values.service.port | quote }}
+            {{- range . }}
+            {{- $prefix := printf "DM_INSTANCE_%s_" (upper .name) }}
+            - name: {{ $prefix }}PORT
+              value: {{ .port | quote }}
+            {{- with .metricsPort }}
+            - name: {{ $prefix }}METRICS_PORT
+              value: {{ . | quote }}
+            {{- end }}
+            {{- range .env }}
+            - name: {{ $prefix }}{{ trimPrefix "DM_" .name }}
+              {{- toYaml (omit . "name") | nindent 14 }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
           {{- end }}
           {{- with .Values.lifecycle }}
           lifecycle:
@@ -70,11 +100,11 @@ spec:
           {{- end }}
           {{- with .Values.livenessProbe }}
           livenessProbe:
-            {{- toYaml . | nindent 12 }}
+            {{- include "ldap-rest.probe" (list $ .) | nindent 12 }}
           {{- end }}
           {{- with .Values.readinessProbe }}
           readinessProbe:
-            {{- toYaml . | nindent 12 }}
+            {{- include "ldap-rest.probe" (list $ . "--ready") | nindent 12 }}
           {{- end }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}

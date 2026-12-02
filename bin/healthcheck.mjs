@@ -2,27 +2,16 @@
 
 /**
  * The container's health check: every server answers /healthz, the one of
- * DM_PORT or, under DM_INSTANCES, each instance's.
+ * DM_PORT or, under DM_INSTANCES, each instance's. With --ready, /readyz.
  */
 
-import { healthPorts } from '../dist/lib/launcher.js';
+import { serversAnswer } from '../dist/lib/launcher.js';
 
-let ports;
+const path = process.argv.includes('--ready') ? '/readyz' : '/healthz';
+
 try {
-  ports = healthPorts(process.env);
+  process.exit((await serversAnswer(process.env, path)) ? 0 : 1);
 } catch (err) {
   console.error(err.message);
   process.exit(1);
 }
-
-const answers = await Promise.all(
-  ports.map(port =>
-    fetch(`http://127.0.0.1:${port}/healthz`, {
-      signal: AbortSignal.timeout(4000),
-    }).then(
-      res => res.ok,
-      () => false
-    )
-  )
-);
-process.exit(answers.every(Boolean) ? 0 : 1);

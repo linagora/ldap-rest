@@ -13,6 +13,7 @@ import {
   healthPorts,
   launchInstances,
   planInstances,
+  serversAnswer,
   type Environment,
 } from '../../src/lib/launcher';
 
@@ -206,6 +207,36 @@ describe('Launcher', function () {
           DM_INSTANCE_API_PORT: '8082',
         })
       ).to.deep.equal([8081, 8082]);
+    });
+  });
+
+  describe('serversAnswer', () => {
+    it('asks every instance, and fails when one does not answer', async () => {
+      const ports = [await freePort(), await freePort()];
+      const env = {
+        PATH: process.env.PATH,
+        DM_INSTANCES: 'a,b',
+        DM_INSTANCE_A_PORT: String(ports[0]),
+        DM_INSTANCE_B_PORT: String(ports[1]),
+        DM_INSTANCE_B_TEST_LAUNCHER_READY: 'no',
+      };
+      expect(await serversAnswer(env)).to.equal(false);
+      const launch = launchInstances(planInstances(env), {
+        command: process.execPath,
+        args: ['--import', 'tsx', child],
+        log: () => undefined,
+      });
+      await until(async () => (await answers(ports[0])) && answers(ports[1]));
+      expect(await serversAnswer(env)).to.equal(true);
+      expect(await serversAnswer(env, '/readyz')).to.equal(false);
+      launch.stop('SIGTERM');
+      await launch.done;
+    });
+
+    it('throws on a configuration that cannot run', async () => {
+      let error: unknown;
+      await serversAnswer({ DM_INSTANCES: 'a,b' }).catch(err => (error = err));
+      expect(String(error)).to.include('both listen on port 8081');
     });
   });
 

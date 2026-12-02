@@ -25,7 +25,9 @@
   `DM_INSTANCE_<NAME>_<VARIABLE>` settings, so one container can serve the
   directory with two authentication modes; the image's health check asks
   every instance
-  ([operations](docs/usage/operations.md#several-instances-in-one-container))
+  ([operations](docs/usage/operations.md#several-instances-in-one-container)).
+  The Helm chart's `instances` value runs them in one Deployment, a port
+  each ([chart](helm/ldap-rest/README.md#several-servers-in-one-pod))
 
 ## v2.6.2 (2026-12-01)
 
