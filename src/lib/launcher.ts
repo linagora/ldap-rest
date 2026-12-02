@@ -30,9 +30,12 @@ export const INSTANCE_MARKER = 'LDAP_REST_INSTANCE';
  */
 export const SHARED_MARKER = 'LDAP_REST_INSTANCE_SHARED';
 
+/** The type of an {@link UnknownSharedReport}, the one message on the channel */
+export const UNKNOWN_SHARED = 'ldap-rest:unknown-shared';
+
 /** What an instance tells the launcher of the common variables it does not read */
 export interface UnknownSharedReport {
-  type: 'ldap-rest:unknown-shared';
+  type: typeof UNKNOWN_SHARED;
   /** Common variables none of its options reads */
   names: string[];
   /** Whether it runs with `--strict-options` */
@@ -201,7 +204,9 @@ export function planInstances(
 
   const byPort = new Map<number, string>();
   return listed.map(name => {
-    const instanceEnv = { ...common, ...overrides.get(name.toUpperCase()) };
+    // Every listed name has its entry, set above
+    const own = overrides.get(name.toUpperCase()) as Record<string, string>;
+    const instanceEnv = { ...common, ...own };
     let port: number;
     try {
       port = portOf(instanceEnv);
@@ -215,7 +220,6 @@ export function planInstances(
           `each its own with ${OVERRIDE_PREFIX}<NAME>_PORT`
       );
     byPort.set(port, name);
-    const own = overrides.get(name.toUpperCase()) ?? {};
     return {
       name,
       env: instanceEnv,
@@ -370,7 +374,7 @@ export function launchInstances(
     child.on('message', (message: unknown) => {
       const report = message as Partial<UnknownSharedReport> | null;
       if (
-        report?.type !== 'ldap-rest:unknown-shared' ||
+        report?.type !== UNKNOWN_SHARED ||
         !Array.isArray(report.names) ||
         unread.has(instance.name)
       )
@@ -517,7 +521,7 @@ export function shareUnknownVariables(
     return unknown;
   const shared = new Set(env[SHARED_MARKER].split(',').filter(Boolean));
   send({
-    type: 'ldap-rest:unknown-shared',
+    type: UNKNOWN_SHARED,
     names: unknown.filter(variable => shared.has(variable)),
     strict,
   });

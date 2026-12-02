@@ -279,10 +279,11 @@ refuse, as it cannot know every plugin's options: the instance gets
 A common variable may be read by one instance only, `DM_AUTH_TOKENS` by the
 one loading `core/auth/token`: it is no instance's to report alone. Each
 tells the launcher the common variables it does not read, and the launcher
-reports, once every instance has, those none of them reads:
+reports, once every instance has, those none of them reads. A common
+variable misspelt as `DM_AUTH_TOKNS`, for instance:
 
 ```
-ldap-rest launcher: Unknown configuration: environment variable DM_AUTH_TOKNES — no instance reads it
+ldap-rest launcher: Unknown configuration: environment variable DM_AUTH_TOKNS — no instance reads it
 ```
 
 When one instance runs with `--strict-options`, the launcher then stops

@@ -15,6 +15,7 @@ import {
   planInstances,
   serversAnswer,
   shareUnknownVariables,
+  UNKNOWN_SHARED,
   type Environment,
   type UnknownSharedReport,
 } from '../../src/lib/launcher';
@@ -273,7 +274,7 @@ describe('Launcher', function () {
       ).to.deep.equal(['DM_PLUGNS']);
       expect(sent).to.deep.equal([
         {
-          type: 'ldap-rest:unknown-shared',
+          type: UNKNOWN_SHARED,
           names: ['DM_AUTH_TOKENS'],
           strict: true,
         },
