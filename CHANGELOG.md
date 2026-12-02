@@ -1,33 +1,28 @@
 # Changelog
 
-## Unreleased
+## v2.7.0 (2026-12-02)
 
 ### Added
 
-- `core/auth/openidconnect` chooses how the relying party authenticates to
-  the token endpoint with `--oidc-client-auth-method`: `client_secret_post`,
-  `client_secret_jwt` and `private_key_jwt`, besides the default
-  `client_secret_basic`
+- `core/auth/openidconnect`: `--oidc-client-auth-method` chooses
+  `client_secret_post`, `client_secret_jwt` or `private_key_jwt` instead of
+  the default `client_secret_basic`
   ([#807](https://github.com/linagora/ldap-rest/issues/807),
   [#808](https://github.com/linagora/ldap-rest/issues/808),
   [OIDC](docs/usage/plugins/auth/oidc.md#client-authentication))
-- `core/auth/jwt` accepts HS*-signed access tokens from an issuer configured
-  with `--jwt-secret`, kept apart from issuers verified by a JWKS
+- `core/auth/jwt` accepts HS*-signed tokens from issuers given a
+  `--jwt-secret`
   ([#809](https://github.com/linagora/ldap-rest/issues/809),
   [JWT](docs/usage/plugins/auth/jwt.md#shared-secret-issuers))
-- `core/auth/jwt` decrypts JWE access tokens whose plaintext is the signed
-  JWT, with `--jwt-decryption-key` and the accepted `alg`/`enc` lists;
-  `--jwt-encrypted-only` refuses a plain JWS from an issuer
+- `core/auth/jwt` decrypts JWE tokens with `--jwt-decryption-key`;
+  `--jwt-encrypted-only` refuses plain ones
   ([#810](https://github.com/linagora/ldap-rest/issues/810),
   [JWT](docs/usage/plugins/auth/jwt.md#encrypted-tokens-jwe))
-- The binary runs several servers, each in its own process, when
-  `DM_INSTANCES` names them: each gets the common environment and its own
-  `DM_INSTANCE_<NAME>_<VARIABLE>` settings, so one container can serve the
-  directory with two authentication modes; the image's health check asks
-  every instance
-  ([operations](docs/usage/operations.md#several-instances-in-one-container)).
-  The Helm chart's `instances` value runs them in one Deployment, a port
-  each ([chart](helm/ldap-rest/README.md#several-servers-in-one-pod))
+- `DM_INSTANCES` runs several servers in one container, each with its own
+  `DM_INSTANCE_<NAME>_*` settings, for example two authentication modes
+  ([operations](docs/usage/operations.md#several-instances-in-one-container));
+  the Helm chart's `instances` value does the same in one pod
+  ([chart](helm/ldap-rest/README.md#several-servers-in-one-pod))
 
 ## v2.6.2 (2026-12-01)
 
