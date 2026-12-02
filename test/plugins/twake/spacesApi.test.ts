@@ -538,7 +538,7 @@ describe('Twake spaces plugin routes', function () {
     try {
       for (const path of [route(), `${route()}/${id}`])
         expect((await api.get(path).expect(403)).body, path).to.deep.equal({
-          error: 'Token does not have permission on this branch',
+          error: 'Permission denied on this branch',
           code: 'REFUSED',
         });
     } finally {

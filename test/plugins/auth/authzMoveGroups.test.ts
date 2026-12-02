@@ -207,7 +207,7 @@ describe('Authorization for Group Move', function () {
 
     expect(res.status).to.equal(403);
     expect(res.body.error).to.equal(
-      'Token does not have permission on this branch'
+      'Permission denied on this branch'
     );
   });
 
@@ -222,7 +222,7 @@ describe('Authorization for Group Move', function () {
 
     expect(res.status).to.equal(403);
     expect(res.body.error).to.equal(
-      'Token does not have permission on this branch'
+      'Permission denied on this branch'
     );
   });
 

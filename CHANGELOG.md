@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- An authorization refusal says `Permission denied on this branch` instead
+  of `Token does not have permission on this branch`, which named a token
+  whatever authenticated the request; its `code` is still `forbidden`
+  ([#817](https://github.com/linagora/ldap-rest/issues/817))
+
 ## v2.7.0 (2026-12-02)
 
 ### Added

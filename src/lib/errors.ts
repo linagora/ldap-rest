@@ -58,7 +58,7 @@ export class UnauthorizedError extends HttpError {
  * What a client is told of an authorization refusal: the message the plugin
  * threw names the branch, which the caller may not know of.
  */
-export const AUTHZ_REFUSED = 'Token does not have permission on this branch';
+export const AUTHZ_REFUSED = 'Permission denied on this branch';
 
 /**
  * The JSON answer of a client error: its sentence, and the refusal it
