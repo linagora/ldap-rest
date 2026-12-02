@@ -86,7 +86,7 @@ describe('An authenticated identity the model cannot resolve', function () {
       .set('X-Test-User', STRANGER);
     expect(res.status, JSON.stringify(res.body)).to.equal(403);
     expect(res.body.error).to.equal(
-      'Token does not have permission on this branch'
+      'Permission denied on this branch'
     );
   });
 

@@ -158,7 +158,7 @@ describe('Flat entity rename, authorization', function () {
 
     expect(res.status, JSON.stringify(res.body)).to.equal(403);
     expect(res.body.error).to.equal(
-      'Token does not have permission on this branch'
+      'Permission denied on this branch'
     );
     expect(await exists(`uid=${ALICE},${userBranch}`)).to.equal(true);
     expect(await exists(`uid=${ALICE}2,${userBranch}`)).to.equal(false);

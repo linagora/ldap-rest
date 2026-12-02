@@ -357,7 +357,7 @@ looked for in the directory: the entry, its organization, whether it exists.
 A row is let through when the caller may create its entry, or change the
 entry it names (an administrator updating the accounts of their organization
 from a file naming none). Otherwise it fails with
-`Token does not have permission on this branch` (`code: forbidden`), whether
+`Permission denied on this branch` (`code: forbidden`), whether
 its entry and its organization are there or not.
 
 A row the caller may write tells, as a single creation does, whether its

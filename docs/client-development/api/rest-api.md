@@ -1252,7 +1252,7 @@ this branch. The branch is not named, the caller may not know of it:
 
 ```json
 {
-  "error": "Token does not have permission on this branch",
+  "error": "Permission denied on this branch",
   "code": "forbidden"
 }
 ```

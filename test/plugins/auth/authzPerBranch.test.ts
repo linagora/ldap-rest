@@ -825,7 +825,7 @@ describe('AuthzPerBranch', function () {
 
         expect(res.status).to.equal(403);
         expect(res.body).to.deep.equal({
-          error: 'Token does not have permission on this branch',
+          error: 'Permission denied on this branch',
           code: 'forbidden',
         });
       });

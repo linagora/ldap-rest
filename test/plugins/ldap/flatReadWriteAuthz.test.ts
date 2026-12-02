@@ -146,7 +146,7 @@ describe('Flat entity read and write, authorization', function () {
     }
   };
 
-  const forbidden = 'Token does not have permission on this branch';
+  const forbidden = 'Permission denied on this branch';
 
   it('should refuse to list the branch to a caller granted nothing', async () => {
     const res = await request
