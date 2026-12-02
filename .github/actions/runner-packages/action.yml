@@ -1,0 +1,35 @@
+name: Runner packages
+description: >-
+  On a self-hosted runner, install the Debian packages a job needs that
+  ubuntu-latest ships and the runner image may lack. Nothing on a
+  GitHub-hosted runner.
+inputs:
+  packages:
+    description: >-
+      Space-separated Debian packages, each checked before installing:
+      libatomic1 by its library (Node 26 needs it), maven by mvn, any other
+      by the command of its name (make)
+    required: true
+runs:
+  using: composite
+  steps:
+    - if: runner.environment == 'self-hosted'
+      shell: bash
+      env:
+        PACKAGES: ${{ inputs.packages }}
+      run: |
+        missing=()
+        for package in $PACKAGES; do
+          case "$package" in
+            libatomic1) compgen -G '/usr/lib/*/libatomic.so.1' >/dev/null || compgen -G '/lib/*/libatomic.so.1' >/dev/null ;;
+            maven) command -v mvn >/dev/null ;;
+            *) command -v "$package" >/dev/null ;;
+          esac || missing+=("$package")
+        done
+        if [ ${#missing[@]} -eq 0 ]; then
+          echo "Nothing to install"
+          exit 0
+        fi
+        echo "Installing ${missing[*]}"
+        sudo apt-get update -qq
+        sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "${missing[@]}"
