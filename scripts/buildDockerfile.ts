@@ -81,7 +81,7 @@ USER node
 
 EXPOSE 8081 9464
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \\
-  CMD ["node", "-e", "fetch('http://127.0.0.1:' + (process.env.DM_PORT ?? 8081) + '/healthz').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+  CMD ["node", "/app/node_modules/ldap-rest/bin/healthcheck.mjs"]
 CMD ["npx", "ldap-rest"]
 `;
 

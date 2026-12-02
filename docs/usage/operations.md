@@ -230,3 +230,87 @@ A plugin holding a connection, a timer or a queue implements `close()`,
 called once after the server stopped serving; it must settle, a failure is
 logged and does not hold the others. A plugin whose `init()` failed gets it
 right after the failure instead, see [plugin development](../plugin-development/README.md#core-properties).
+
+## Several instances in one container
+
+Some deployments need the same directory served twice, configured
+differently: a web interface behind an SSO session and an API for machines
+carrying a JWT, on the same paths. When the populations can use different
+paths, one server is enough, see
+[serving several populations](plugins/auth/README.md#serving-several-populations-from-one-server).
+When they cannot, two containers of the image do it; the launcher does it in
+one.
+
+`DM_INSTANCES` names the instances, and the binary then runs one server per
+name, each in its own process. Every instance gets the container's
+environment, then its own `DM_INSTANCE_<NAME>_<VARIABLE>` as
+`DM_<VARIABLE>`, which replaces the common value, an empty one included:
+
+```yaml
+environment:
+  DM_INSTANCES: ui,api
+  # Common to both
+  DM_LDAP_URL: ldap://ldap
+  DM_LDAP_BASE: dc=example,dc=com
+  DM_LDAP_DN: cn=admin,dc=example,dc=com
+  DM_LDAP_PWD: secret
+  # ui: SSO session, on 8081
+  DM_INSTANCE_UI_PORT: '8081'
+  DM_INSTANCE_UI_PLUGINS: core/auth/openidconnect,core/static,core/ldap/flatGeneric
+  # api: JWT, on 8082, metrics on 9465
+  DM_INSTANCE_API_PORT: '8082'
+  DM_INSTANCE_API_METRICS_PORT: '9465'
+  DM_INSTANCE_API_PLUGINS: core/auth/jwt,core/ldap/flatGeneric,core/metrics
+```
+
+A name takes letters and digits only, and is matched whatever its case:
+`DM_INSTANCE_<NAME>_<VARIABLE>` ends the name at the first underscore. The
+instances do not see `DM_INSTANCES` nor any `DM_INSTANCE_*` variable, so
+`--strict-options` holds in each; they see `LDAP_REST_INSTANCE`, set to
+their name. An empty `DM_INSTANCES` runs a single server, as if unset.
+
+Before starting anything, the launcher refuses, and exits with 1:
+
+- command-line arguments, which would apply to every instance and override
+  its settings: the instances are configured by the environment only;
+- a name that is not letters and digits, or one listed twice;
+- a `DM_INSTANCE_*` variable naming an instance not listed, no variable,
+  or `DM_INSTANCES` again, and two spellings of one setting
+  (`DM_INSTANCE_ui_PORT` and `DM_INSTANCE_UI_PORT`);
+- two instances on one `DM_PORT`, the default 8081 included, or a
+  `DM_PORT` that is not a port number.
+
+Other ports are each instance's own to open: two instances loading
+`core/metrics` on the same `DM_METRICS_PORT` start, and the second one
+refuses to, which stops the container as below.
+
+The instances run together or not at all:
+
+- `SIGTERM`, `SIGINT` and `SIGHUP` (relayed as `SIGTERM`) reach every
+  instance from the launcher only, and each stops as
+  [a single server does](#shutdown); the launcher then ends by the signal
+  it got, as a single server does. An instance still running
+  `--shutdown-timeout` plus 5 s later is killed. A second signal kills them
+  all at once, unless it comes within 1 s of the first: that is the same
+  Ctrl-C delivered twice, by the terminal and by `npx`, which forwards it.
+- An instance that exits on its own, or never starts, stops the others, and
+  the launcher exits with its code (1 when it was 0), for the container's
+  supervisor to start it again.
+- An instance whose launcher is gone, however it ended, `SIGKILL` included,
+  stops as on `SIGTERM` rather than keep its port.
+
+The image's health check asks `/healthz` of every instance, and fails when
+one does not answer. Their logs go to the container's output as they are,
+interleaved.
+
+Two things are each instance's own, and therefore twice there:
+
+- memory, about a server's worth per instance;
+- whatever a plugin does in the background: a queue consumed, a periodic
+  sweep, an interval. Load those plugins in one instance only. The changes
+  an instance makes are announced by that instance, so the plugins
+  propagating them (James, calendar, the broker's events) belong in each
+  instance that writes.
+
+The Helm chart serves one port, so in Kubernetes run one Deployment per
+configuration instead.

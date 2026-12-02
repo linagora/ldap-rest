@@ -1,0 +1,22 @@
+/**
+ * A stand-in server for test/lib/launcher.test.ts: DM_TEST_LAUNCHER_MODE
+ * says whether it serves DM_PORT until SIGTERM (serve), exits with 3 (crash)
+ * or serves and ignores SIGTERM (hang). It follows its launcher as the
+ * binary does.
+ */
+import http from 'http';
+
+import { followLauncher } from '../../src/lib/launcher';
+
+const mode = process.env.DM_TEST_LAUNCHER_MODE ?? 'serve';
+
+if (mode === 'crash') setTimeout(() => process.exit(3), 300);
+else {
+  const server = http
+    .createServer((_req, res) => res.end('ok'))
+    .listen(Number(process.env.DM_PORT));
+  process.on('SIGTERM', () => {
+    if (mode !== 'hang') server.close(() => process.exit(0));
+  });
+  followLauncher();
+}
