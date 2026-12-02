@@ -229,13 +229,21 @@ describe('Schema patterns and long values', () => {
       it(`reads a long value in linear time: ${file.slice(schemaDir.length + 1)}#${attribute}`, () => {
         // Compiled as the server does: `getCompiledRegex` adds no flag
         const regex = new RegExp(pattern);
-        const start = process.hrtime.bigint();
-        for (const value of longValues()) regex.test(value);
-        const elapsed = Number(process.hrtime.bigint() - start) / 1e6;
+        const values = longValues();
+        // The fastest of up to five runs: a pause of the runner — a
+        // collection, a throttled CPU — slows one run, where a quadratic
+        // pattern is slow on every one
+        let fastest = Infinity;
+        for (let run = 0; run < 5 && fastest >= 5; run++) {
+          const start = process.hrtime.bigint();
+          for (const value of values) regex.test(value);
+          const elapsed = Number(process.hrtime.bigint() - start) / 1e6;
+          fastest = Math.min(fastest, elapsed);
+        }
         // A quadratic pattern takes tens of milliseconds at least on these
         // values — 26 ms for the address pattern this replaces — and the
         // shipped ones under a millisecond, with room for a slow runner
-        expect(elapsed).to.be.below(5);
+        expect(fastest).to.be.below(5);
       });
     }
   }
