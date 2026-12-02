@@ -325,7 +325,8 @@ export default [
 
   // docs/usage/operations.md#metrics: a call to another service is timed
   // under its caller, which `DmPlugin.fetch` and the instance providers do.
-  // The launcher's health check runs outside any server, against its own
+  // The launcher's health check is no server's call to another service: it
+  // asks the container's own servers whether they answer
   {
     files: ['src/**/*.ts'],
     ignores: [

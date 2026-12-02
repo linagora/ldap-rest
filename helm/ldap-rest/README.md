@@ -119,10 +119,15 @@ ingress:
   image's health check script, which asks `/healthz` (`/readyz`) of every
   server; its timings are kept. A probe of another kind is left as written.
 - Each instance is a server of its own in memory: raise `resources`.
-- Refused at render: a name that is not one, `main` or a name listed twice,
-  a missing port, a port already taken in the pod, an `env` entry that is not
-  a `DM_*` variable or sets `DM_PORT`, `DM_METRICS_PORT` or `DM_INSTANCES`,
-  and an Ingress path to a port that is neither `http` nor an instance.
+- An instance loading `core/metrics` without a `metricsPort` inherits
+  `DM_METRICS_PORT`, the main server's: the second one to start cannot take
+  it, and the pod stops. Give it its own `metricsPort`.
+- Refused at render: a name that is not one, a name listed twice or taken
+  in the pod (`main`, `http`, and `metrics` with `metrics.enabled`), a
+  missing port, a port already taken in the pod, an `env` entry that is not
+  a `DM_*` variable or sets `DM_PORT`, `DM_METRICS_PORT`, `DM_INSTANCES` or
+  a `DM_INSTANCE_*`, and an Ingress path to a port that is neither `http`
+  nor an instance.
 
 > The ServiceMonitor is skipped, silently, when the cluster does not serve
 > `monitoring.coreos.com/v1`; a `helm template` run needs

@@ -114,9 +114,11 @@ lifecycle: {}
 # server of its own in memory, so raise `resources` with them.
 #
 #   instances:
-#     - name: api            # a lowercase letter, then letters and digits, 13 at most
+#     - name: api            # a lowercase letter, then letters and digits, 13 at most;
+#                            # not main, http, nor metrics with metrics.enabled
 #       port: 8082           # on the container and the Service, port name `api`
-#       metricsPort: 9465    # where it loads core/metrics; port `m-api` with metrics.enabled
+#       metricsPort: 9465    # where it loads core/metrics, which otherwise takes the main
+#                            # server's DM_METRICS_PORT; port `m-api` with metrics.enabled
 #       env:
 #         - name: DM_PLUGINS
 #           value: core/auth/hmac,core/ldap/flatGeneric

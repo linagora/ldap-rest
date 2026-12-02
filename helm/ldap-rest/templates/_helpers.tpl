@@ -74,7 +74,10 @@ could not name: Kubernetes port names are 15 characters at most, and the
 metrics port of an instance is named m-<name>.
 */}}
 {{- define "ldap-rest.validateInstances" -}}
-{{- $seen := dict "main" true -}}
+{{- $seen := dict "main" "the server `env` configures" "http" "the port of the main server" -}}
+{{- if .Values.metrics.enabled -}}
+{{- $_ := set $seen "metrics" "the port of the main server's metrics" -}}
+{{- end -}}
 {{- $ports := dict (toString (int .Values.service.port)) "service.port" -}}
 {{- if .Values.metrics.enabled -}}
 {{- $_ := set $ports (toString (int .Values.metrics.port)) "metrics.port" -}}
@@ -84,9 +87,10 @@ metrics port of an instance is named m-<name>.
 {{- fail (printf "instances: %q is not an instance name: a lowercase letter, then lowercase letters and digits, 13 at most" (toString .name)) -}}
 {{- end -}}
 {{- if hasKey $seen .name -}}
-{{- fail (printf "instances: %q is listed twice, or is main, the name of the server `env` configures" .name) -}}
+{{- $taken := get $seen .name -}}
+{{- fail (printf "instances: %q is already %s" .name (ternary "listed" $taken (eq $taken "listed"))) -}}
 {{- end -}}
-{{- $_ := set $seen .name true -}}
+{{- $_ := set $seen .name "listed" -}}
 {{- if not .port -}}
 {{- fail (printf "instances: %s needs a port" .name) -}}
 {{- end -}}
@@ -102,8 +106,11 @@ metrics port of an instance is named m-<name>.
 {{- if not (hasPrefix "DM_" (toString .name)) -}}
 {{- fail (printf "instances: %s.env sets %q, which is not a DM_* variable" $name (toString .name)) -}}
 {{- end -}}
-{{- if has .name (list "DM_PORT" "DM_METRICS_PORT" "DM_INSTANCES") -}}
+{{- if has .name (list "DM_PORT" "DM_METRICS_PORT") -}}
 {{- fail (printf "instances: %s.env sets %s: use port and metricsPort" $name .name) -}}
+{{- end -}}
+{{- if or (eq .name "DM_INSTANCES") (hasPrefix "DM_INSTANCE_" .name) -}}
+{{- fail (printf "instances: %s.env sets %s: an instance cannot launch instances of its own" $name .name) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

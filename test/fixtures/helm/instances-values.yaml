@@ -1,0 +1,33 @@
+# Rendered by scripts/check-helm.sh: the main server and an `api` instance,
+# with metrics, a ServiceMonitor and an Ingress host per server
+env:
+  - name: DM_LDAP_URL
+    value: ldap://openldap
+metrics:
+  enabled: true
+  serviceMonitor:
+    enabled: true
+ingress:
+  enabled: true
+  hosts:
+    - host: directory.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+    - host: api.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+          port: api
+instances:
+  - name: api
+    port: 8082
+    metricsPort: 9465
+    env:
+      - name: DM_PLUGINS
+        value: core/auth/hmac,core/ldap/flatGeneric
+      - name: DM_AUTH_HMAC
+        valueFrom:
+          secretKeyRef:
+            name: ldap-rest-secrets
+            key: DM_AUTH_HMAC

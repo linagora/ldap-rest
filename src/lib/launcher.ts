@@ -406,14 +406,15 @@ export async function runLauncher(options: {
 export function followLauncher(): void {
   const name = process.env[INSTANCE_MARKER];
   if (!name) return;
+  let stopped = false;
   const stop = (): void => {
+    if (stopped) return;
+    stopped = true;
     say(`instance ${name}: the launcher is gone`);
     process.kill(process.pid, 'SIGTERM');
   };
-  if (!process.connected || !process.channel) {
-    stop();
-    return;
-  }
-  process.channel.unref();
+  // Listening first, then looking: a disconnect in between is not missed
   process.once('disconnect', stop);
+  process.channel?.unref();
+  if (!process.connected || !process.channel) stop();
 }
