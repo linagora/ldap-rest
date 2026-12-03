@@ -165,14 +165,19 @@ Authorization: Bearer {token}
 [
   {
     "uid": "alice_c12345678",
-    "name": "My Phone"
+    "name": "My Phone",
+    "createdAt": "2026-10-02T08:14:47.000Z"
   },
   {
     "uid": "alice_c87654321",
-    "name": "My Laptop"
+    "name": "My Laptop",
+    "createdAt": "2026-11-14T17:03:12.000Z"
   }
 ]
 ```
+
+`createdAt` is the LDAP `createTimestamp` of the account, absent when the
+directory does not return it or returns a value that is not a date.
 
 **Status Codes:**
 

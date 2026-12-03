@@ -22,6 +22,7 @@ import {
   escapeDnValue,
   escapeLdapFilter,
   isDnInBranch,
+  parseDirectoryDate,
 } from '../../lib/utils.js';
 
 import {
@@ -65,9 +66,17 @@ export const AppAccountCreateBody = Type.Object({
  *       type: string
  *       description: Human-readable label (stored as LDAP `description`).
  *       example: Work laptop
+ *     createdAt:
+ *       type: string
+ *       format: date-time
+ *       description: |
+ *         Creation date (LDAP `createTimestamp`), absent when the directory
+ *         does not return it or returns a value that is not a date.
+ *       example: '2026-10-02T08:14:47.000Z'
  *   example:
  *     uid: alice_c04729183
  *     name: Work laptop
+ *     createdAt: '2026-10-02T08:14:47.000Z'
  * AppAccountCreated:
  *   type: object
  *   description: |
@@ -193,8 +202,10 @@ export default class AppAccountsApi extends DmPlugin {
      *         example:
      *           - uid: alice_c04729183
      *             name: Work laptop
+     *             createdAt: '2026-10-02T08:14:47.000Z'
      *           - uid: alice_c09812345
      *             name: Mobile phone
+     *             createdAt: '2026-11-14T17:03:12.000Z'
      *   '404':
      *     description: User not found.
      *     content:
@@ -426,6 +437,8 @@ export default class AppAccountsApi extends DmPlugin {
           scope: 'sub',
           filter: `(${this.mailAttr}=${escapeLdapFilter(mailStr)})`,
           paged: false,
+          // createTimestamp is operational: returned only when asked for
+          attributes: ['uid', 'description', 'createTimestamp'],
         },
         this.applicativeAccountBase
       );
@@ -445,15 +458,16 @@ export default class AppAccountsApi extends DmPlugin {
           const uid = entry.uid;
           const uidStr = Array.isArray(uid) ? String(uid[0]) : String(uid);
           const desc = entry.description;
-          const descStr = desc
-            ? Array.isArray(desc)
-              ? String(desc[0])
-              : String(desc)
-            : undefined;
+          const firstDesc = Array.isArray(desc) ? desc[0] : desc;
+          const descStr = firstDesc ? String(firstDesc) : undefined;
+          const createdAt = entry.createTimestamp
+            ? parseDirectoryDate(entry.createTimestamp)
+            : null;
 
           return {
             uid: uidStr,
             ...(descStr ? { name: descStr } : {}),
+            ...(createdAt ? { createdAt: createdAt.toISOString() } : {}),
           };
         })
         .sort((a, b) => a.uid.localeCompare(b.uid));

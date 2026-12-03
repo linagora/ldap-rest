@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `twake/appAccountsApi`: the list of app accounts gives the creation date of
+  each one, as `createdAt`
+  ([docs](docs/usage/plugins/integrations/app-accounts.md#list-applicative-accounts))
+
 ## v2.7.1 (2026-12-02)
 
 ### Fixed
