@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v2.8.0 (2026-12-03)
 
 ### Added
 
