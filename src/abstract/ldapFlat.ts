@@ -1700,6 +1700,16 @@ export default abstract class LdapFlat extends DmPlugin {
       throw new NotFoundError(`Entry ${dn} not found`);
     }
 
+    // Before reading the target: resolved as the server, it would otherwise
+    // tell any caller whether a DN exists in branches they cannot read
+    // (GHSA-6f4c-hfvh-h5vg). modifyEntry judges the full change again.
+    await this.ldap.authorize('ldapmodifyrequest', [
+      dn,
+      { replace: { [linkAttr]: targetOrgDn } },
+      this.opNumber(),
+      req,
+    ]);
+
     // Get department path from target organization
     const departmentPath = await this.getDepartmentPath(targetOrgDn);
 
