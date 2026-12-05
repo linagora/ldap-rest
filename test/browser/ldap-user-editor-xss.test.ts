@@ -1,8 +1,9 @@
 /**
- * The user-editor components write API data into `innerHTML`. A value a
- * writer can store (an organization `ou`, a user `dn`, a pointer target's
- * display name) must be HTML-escaped, or it runs in the administrator's
- * browser on the API origin (GHSA-7fwr-7fcq-6x3q).
+ * The user-editor components build HTML from API data with `innerHTML`. A value
+ * a writer controls — a user `dn`, an organization `ou`, a pointer target's dn
+ * or label — must be HTML-escaped at every sink, in an attribute as well as in
+ * a text node, or it runs in the administrator's browser on the API origin
+ * (GHSA-7fwr-7fcq-6x3q).
  */
 import { expect } from 'chai';
 
@@ -15,8 +16,26 @@ import type {
   PointerOption,
 } from '../../src/browser/ldap-user-editor/types';
 
-const SCRIPT = '<img src=x onerror=alert(1)>';
-const BREAKOUT = '</select><img src=x onerror=alert(1)>';
+/**
+ * A payload that breaks out of an attribute (its `"`) and of a text node (its
+ * `<`). `escapeHtml` turns `"`, `<`, `>`, `&` and `'` into entities, so once a
+ * value is escaped none of these survive raw next to its marker.
+ */
+function payload(marker: string): string {
+  return `${marker}"><img src=x onerror=alert(1)>`;
+}
+
+/**
+ * Assert the HTML escaped `marker`'s value. The value is rendered (so the sink
+ * is exercised, not short-circuited), its `"` does not survive raw (an
+ * attribute breakout such as `x" onmouseover=…` needs no tag), and no `<img`
+ * tag is built (a text breakout).
+ */
+function assertEscaped(html: string, marker: string): void {
+  expect(html, `${marker} rendered escaped`).to.contain(`${marker}&quot;`);
+  expect(html, `${marker} attribute breakout`).to.not.contain(`${marker}"`);
+  expect(html, 'raw <img tag').to.not.contain('<img');
+}
 
 /** A DOM stub that records the HTML written into it, with a per-selector child */
 function stubEl(): HTMLElement {
@@ -39,17 +58,8 @@ function stubEl(): HTMLElement {
   return el as unknown as HTMLElement;
 }
 
-function assertNoInjection(html: string): void {
-  // An escaped payload never reopens a tag: `<img` and the breakout `</select`
-  // sequence can only come from an unescaped value.
-  expect(html).to.not.contain('<img');
-  expect(html).to.not.contain(BREAKOUT);
-  // The payload must survive, only in escaped form
-  expect(html).to.contain('&lt;img');
-}
-
-describe('ldap-user-editor: stored-attribute escaping', () => {
-  it('UserList escapes the entry dn and display name', () => {
+describe('Browser user-editor: stored attributes are escaped', () => {
+  it('UserList escapes the entry dn (attribute) and name (text)', () => {
     const list = new UserList(
       stubEl(),
       {} as unknown as UserApiClient,
@@ -63,43 +73,47 @@ describe('ldap-user-editor: stored-attribute escaping', () => {
       searchQuery: '',
       users: [
         {
-          dn: `uid=${BREAKOUT},ou=people,dc=example,dc=com`,
-          uid: [SCRIPT],
+          dn: `uid=${payload('DNMARK')},ou=people,dc=example,dc=com`,
+          uid: [payload('UIDMARK')],
         },
       ],
     });
     (list as unknown as { renderUserList(): void }).renderUserList();
     const listEl = container.querySelector('#user-list-items') as HTMLElement;
-    assertNoInjection(listEl.innerHTML);
+    assertEscaped(listEl.innerHTML, 'DNMARK');
+    assertEscaped(listEl.innerHTML, 'UIDMARK');
   });
 
-  it('UserTree escapes the organization ou and dn', async () => {
+  it('UserTree escapes the node dn (attribute) and display name (text)', async () => {
     const tree = new UserTree(stubEl(), '', () => undefined);
     const realFetch = globalThis.fetch;
-    globalThis.fetch = (async () => ({
-      ok: true,
-      status: 200,
-      statusText: 'OK',
-      json: async () => ({ ou: [SCRIPT] }),
-    })) as unknown as typeof fetch;
+    const stubFetch = async (): Promise<Response> =>
+      ({
+        ok: true,
+        status: 200,
+        statusText: 'OK',
+        json: async (): Promise<unknown> => ({ ou: [payload('OUMARK')] }),
+      }) as unknown as Response;
+    globalThis.fetch = stubFetch as unknown as typeof fetch;
     try {
       const html = await (
         tree as unknown as {
           renderNode(dn: string, level: number): Promise<string>;
         }
-      ).renderNode(`ou=${BREAKOUT},dc=example,dc=com`, 0);
-      assertNoInjection(html);
+      ).renderNode(`ou=${payload('DNMARK')},dc=example,dc=com`, 0);
+      assertEscaped(html, 'DNMARK');
+      assertEscaped(html, 'OUMARK');
     } finally {
       globalThis.fetch = realFetch;
     }
   });
 
-  it('PointerField escapes an option label and dn (single and array)', async () => {
+  it('PointerField escapes an option dn (attribute) and label (text)', async () => {
     const options: PointerOption[] = [
-      { dn: `cn=${BREAKOUT},ou=x`, label: BREAKOUT },
+      { dn: `cn=${payload('DNMARK')},ou=x`, label: payload('LABELMARK') },
     ];
     const api = {
-      getPointerOptions: async () => options,
+      getPointerOptions: async (): Promise<PointerOption[]> => options,
     } as unknown as UserApiClient;
 
     for (const type of ['pointer', 'array'] as const) {
@@ -112,11 +126,15 @@ describe('ldap-user-editor: stored-attribute escaping', () => {
         api,
         'manager',
         attribute,
-        type === 'array' ? [`cn=${BREAKOUT},ou=x`] : `cn=${BREAKOUT},ou=x`,
+        type === 'array'
+          ? [`cn=${payload('DNMARK')},ou=x`]
+          : `cn=${payload('DNMARK')},ou=x`,
         () => undefined
       );
       await field.init();
-      assertNoInjection(field.render());
+      const html = field.render();
+      assertEscaped(html, 'DNMARK');
+      assertEscaped(html, 'LABELMARK');
     }
   });
 });
