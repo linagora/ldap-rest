@@ -4,6 +4,14 @@
 
 ### Security
 
+- The organization modify, delete and move routes act only on an
+  organizational unit under `--ldap-top-organization`, and the per-user
+  password-policy routes (`/users/:id/password-status`, `/unlock`,
+  `/password-policy`) only on a user directly under `--ldap-users-base`. Any
+  other DN is refused. Previously a principal authorized for these routes
+  alone could read, modify, move or delete an arbitrary entry, including an
+  administrator account
+  ([GHSA-j8v9-9cfr-3j8x](https://github.com/linagora/ldap-rest/security/advisories/GHSA-j8v9-9cfr-3j8x))
 - `core/auth/authzLinid1`: an organization entry can no longer be relinked to
   another organization by an administrator who does not write the branch it
   sits in. An unlinked organization was wrongly treated as "in transit" and
