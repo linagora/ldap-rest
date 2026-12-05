@@ -6,6 +6,7 @@ import type { LdapUser, Schema, SchemaAttribute } from '../types.js';
 import type { UserApiClient } from '../api/UserApiClient.js';
 import { PointerField } from './PointerField.js';
 import { MoveUserModal } from './MoveUserModal.js';
+import { escapeHtml } from '../../shared/utils/dom.js';
 import { hasRole, localizedText } from '../../shared/utils/schema.js';
 import { changedAttributes, listValues } from '../../shared/utils/form.js';
 
@@ -25,19 +26,6 @@ export class UserEditor {
    * Escape HTML special characters to prevent XSS attacks
    * Reference: https://cheatsheetseries.owasp.org/cheatsheets/DOM_based_XSS_Prevention_Cheat_Sheet.html
    */
-  private static escapeHtml(text: unknown): string {
-    if (text == null) return '';
-    const map: Record<string, string> = {
-      '&': '&amp;',
-      '<': '&lt;',
-      '>': '&gt;',
-      '"': '&quot;',
-      "'": '&#x27;',
-      '/': '&#x2F;',
-    };
-    return String(text).replace(/[&<>"'/]/g, m => map[m]);
-  }
-
   constructor(
     container: HTMLElement,
     api: UserApiClient,
@@ -77,7 +65,7 @@ export class UserEditor {
     this.container.innerHTML = `
       <div class="alert alert-error">
         <span class="material-icons">error</span>
-        <div>${UserEditor.escapeHtml(message)}</div>
+        <div>${escapeHtml(message)}</div>
       </div>
     `;
   }
@@ -162,8 +150,8 @@ export class UserEditor {
         <div class="editor-header">
           <span class="material-icons">person</span>
           <div class="editor-title">
-            <h3>${UserEditor.escapeHtml(userName)}</h3>
-            <div class="dn">${UserEditor.escapeHtml(this.userDn)}</div>
+            <h3>${escapeHtml(userName)}</h3>
+            <div class="dn">${escapeHtml(this.userDn)}</div>
           </div>
         </div>
 
@@ -220,7 +208,7 @@ export class UserEditor {
       .map(
         ([title, fields]) => `
       <div class="form-section">
-        <div class="form-section-title">${UserEditor.escapeHtml(title)}</div>
+        <div class="form-section-title">${escapeHtml(title)}</div>
         <div class="form-row">
           ${fields
             .map(field => this.renderField(field))
@@ -274,7 +262,7 @@ export class UserEditor {
 
     // Pointer fields
     if (attr.type === 'pointer' || attr.items?.type === 'pointer') {
-      return `<div id="pointer-${UserEditor.escapeHtml(fieldName)}"></div>`;
+      return `<div id="pointer-${escapeHtml(fieldName)}"></div>`;
     }
 
     // Array fields
@@ -297,11 +285,11 @@ export class UserEditor {
 
     return `
       <div class="form-group">
-        <label class="form-label">${UserEditor.escapeHtml(fieldName)}</label>
+        <label class="form-label">${escapeHtml(fieldName)}</label>
         <input
           type="text"
           class="form-input"
-          value="${UserEditor.escapeHtml(displayValue)}"
+          value="${escapeHtml(displayValue)}"
           disabled
         />
       </div>
@@ -319,14 +307,14 @@ export class UserEditor {
     return `
       <div class="form-group">
         <label class="form-label">
-          ${UserEditor.escapeHtml(fieldName)}
+          ${escapeHtml(fieldName)}
           ${attr.required ? '<span class="required">*</span>' : ''}
         </label>
         <input
-          type="${UserEditor.escapeHtml(inputType)}"
+          type="${escapeHtml(inputType)}"
           class="form-input"
-          name="${UserEditor.escapeHtml(fieldName)}"
-          value="${UserEditor.escapeHtml(value)}"
+          name="${escapeHtml(fieldName)}"
+          value="${escapeHtml(value)}"
           ${attr.required ? 'required' : ''}
         />
       </div>
@@ -339,14 +327,14 @@ export class UserEditor {
     return `
       <div class="form-group">
         <label class="form-label">
-          ${UserEditor.escapeHtml(fieldName)}
+          ${escapeHtml(fieldName)}
           ${attr.required ? '<span class="required">*</span>' : ''}
         </label>
         <input
           type="number"
           class="form-input"
-          name="${UserEditor.escapeHtml(fieldName)}"
-          value="${UserEditor.escapeHtml(value)}"
+          name="${escapeHtml(fieldName)}"
+          value="${escapeHtml(value)}"
           ${attr.required ? 'required' : ''}
         />
       </div>
@@ -366,18 +354,18 @@ export class UserEditor {
     return `
       <div class="form-group">
         <label class="form-label">
-          ${UserEditor.escapeHtml(fieldName)}
+          ${escapeHtml(fieldName)}
           ${attr.required ? '<span class="required">*</span>' : ''}
         </label>
-        <div class="array-field" data-field="${UserEditor.escapeHtml(fieldName)}">
+        <div class="array-field" data-field="${escapeHtml(fieldName)}">
           ${values
             .map(
               (val, idx) => `
             <div class="array-item" data-index="${idx}">
               <input
-                type="${UserEditor.escapeHtml(inputType)}"
+                type="${escapeHtml(inputType)}"
                 class="form-input array-string-item"
-                value="${UserEditor.escapeHtml(val)}"
+                value="${escapeHtml(val)}"
               />
               <button type="button" class="btn btn-secondary btn-icon remove-array-item">
                 <span class="material-icons">remove</span>
@@ -386,9 +374,9 @@ export class UserEditor {
           `
             )
             .join('')}
-          <button type="button" class="btn btn-secondary add-array-item" data-field="${UserEditor.escapeHtml(fieldName)}">
+          <button type="button" class="btn btn-secondary add-array-item" data-field="${escapeHtml(fieldName)}">
             <span class="material-icons">add</span>
-            Add ${UserEditor.escapeHtml(fieldName)}
+            Add ${escapeHtml(fieldName)}
           </button>
         </div>
       </div>
@@ -590,7 +578,7 @@ export class UserEditor {
         alertContainer.innerHTML = `
           <div class="alert alert-error">
             <span class="material-icons">error</span>
-            <div>${UserEditor.escapeHtml((error as Error).message)}</div>
+            <div>${escapeHtml((error as Error).message)}</div>
           </div>
         `;
       }
@@ -676,7 +664,7 @@ export class UserEditor {
         alertContainer.innerHTML = `
           <div class="alert alert-error">
             <span class="material-icons">error</span>
-            <div>${UserEditor.escapeHtml((error as Error).message)}</div>
+            <div>${escapeHtml((error as Error).message)}</div>
           </div>
         `;
       }
@@ -727,7 +715,7 @@ export class UserEditor {
         alertContainer.innerHTML = `
           <div class="alert alert-error">
             <span class="material-icons">error</span>
-            <div>${UserEditor.escapeHtml((error as Error).message)}</div>
+            <div>${escapeHtml((error as Error).message)}</div>
           </div>
         `;
       }

@@ -7,7 +7,7 @@
  * Escape HTML special characters to prevent XSS attacks
  * Reference: https://cheatsheetseries.owasp.org/cheatsheets/DOM_based_XSS_Prevention_Cheat_Sheet.html
  */
-export function escapeHtml(text: string | null | undefined): string {
+export function escapeHtml(text: unknown): string {
   if (text == null) return '';
   const map: Record<string, string> = {
     '&': '&amp;',
