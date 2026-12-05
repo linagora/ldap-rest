@@ -24,6 +24,8 @@ import type { DM } from '../../bin/index.js';
 import { Hooks } from '../../hooks.js';
 import type RabbitMq from '../rabbitmq.js';
 import type { ScimUser } from '../scim/types.js';
+import type { SearchResult } from '../../lib/ldapActions.js';
+import { escapeLdapFilter, getRdn, normalizeDn } from '../../lib/utils.js';
 
 import { cozyOptions, cozyOptionsOf } from './cozy.options.js';
 
@@ -84,13 +86,28 @@ export default class CozyProvision extends DmPlugin {
   }
 
   hooks: Hooks = {
-    scimusercreatedone: async (user: ScimUser): Promise<void> => {
-      const ok = await this.createCozyInstance(user);
+    scimusercreatedone: async (user: ScimUser, dn: string): Promise<void> => {
+      const ok = await this.createCozyInstance(user, dn);
       if (ok) {
         await this.publishUserCreated(user);
       }
     },
-    scimuserdeletedone: async (id: string): Promise<void> => {
+    scimuserdeletedone: async (id: string, dn: string): Promise<void> => {
+      // The instance is named by the SCIM userName alone and the org domain
+      // is deployment-wide, so under a multi-tenant SCIM base two tenants'
+      // users share one instance name. Destroy it only when no other
+      // directory entry still carries this userName, or one tenant's delete
+      // would wipe another tenant's instance (GHSA-jxmm-wrpx-2fm7).
+      if (await this.otherEntryHoldsUserName(id, dn)) {
+        this.logger.warn({
+          plugin: this.name,
+          event: 'destroyCozyInstance',
+          id,
+          result: 'skipped',
+          reason: 'userName_held_by_another_entry',
+        });
+        return;
+      }
       const ok = await this.destroyCozyInstance(id);
       if (ok) {
         await this.publishUserDeleted(id);
@@ -99,10 +116,47 @@ export default class CozyProvision extends DmPlugin {
   };
 
   /**
+   * Whether a directory entry other than `dn` still carries userName `id`
+   * under `--ldap-base`. Read as the server: ownership is checked whoever
+   * triggered the SCIM operation. The RDN attribute is taken from `dn` so the
+   * check follows the configured identifier, not a hard-coded `uid`.
+   */
+  private async otherEntryHoldsUserName(
+    id: string,
+    dn: string
+  ): Promise<boolean> {
+    if (!dn) return false;
+    const rdnAttr = getRdn(dn).split('=')[0] || 'uid';
+    const filter = `(${rdnAttr}=${escapeLdapFilter(id)})`;
+    try {
+      const res = (await this.server.ldap.system.search(
+        { paged: false, scope: 'sub', filter, attributes: ['dn'] },
+        this.config.ldap_base
+      )) as SearchResult;
+      const self = normalizeDn(dn);
+      return res.searchEntries.some(e => normalizeDn(e.dn) !== self);
+    } catch (err) {
+      // Fail closed: if ownership cannot be established, do not destroy.
+      this.logger.error({
+        plugin: this.name,
+        event: 'otherEntryHoldsUserName',
+        id,
+        result: 'error',
+        // eslint-disable-next-line @typescript-eslint/restrict-template-expressions
+        error: `${err}`,
+      });
+      return true;
+    }
+  }
+
+  /**
    * POST /instances on the cozy-stack admin API. Returns true on success
    * (including 409 idempotent "already exists").
    */
-  private async createCozyInstance(user: ScimUser): Promise<boolean> {
+  private async createCozyInstance(
+    user: ScimUser,
+    dn?: string
+  ): Promise<boolean> {
     if (!this.cozyAdminUrl) return false;
 
     const id = this.extractId(user);
@@ -164,6 +218,19 @@ export default class CozyProvision extends DmPlugin {
       });
       if (!res.ok) {
         if (res.status === 409) {
+          // A 409 is idempotent only when this userName is ours. If another
+          // directory entry already holds it, the existing instance belongs
+          // to that entry: do not claim it, and publish no user.created
+          // (GHSA-jxmm-wrpx-2fm7).
+          if (dn && (await this.otherEntryHoldsUserName(id, dn))) {
+            this.logger.warn({
+              ...log,
+              result: 'conflict',
+              reason: 'userName_held_by_another_entry',
+              http_status: res.status,
+            });
+            return false;
+          }
           this.logger.info({
             ...log,
             result: 'already_exists',
