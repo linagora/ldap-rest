@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Security
+
+- `core/auth/authzLinid1`: an organization entry can no longer be relinked to
+  another organization by an administrator who does not write the branch it
+  sits in. An unlinked organization was wrongly treated as "in transit" and
+  claimable with write on the destination alone, which allowed a tenant
+  takeover (GHSA-2xqj-m37x-p844)
+  ([transit](docs/usage/plugins/auth/authz-linid1.md#transit-handing-an-entry-over))
+
 ## v2.8.0 (2026-12-03)
 
 ### Added
