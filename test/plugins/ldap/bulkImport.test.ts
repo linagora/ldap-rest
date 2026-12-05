@@ -5,6 +5,7 @@ import { expect } from 'chai';
 import supertest from 'supertest';
 
 import { DM } from '../../../src/bin';
+import AuthToken from '../../../src/plugins/auth/token';
 import LdapBulkImport from '../../../src/plugins/ldap/bulkImport';
 import LdapEnterpriseRules from '../../../src/plugins/ldap/enterpriseRules';
 import LdapFlatGeneric from '../../../src/plugins/ldap/flatGeneric';
@@ -710,6 +711,66 @@ describe('LDAP Bulk Import Plugin', function () {
         value: 'bulk.taken@test.org',
       });
       expect(res.body.errors[0].error).to.match(/already used/);
+    });
+  });
+
+  describe('authentication precedes upload parsing', function () {
+    let authedServer: DM;
+    let authedRequest: any;
+    let savedTokens: string | undefined;
+    let savedMaxSize: string | undefined;
+    const token = 'bulkimport-ordering-token';
+
+    before(async function () {
+      this.timeout(10000);
+      savedTokens = process.env.DM_AUTH_TOKENS;
+      savedMaxSize = process.env.DM_BULK_IMPORT_MAX_FILE_SIZE;
+      process.env.DM_AUTH_TOKENS = `${token}:importer`;
+      process.env.DM_BULK_IMPORT_MAX_FILE_SIZE = '1024';
+
+      authedServer = new DM();
+      await authedServer.ready;
+      // The token authenticator registers first, so the dispatcher that runs
+      // it is mounted ahead of bulkImport's route: the ordering under test.
+      await authedServer.registerPlugin(
+        'authToken',
+        new AuthToken(authedServer)
+      );
+      await authedServer.registerPlugin(
+        'bulkImport',
+        new LdapBulkImport(authedServer)
+      );
+      authedServer.setupErrorMiddleware();
+      authedRequest = supertest(authedServer.app);
+    });
+
+    after(function () {
+      if (savedTokens === undefined) delete process.env.DM_AUTH_TOKENS;
+      else process.env.DM_AUTH_TOKENS = savedTokens;
+      if (savedMaxSize === undefined)
+        delete process.env.DM_BULK_IMPORT_MAX_FILE_SIZE;
+      else process.env.DM_BULK_IMPORT_MAX_FILE_SIZE = savedMaxSize;
+    });
+
+    const oversizedFile = () => Buffer.alloc(1024 + 1, 0x61);
+
+    it('refuses an oversized upload with 401 before the body is parsed', async function () {
+      // No credentials: the dispatcher answers 401. Were the upload parser to
+      // run first, the oversized file would answer 413, so 401 proves auth
+      // precedes parsing and an unauthenticated caller spends no memory on the
+      // body.
+      const res = await authedRequest
+        .post('/api/v1/ldap/bulk-import/testusers')
+        .attach('file', oversizedFile(), 'big.csv');
+      expect(res.status).to.equal(401);
+    });
+
+    it('still enforces the size limit once authenticated (413)', async function () {
+      const res = await authedRequest
+        .post('/api/v1/ldap/bulk-import/testusers')
+        .set('Authorization', `Bearer ${token}`)
+        .attach('file', oversizedFile(), 'big.csv');
+      expect(res.status).to.equal(413);
     });
   });
 });
