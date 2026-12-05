@@ -83,11 +83,21 @@ organization through which entries change hands.
 --authz-transit-branch "ou=Transit,ou=organization,dc=example,dc=com"
 ```
 
-An entry is **in transit** when it is attached to that organization, or to
-none (with or without the option). An entry carrying no link is in transit
-on purpose: it is how the entries other tools insert without one are
-caught. Nothing ties such an entry to an organization: any administrator
-may claim it into one they manage, and the first to claim it takes it.
+An entry is **in transit** when it is attached to that organization, or —
+while a transit branch is configured — to nothing at all. An entry carrying
+no link is caught this way on purpose: it is how the entries other tools
+insert without one are handed over. Nothing ties such an entry to an
+organization: any administrator may claim it into one they manage, and the
+first to claim it takes it.
+
+Without `--authz-transit-branch`, an entry carrying no link is **not** in
+transit: it is judged on its parent branch, like any other entry there, and
+write on a destination organization alone does not claim it.
+
+This covers accounts and groups. An **organization** of the tree carries no
+link of its own, but it is never in transit: it is judged by the branch it
+sits in, so its link, like any other of its attributes, is written only by
+an administrator who writes that branch.
 
 - Every administrator sees the entries in transit, but in a global branch
   (`--authz-global-branch`), which only its holders read.
