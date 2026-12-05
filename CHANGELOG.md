@@ -4,11 +4,10 @@
 
 ### Security
 
-- A flat entity's `POST …/:id/move` resolved its `targetOrgDn` as the
-  server before the move was authorized, so a missing target answered `404`
-  and an existing one `403`: an existence oracle for any DN of the
-  directory, across branches the caller cannot read. The move is now
-  authorized before the target is read
+- A flat entity's `POST …/:id/move` no longer tells a caller whether a DN
+  exists outside the branches they can read. The move is authorized before
+  its target is read, so an unreadable target is refused with `403` whether
+  or not it exists, where an absent one used to answer `404`
   ([GHSA-6f4c-hfvh-h5vg](https://github.com/linagora/ldap-rest/security/advisories/GHSA-6f4c-hfvh-h5vg)).
 
 ## v2.8.0 (2026-12-03)

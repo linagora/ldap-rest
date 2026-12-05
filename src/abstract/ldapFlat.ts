@@ -1700,9 +1700,11 @@ export default abstract class LdapFlat extends DmPlugin {
       throw new NotFoundError(`Entry ${dn} not found`);
     }
 
-    // Before reading the target: resolved as the server, it would otherwise
-    // tell any caller whether a DN exists in branches they cannot read
-    // (GHSA-6f4c-hfvh-h5vg). modifyEntry judges the full change again.
+    // The target is read just below — getDepartmentPath resolves it as the
+    // server, and the move hook chain sees it — so authorize first. Read as
+    // the server before the 403, it would tell any caller whether a DN
+    // exists in a branch they cannot read, the 404 against the 403.
+    // modifyEntry judges the full change again.
     await this.ldap.authorize('ldapmodifyrequest', [
       dn,
       { replace: { [linkAttr]: targetOrgDn } },
