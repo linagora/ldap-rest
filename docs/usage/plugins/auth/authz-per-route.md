@@ -141,6 +141,31 @@ curl -H "Authorization: Bearer tok-ro" http://api/v1/ldap/users   # 200
 curl -H "Authorization: Bearer tok-ro" -X POST http://api/v1/ldap/users  # 403
 ```
 
+## SCIM Bulk operations
+
+A SCIM Bulk request (`POST /scim/v2/Bulk`) is one HTTP request that carries many
+operations, each with its own method and path. The route check matches the
+envelope once — `POST` on the bulk path — so without further care a caller
+allowed to post bulk envelopes could carry operations it may not make directly,
+for example a `DELETE /Users/<id>` while holding no delete rule.
+
+`authzPerRoute` closes this: the SCIM plugin announces each inner operation and
+`authzPerRoute` judges it against the caller's rules exactly as it would a direct
+request. An operation the rules refuse answers `403` in that operation's slot of
+the Bulk response; the others still run. A caller's rules therefore have to
+cover each method and path it is to reach through Bulk, exactly as for direct
+requests — an operation no rule matches is already refused:
+
+```bash
+# prov may create users and post bulk envelopes, but cannot delete a user —
+# not directly, and not through a Bulk envelope either.
+DM_AUTHZ_PER_ROUTES="prov:POST:/scim/v2/Users,prov:POST:/scim/v2/Bulk"
+```
+
+The paths are the full request paths, scim prefix included, the same ones a
+direct SCIM request uses. If `authzPerRoute` is not loaded, Bulk operations are
+not route-checked, just as direct requests are not.
+
 ## Difference vs. Other Authz Plugins
 
 | Plugin           | Scope                          | Requires LDAP      |

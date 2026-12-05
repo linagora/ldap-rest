@@ -65,6 +65,7 @@ import {
 import { extractLdapCode } from '../lib/ldapCodes.js';
 import type { FlatHookBus } from '../lib/hookBus.js';
 import { loadSchemaFile } from '../lib/schemaFile.js';
+import { SECRET_ATTRIBUTES } from '../lib/secretAttributes.js';
 
 import DmPlugin, { defineRoute } from './plugin.js';
 
@@ -438,7 +439,13 @@ export default abstract class LdapFlat extends DmPlugin {
     if (!this.hiddenFrom || this.hiddenFrom.schema !== this.schema)
       this.hiddenFrom = {
         schema: this.schema,
-        hidden: neverReturnAttributes([this.schema]),
+        // Credential attributes are never served, as the raw API and SCIM
+        // already hold: a listing asked for `pwdHistory` would otherwise
+        // hand out previous password hashes.
+        hidden: new Set([
+          ...neverReturnAttributes([this.schema]),
+          ...SECRET_ATTRIBUTES,
+        ]),
       };
     return this.hiddenFrom.hidden;
   }
@@ -459,9 +466,10 @@ export default abstract class LdapFlat extends DmPlugin {
   }
 
   /**
-   * Remove the `neverReturn` attributes from an entry about to be serialised.
-   * LDAP attribute names are case-insensitive and may carry options
-   * (`userPassword;binary`), so both are normalised before comparison.
+   * Remove the `hidden` attributes (`neverReturn` and credential) from an
+   * entry about to be serialised. LDAP attribute names are case-insensitive
+   * and may carry options (`userPassword;binary`), so both are normalised
+   * before comparison.
    *
    * @param entry entry as read from the directory
    * @param hidden the attributes to leave out, when the caller projects many

@@ -84,6 +84,12 @@ it applies, and `reason`. An advisory named by its GHSA covers the packages
 that pull the vulnerable one in as well. Fix the advisory; allow it only
 where it cannot apply here, and remove the entry once it is fixed.
 
+The auto-js-pr bot (`.auto-js-pr.yml`) reads the same file from `master`: it
+leaves an allowed advisory alone, and its pull request is a draft if it moves
+an allowed package to another major version. An entry may only carry `id`,
+`until`, `reason`, `comment`, `note` and `url`, and an `id` only letters,
+digits and `@/._-`: the bot refuses anything else.
+
 A pull request gets the same gate from GitHub's dependency review, configured
 in `.github/dependency-review-config.yml`. Its `allow-ghsas` list is the
 equivalent of `.github/audit-allowlist.json`: add a GHSA only with a comment
