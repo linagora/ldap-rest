@@ -26,6 +26,7 @@ import type { ModifyRequest, SearchResult } from '../../lib/ldapActions.js';
 import {
   escapeDnValue,
   escapeLdapFilter,
+  isDirectChildOf,
   normalizeDn,
   parseDirectoryDate,
   validateDnValue,
@@ -1810,8 +1811,16 @@ export default class PasswordPolicy extends DmPlugin {
    * Escapes special characters in userId to prevent LDAP injection
    */
   private resolveUserDn(userId: string): string {
-    if (userId.includes('=')) return userId; // Already a DN
-    const base = this.settings.ldap_users_base || this.config.ldap_base;
+    const base = this.settings.ldap_users_base || this.config.ldap_base || '';
+    if (userId.includes('=')) {
+      // A full DN is accepted only as a direct child of the users base — the
+      // rule a bare id follows. Otherwise `/users/:id/unlock` and
+      // `/users/:id/password-policy` would act on any entry the DN names,
+      // such as an administrator account outside the users base.
+      if (!isDirectChildOf(userId, base))
+        throw new NotFoundError(`User not found: ${userId}`);
+      return userId;
+    }
     const attr = this.config.ldap_user_main_attribute || 'uid';
     return `${attr}=${escapeDnValue(userId)},${base}`;
   }

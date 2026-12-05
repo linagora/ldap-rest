@@ -70,8 +70,9 @@ own seven-day session; shorten it only alongside the session lifetime.
 
 A copy of a session `/logout` ended is refused, so no longer renewed: it
 dies a day after its last use at the latest, the cookie's rolling lifetime.
-While the store cannot answer, though, a copy is still renewed, up to the
-week; keep the retention at the session lifetime.
+While the store cannot answer, a session is refused rather than renewed: a
+store outage logs out the OIDC sessions that depend on it until it recovers.
+Keep the retention at the session lifetime.
 
 Expiry is enforced when the mark is read, not only when the sweeper passes,
 so a late sweeper never keeps out someone who has since logged in again.
@@ -92,15 +93,33 @@ naming only `core/bcl` loads the store anyway; and `core/storage` is in the
 priority list, so one that names both gets a single instance whichever comes
 first.
 
-## What a Login Forgets
+## A Log-Out-Everywhere Weighs a Session's Age
 
-A mark on the `sub` kills every session of that person. Left in place it
-would also kill the sessions created _after_ it, for the whole retention —
-so a successful login clears the marks matching its own claims.
+A mark on the `sub` kills every session of that person. It must not kill the
+sessions created _after_ it, or a login would never take while the mark stood;
+and it must keep killing the ones created _before_ it, or a copy of an older
+cookie — a stolen one included — would work again.
 
-This has a consequence worth knowing, which the SDK's own default shares: a
-login also revives sessions that a "log out everywhere" token killed without
-naming a `sid`.
+So the `sub` mark keeps the time the logout was issued (the logout token's
+`iat`), and a session is weighed against it by the issued-at of its own id
+token: one issued at or after the logout survives, one issued before it is
+ended. A session that carries no issued-at to compare is ended, not let
+through. The mark is left in place for the whole retention — a later login
+does not clear it — so the logout keeps ending the sessions it was meant to.
+
+Two consequences follow from weighing the issued-at:
+
+- A session stays live only while it holds an id token issued at or after the
+  logout. A genuine sign-in mints a fresh id token, so the user returns at
+  once; a session that is only replayed — the same cookie, no new
+  authentication — keeps its old id token and stays ended until the mark
+  expires. That is the point: reviving it on a bare login is the very hole this
+  closes.
+- The comparison is to the second. A logout token that carries no `iat` (Dex
+  sends none) is timed at reception instead, and two events in the same second
+  resolve in the session's favour: it survives, so a logout never ends a login
+  of the same second. Providers that stamp `iat` on the logout token, or a
+  sub-second clock, remove the ambiguity.
 
 ## Failures Are Not Swallowed
 

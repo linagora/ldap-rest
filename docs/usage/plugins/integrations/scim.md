@@ -49,6 +49,9 @@ All SCIM endpoints sit behind the auth middleware registered before the plugin
 | `--scim-user-base-template`          | `DM_SCIM_USER_BASE_TEMPLATE`          | —                                                  | DN template with `{user}` placeholder (see _multi-tenant_)                                       |
 | `--scim-group-base-template`         | `DM_SCIM_GROUP_BASE_TEMPLATE`         | —                                                  | Same for groups                                                                                  |
 | `--scim-base-map`                    | `DM_SCIM_BASE_MAP`                    | —                                                  | Path to JSON file mapping authenticated user → `{userBase, groupBase}`                           |
+| `--scim-user-base-header`            | `DM_SCIM_USER_BASE_HEADER`            | —                                                  | Request header naming the user base (single trusted caller; see _multi-tenant_)                  |
+| `--scim-group-base-header`           | `DM_SCIM_GROUP_BASE_HEADER`           | —                                                  | Same for groups                                                                                  |
+| `--scim-base-header-root`            | `DM_SCIM_BASE_HEADER_ROOT`            | —                                                  | Root that a header-supplied base must be at or under; required to enable the header              |
 | `--scim-user-object-class`           | `DM_SCIM_USER_OBJECT_CLASSES`         | `top, inetOrgPerson, organizationalPerson, person` | Object classes for created Users                                                                 |
 | `--scim-user-rdn-attribute`          | `DM_SCIM_USER_RDN_ATTRIBUTE`          | `uid`                                              | RDN attribute for Users                                                                          |
 | `--scim-user-lock-attribute`         | `DM_SCIM_USER_LOCK_ATTRIBUTE`         | `pwdAccountLockedTime`                             | LDAP attribute whose lock value marks a User as `active: false`                                  |
@@ -256,7 +259,10 @@ returns nothing either. Credential attributes (`userPassword`, `pwdHistory`,
 and gMSA passwords…, the list `core/ldap/raw` hides) are
 write-only whatever the file says, so a mapping such as
 `{ "scim": "password", "ldap": "userPassword" }` lets clients set passwords
-without ever reading the stored hash back.
+without ever reading the stored hash back. An attribute a mapping marks
+`writeOnly` is also added to the credential mask that keeps secrets out of the
+server's write logs, so a credential a deployment holds under its own attribute
+name is not logged in cleartext when a write is recorded or fails.
 
 `converter` turns the directory's text into the JSON type SCIM carries, and
 back, on write, on read and in filters (`eq`, `ne`, `gt`, `ge`, `lt`, `le`;
@@ -558,7 +564,7 @@ identifies the caller. Supported out of the box:
 In the examples below we use `core/auth/token`, but any of the above works the
 same way — the SCIM plugin only reads `req.user`.
 
-### Three modes, evaluated in order
+### How the base is resolved
 
 The plugin resolves `userBase` and `groupBase` on **every request**, in this
 precedence:
@@ -567,8 +573,19 @@ precedence:
 2. Wildcard `"*"` entry in the same JSON map (applied when no explicit match).
 3. DN template with `{user}` placeholder (`--scim-user-base-template` /
    `--scim-group-base-template`).
-4. Static value (`--scim-user-base` / `--scim-group-base`).
-5. Global fallback (`--ldap-base`).
+4. Request header (`--scim-user-base-header` / `--scim-group-base-header`,
+   gated by `--scim-base-header-root`) — see the trust note below.
+5. Static value (`--scim-user-base` / `--scim-group-base`).
+6. Global fallback (`--ldap-base`).
+
+The request header lets the **caller** name its own base. It is therefore
+ranked below the per-tenant map, wildcard and template: it only replaces the
+static/fallback base, and never pulls a caller resolved by one of those modes
+out of its own subtree. It is meant for a single trusted B2B caller (one
+shared token, no template) and must not be combined with a per-tenant
+template as a tenant-isolation mechanism. The value is honoured only when
+`--scim-base-header-root` is set and the header names the root itself or a
+DN under it.
 
 ### Mode 1 — JSON map (explicit, arbitrary routing)
 
@@ -714,6 +731,12 @@ curl -X POST http://localhost:8081/scim/v2/Bulk \
   }'
 ```
 
+A Bulk envelope reaches the server as a single `POST /Bulk` request, but each
+operation it carries is authorized on its own method and path. When
+`authzPerRoute` is loaded, an operation the caller could not make directly
+answers `403` in its slot of the Bulk response while the rest still run — see
+[Route-Level Authorization](../auth/authz-per-route.md#scim-bulk-operations).
+
 ## Error envelope
 
 All errors conform to RFC 7644 §3.12:
@@ -732,7 +755,9 @@ All errors conform to RFC 7644 §3.12:
 Other plugins can observe and transform SCIM operations via the dynamic hooks
 `scimusercreate`, `scimusercreatedone`, `scimuserupdate`, `scimuserupdatedone`,
 `scimuserdelete`, `scimuserdeletedone`, and their `scimgroup*` equivalents, plus
-`scimbulkdone` for Bulk.
+`scimbulkdone` for Bulk. Bulk also raises `scimbulkoperation` before each inner
+operation, with its method and full path; a subscriber that throws refuses that
+operation, which `authzPerRoute` uses to authorize Bulk operations one by one.
 
 `scimgroupcreate` receives the group, the request and the group base. A
 group's RDN value is its `displayName`, unless the hook sets `id` on the group

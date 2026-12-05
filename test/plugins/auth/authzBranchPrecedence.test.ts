@@ -347,7 +347,9 @@ describe('Branch rule precedence', function () {
           default: { read: false, write: false, delete: false },
           users: {
             [USER]: {
-              [acme]: { read: true, write: false, delete: false },
+              // delete on acme: a relink moves the entry out of it, which now
+              // asks for delete there (GHSA-xjxg-wxc4-9729)
+              [acme]: { read: true, write: false, delete: true },
               [payroll]: { read: true, write: true, delete: false },
             },
           },
@@ -410,7 +412,9 @@ describe('Branch rule precedence', function () {
           default: { read: false, write: false, delete: false },
           users: {
             [USER]: {
-              [acme]: { read: true, write: false, delete: false },
+              // delete on acme: the relink moves the entry out of it
+              // (GHSA-xjxg-wxc4-9729)
+              [acme]: { read: true, write: false, delete: true },
               [payroll]: { read: true, write: true, delete: true },
             },
           },
@@ -568,6 +572,156 @@ describe('Branch rule precedence', function () {
           expect(filtered.searchEntries.map(entry => entry.dn)).to.deep.equal([
             `uid=a,${base}`,
           ]);
+        } finally {
+          server.config.authz_filter_attached_entries = previousMode;
+        }
+      });
+    });
+
+    describe('privileged entries held to what they administer', () => {
+      // A group named in `groups`, or an account whose uid is a key of
+      // `users`, carries the branches its rules grant: a write on it must
+      // hold every such branch, or a branch administrator could claim it and
+      // take over what it administers (GHSA-wcjr-ww3x-r3vf).
+      const ATTACKER = 'wcjr.attacker';
+      const ROOT_ADMIN = 'wcjr.root';
+      let sales: string;
+      let adminsGroup: string;
+      let victim: string;
+      let loose: string;
+
+      before(async () => {
+        // The privileged entries sit in the branch the attacker writes, so
+        // the ordinary branch check passes and only the guard can refuse.
+        sales = `ou=wcjrsales,${base}`;
+        adminsGroup = `cn=wcjradmins,${sales}`;
+        victim = `uid=wcjrvictim,${sales}`;
+        loose = `uid=wcjrloose,${acme}`;
+        await server.ldap
+          .add(sales, {
+            objectClass: ['top', 'organizationalUnit'],
+            ou: 'wcjrsales',
+          })
+          .catch(() => undefined);
+        await server.ldap
+          .add(adminsGroup, {
+            objectClass: ['top', 'groupOfNames'],
+            cn: 'wcjradmins',
+            member: [`uid=prec-sales,${acme}`],
+          })
+          .catch(() => undefined);
+        await server.ldap
+          .add(victim, {
+            objectClass: ['top', 'inetOrgPerson'],
+            uid: 'wcjrvictim',
+            cn: 'wcjrvictim',
+            sn: 'wcjrvictim',
+          })
+          .catch(() => undefined);
+        await server.ldap
+          .add(loose, {
+            objectClass: ['top', 'inetOrgPerson'],
+            uid: 'wcjrloose',
+            cn: 'wcjrloose',
+            sn: 'wcjrloose',
+          })
+          .catch(() => undefined);
+      });
+
+      after(async () => {
+        for (const dn of [loose, victim, adminsGroup, sales])
+          await server.ldap.delete(dn).catch(() => undefined);
+      });
+
+      beforeEach(() => {
+        // The attacker holds only ou=wcjrsales; both privileged entries grant
+        // the base, which the attacker does not hold.
+        plugin.authConfig = {
+          default: { read: false, write: false, delete: false },
+          users: {
+            [ATTACKER]: { [sales]: { read: true, write: true, delete: true } },
+            [ROOT_ADMIN]: { [base]: { read: true, write: true, delete: true } },
+            wcjrvictim: { [base]: { read: true, write: true, delete: true } },
+            'wcjr,victim': {
+              [base]: { read: true, write: true, delete: true },
+            },
+          },
+          groups: {
+            [adminsGroup]: {
+              [base]: { read: true, write: true, delete: true },
+            },
+          },
+        };
+      });
+
+      const modify = (dn: string, user: string): Promise<unknown> =>
+        Promise.resolve(
+          plugin.hooks.ldapmodifyrequest!([
+            dn,
+            { replace: { description: 'taken' } },
+            0,
+            { user, headers: {} } as unknown as DmRequest,
+          ])
+        );
+
+      it('refuses a branch administrator a write on a group that grants the base', async () => {
+        let error: unknown;
+        await modify(adminsGroup, ATTACKER).catch(e => (error = e));
+        expect(isAuthzRefusal(error)).to.equal(true);
+      });
+
+      it('refuses a branch administrator a write on an account named in users', async () => {
+        let error: unknown;
+        await modify(victim, ATTACKER).catch(e => (error = e));
+        expect(isAuthzRefusal(error)).to.equal(true);
+      });
+
+      it('lets an administrator of the base write them', async () => {
+        await modify(adminsGroup, ROOT_ADMIN);
+        await modify(victim, ROOT_ADMIN);
+      });
+
+      it('still lets a branch administrator write an ordinary entry of their branch', async () => {
+        // The guard is not blanket: an entry that administers nothing is
+        // judged on the ordinary branch rule, which the attacker holds.
+        await modify(`uid=wcjrplain,${sales}`, ATTACKER);
+      });
+
+      it('holds a privileged account whose uid escapes a comma', async () => {
+        // The guard reads the entry's identity from its RDN to find its own
+        // rules; a `users` key "wcjr,victim" must guard uid=wcjr\,victim. A
+        // raw RDN value left "wcjr\,victim" would miss the key, leave the
+        // account unguarded, and let a branch administrator claim it.
+        const commaVictim = `uid=wcjr\\,victim,${sales}`;
+        let error: unknown;
+        await modify(commaVictim, ATTACKER).catch(e => (error = e));
+        expect(isAuthzRefusal(error)).to.equal(true);
+      });
+
+      it('does not let a no-link entry be claimed with write on the destination alone, with no transit branch', async () => {
+        const previousMode = server.config.authz_filter_attached_entries;
+        const link = server.config.ldap_organization_link_attribute as string;
+        server.config.authz_filter_attached_entries = true;
+        // The attacker holds the destination only; with no transit branch the
+        // unlinked account is judged on its parent, which it cannot read.
+        plugin.authConfig = {
+          default: { read: false, write: false, delete: false },
+          users: {
+            [ATTACKER]: { [sales]: { read: true, write: true, delete: true } },
+          },
+          groups: {},
+        };
+        try {
+          let error: unknown;
+          await Promise.resolve(
+            plugin.hooks.ldapmodifyrequest!([
+              loose,
+              { add: { [link]: sales } },
+              0,
+              { user: ATTACKER, headers: {} } as unknown as DmRequest,
+            ])
+          ).catch(e => (error = e));
+          expect(isAuthzRefusal(error)).to.equal(true);
         } finally {
           server.config.authz_filter_attached_entries = previousMode;
         }

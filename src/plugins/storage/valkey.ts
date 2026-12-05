@@ -145,10 +145,10 @@ export default class ValkeyStore extends Store {
       const value = await (await this.client()).get(this.key(key));
       return value === null ? null : ValkeyStore.decodeRecord(value);
     } catch (err) {
-      this.logger.warn(
-        `${this.name}: cannot read a record, the answer is a guess: ${errorText(err)}`
-      );
-      return null;
+      // A read that failed is not an absent record: rethrow, so a security
+      // read (a logout mark) fails closed rather than open.
+      this.logger.warn(`${this.name}: cannot read a record: ${errorText(err)}`);
+      throw err;
     }
   }
 

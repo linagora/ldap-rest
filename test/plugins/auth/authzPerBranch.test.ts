@@ -675,7 +675,7 @@ describe('AuthzPerBranch', function () {
         });
         expect(refused, 'refused').to.be.instanceOf(Error);
         expect(refused!.message).to.include(
-          `read permission for source branch ${secretOrg}`
+          `delete permission for source branch ${secretOrg}`
         );
       } finally {
         server.ldap.search = search;

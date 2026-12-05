@@ -42,7 +42,7 @@ export function assertPathSegment(value: string): void {
  * @returns the encoded segment
  * @throws Error when the value cannot name a path segment
  */
-function encodePathSegment(value: string): string {
+export function encodePathSegment(value: string): string {
   assertPathSegment(value);
   return encodeURIComponent(value).replace(/%40/g, '@');
 }
