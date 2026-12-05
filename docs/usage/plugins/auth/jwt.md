@@ -24,7 +24,7 @@ carries its token.
 | -------------------------------- | ---------------------------------- | ---------------------------------------------------------------------------------------------- |
 | `--jwt-issuer`                   | (required, unless `--jwt-issuers`) | Expected `iss`; the discovery document is read under it                                        |
 | `--jwt-jwks-uri`                 | from discovery                     | The provider's JWKS, when it publishes no discovery document                                   |
-| `--jwt-secret`                   | none                               | Shared secret(s) verifying HS* tokens; exclusive with a JWKS                                   |
+| `--jwt-secret`                   | none                               | Shared secret(s) verifying HS\* tokens; exclusive with a JWKS                                  |
 | `--jwt-decryption-key`           | none                               | Private key (PEM or JWK) decrypting JWE tokens                                                 |
 | `--jwt-decryption-key-file`      | none                               | Path to that key; exclusive with the inline option                                             |
 | `--jwt-key-management-algorithm` | none                               | Accepted JWE `alg` values; a JWE is refused unless one is listed                               |
@@ -63,21 +63,21 @@ DM_JWT_ISSUERS='{
 Each entry takes the fields below; one left out takes the value of the
 option of the same name.
 
-| Field                      | Default                          | Meaning                                                |
-| -------------------------- | -------------------------------- | ------------------------------------------------------ |
-| `jwks_uri`                 | from discovery                   | This issuer's JWKS, when it publishes no discovery     |
-| `secret`                   | none                             | Shared secret(s) for HS* tokens, exclusive with a JWKS |
-| `decryption_key`           | `--jwt-decryption-key`           | Private key or `oct` JWK decrypting JWE tokens         |
-| `decryption_key_file`      | `--jwt-decryption-key-file`      | Path to that key, exclusive with `decryption_key`      |
-| `key_management_algorithm` | `--jwt-key-management-algorithm` | Accepted JWE `alg` values for this issuer              |
-| `content_encryption`       | `--jwt-content-encryption`       | Accepted JWE `enc` values for this issuer              |
-| `encrypted_only`           | `--jwt-encrypted-only`           | Refuse a plain JWS from this issuer                    |
-| `audience`                 | `--jwt-audience`                 | Accepted `aud` values for this issuer's tokens         |
-| `algorithm`                | `--jwt-algorithm`                | Accepted algorithms for this issuer's tokens           |
-| `identity_claim`           | `--jwt-identity-claim`           | Claim published as the caller                          |
-| `allowed_client`           | `--jwt-allowed-client`           | Identities allowed in, before the prefix               |
-| `type`                     | `--jwt-type`                     | Required `typ` header                                  |
-| `identity_prefix`          | none                             | Text put before the identity, required, see below      |
+| Field                      | Default                          | Meaning                                                 |
+| -------------------------- | -------------------------------- | ------------------------------------------------------- |
+| `jwks_uri`                 | from discovery                   | This issuer's JWKS, when it publishes no discovery      |
+| `secret`                   | none                             | Shared secret(s) for HS\* tokens, exclusive with a JWKS |
+| `decryption_key`           | `--jwt-decryption-key`           | Private key or `oct` JWK decrypting JWE tokens          |
+| `decryption_key_file`      | `--jwt-decryption-key-file`      | Path to that key, exclusive with `decryption_key`       |
+| `key_management_algorithm` | `--jwt-key-management-algorithm` | Accepted JWE `alg` values for this issuer               |
+| `content_encryption`       | `--jwt-content-encryption`       | Accepted JWE `enc` values for this issuer               |
+| `encrypted_only`           | `--jwt-encrypted-only`           | Refuse a plain JWS from this issuer                     |
+| `audience`                 | `--jwt-audience`                 | Accepted `aud` values for this issuer's tokens          |
+| `algorithm`                | `--jwt-algorithm`                | Accepted algorithms for this issuer's tokens            |
+| `identity_claim`           | `--jwt-identity-claim`           | Claim published as the caller                           |
+| `allowed_client`           | `--jwt-allowed-client`           | Identities allowed in, before the prefix                |
+| `type`                     | `--jwt-type`                     | Required `typ` header                                   |
+| `identity_prefix`          | none                             | Text put before the identity, required, see below       |
 
 The four decryption fields form a block: an entry that sets any of
 `decryption_key`, `decryption_key_file`, `key_management_algorithm` or
@@ -90,7 +90,7 @@ misspelt `audiences` would otherwise drop the audience check.
 `--jwt-issuers` replaces `--jwt-issuer`, `--jwt-jwks-uri` and
 `--jwt-secret`, which cannot be set with it: one shared secret would let its
 holder sign tokens for every issuer. Each issuer names its own `secret` when
-it uses HS*. `--jwt-clock-tolerance` applies to every issuer.
+it uses HS\*. `--jwt-clock-tolerance` applies to every issuer.
 
 A token is judged by the keys of the issuer its `iss` names, and by those
 only: a token naming an issuer that is not listed, or none, answers `401`
@@ -128,7 +128,7 @@ secret with this server instead of publishing a JWKS:
 An issuer with a secret accepts only HS* algorithms, and an issuer with a
 `jwks_uri` accepts only asymmetric ones: the two key sources never mix, and
 the server refuses to start on a configuration that sets both. Listing an HS*
-algorithm without a secret, or a secret without an HS* algorithm, also stops
+algorithm without a secret, or a secret without an HS\* algorithm, also stops
 the server. The default algorithm list is asymmetric, so a secret needs
 `--jwt-algorithm HS256` (or HS384/HS512) as well.
 

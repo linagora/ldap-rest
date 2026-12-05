@@ -173,7 +173,7 @@
   ([#807](https://github.com/linagora/ldap-rest/issues/807),
   [#808](https://github.com/linagora/ldap-rest/issues/808),
   [OIDC](docs/usage/plugins/auth/oidc.md#client-authentication))
-- `core/auth/jwt` accepts HS*-signed tokens from issuers given a
+- `core/auth/jwt` accepts HS\*-signed tokens from issuers given a
   `--jwt-secret`
   ([#809](https://github.com/linagora/ldap-rest/issues/809),
   [JWT](docs/usage/plugins/auth/jwt.md#shared-secret-issuers))
