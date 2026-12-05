@@ -94,10 +94,53 @@ class ResourceMapperTest {
     }
 
     @Test
-    void itemPathFlatUsesRdnValue() {
+    void itemPathFlatSendsTheWholeDn() {
+        // The whole DN is sent, escaped: ldap-rest parses it escape-aware and
+        // holds it to the branch, so a naming value that is itself a DN cannot
+        // redirect the call. The bare RDN value was the vulnerable form.
         ResourceMapper m = new ResourceMapper("users");
-        assertEquals("/api/v1/ldap/users/alice",
-                m.itemPath("uid=alice,ou=users,dc=ex,dc=org"));
+        assertEquals("/api/v1/ldap/users/uid=alice,ou=users,dc=ex,dc=org",
+                decodePath(m.itemPath("uid=alice,ou=users,dc=ex,dc=org")));
+    }
+
+    @Test
+    void itemPathKeepsAnEscapedDnFromCollapsingToAnotherEntry() {
+        // A source uid whose literal value is itself a DN. LSC escapes it in
+        // the destination DN; the plugin must keep that escaping, not hand the
+        // server a value it would re-read as uid=admin,ou=users,dc=ex.
+        ResourceMapper m = new ResourceMapper("users");
+        String decoded = decodePath(
+                m.itemPath("uid=uid\\=admin\\,ou\\=users\\,dc\\=ex,ou=users,dc=ex"));
+        org.junit.jupiter.api.Assertions.assertNotEquals(
+                "/api/v1/ldap/users/uid=admin,ou=users,dc=ex", decoded,
+                "the escaped DN must not collapse to the injected target");
+        org.junit.jupiter.api.Assertions.assertTrue(decoded.contains("\\"),
+                "the DN escaping must survive, got: " + decoded);
+    }
+
+    @Test
+    void itemPathKeepsAnEscapedGroupDnFromCollapsing() {
+        ResourceMapper g = new ResourceMapper("groups");
+        String decoded = decodePath(
+                g.itemPath("cn=cn\\=admins\\,ou\\=groups\\,dc\\=ex,ou=groups,dc=ex"));
+        org.junit.jupiter.api.Assertions.assertNotEquals(
+                "/api/v1/ldap/groups/cn=admins,ou=groups,dc=ex", decoded,
+                "the escaped DN must not collapse to the injected target");
+        org.junit.jupiter.api.Assertions.assertTrue(decoded.contains("\\"),
+                "the DN escaping must survive, got: " + decoded);
+    }
+
+    @Test
+    void encodeIdRefusesMultiValuedRdn() {
+        // Rdn.getValue() sorts the pairs by type, so a multi-valued RDN like
+        // uid=bob+cn=admin would be resolved on the wrong value; refuse it.
+        ResourceMapper m = new ResourceMapper("users");
+        assertThrows(IllegalArgumentException.class,
+                () -> m.itemPath("uid=bob+cn=admin,ou=users,dc=ex,dc=org"));
+    }
+
+    private static String decodePath(String path) {
+        return java.net.URLDecoder.decode(path, java.nio.charset.StandardCharsets.UTF_8);
     }
 
     @Test
@@ -111,15 +154,15 @@ class ResourceMapperTest {
     @Test
     void movePathFlat() {
         ResourceMapper m = new ResourceMapper("users");
-        assertEquals("/api/v1/ldap/users/alice/move",
-                m.movePath("uid=alice,ou=users"));
+        assertEquals("/api/v1/ldap/users/uid=alice,ou=users/move",
+                decodePath(m.movePath("uid=alice,ou=users")));
     }
 
     @Test
     void renamePathOnlyForGroups() {
         ResourceMapper g = new ResourceMapper("groups");
-        assertEquals("/api/v1/ldap/groups/admins/rename",
-                g.renamePath("cn=admins,ou=groups"));
+        assertEquals("/api/v1/ldap/groups/cn=admins,ou=groups/rename",
+                decodePath(g.renamePath("cn=admins,ou=groups")));
         ResourceMapper u = new ResourceMapper("users");
         assertThrows(IllegalStateException.class, () -> u.renamePath("uid=x"));
     }
@@ -127,8 +170,8 @@ class ResourceMapperTest {
     @Test
     void membersPath() {
         ResourceMapper g = new ResourceMapper("groups");
-        assertEquals("/api/v1/ldap/groups/admins/members",
-                g.membersPath("cn=admins,ou=groups"));
+        assertEquals("/api/v1/ldap/groups/cn=admins,ou=groups/members",
+                decodePath(g.membersPath("cn=admins,ou=groups")));
     }
 
     @Test
@@ -136,7 +179,7 @@ class ResourceMapperTest {
         ResourceMapper g = new ResourceMapper("groups");
         String p = g.memberItemPath("cn=admins,ou=groups", "uid=alice,ou=users,dc=ex,dc=org");
         assertEquals(
-                "/api/v1/ldap/groups/admins/members/uid%3Dalice%2Cou%3Dusers%2Cdc%3Dex%2Cdc%3Dorg",
+                "/api/v1/ldap/groups/cn%3Dadmins%2Cou%3Dgroups/members/uid%3Dalice%2Cou%3Dusers%2Cdc%3Dex%2Cdc%3Dorg",
                 p);
     }
 

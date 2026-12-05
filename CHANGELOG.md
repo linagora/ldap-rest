@@ -13,6 +13,85 @@
   ([GHSA-w8rx-j8m4-v8h6](https://github.com/linagora/ldap-rest/security/advisories/GHSA-w8rx-j8m4-v8h6)).
   See [back-channel logout](docs/usage/plugins/auth/back-channel-logout.md#a-log-out-everywhere-weighs-a-sessions-age);
   a roll-back past this release needs [a note](docs/usage/upgrading.md#from-280).
+- A flat entity's `POST …/:id/move` no longer tells a caller whether a DN
+  exists outside the branches they can read. The move is authorized before
+  its target is read, so an unreadable target is refused with `403` whether
+  or not it exists, where an absent one used to answer `404`
+  ([GHSA-6f4c-hfvh-h5vg](https://github.com/linagora/ldap-rest/security/advisories/GHSA-6f4c-hfvh-h5vg)).
+- A SCIM single-resource route (`GET`/`PUT`/`PATCH`/`DELETE` on `/Users/:id`
+  or `/Groups/:id`) now acts only on an entry of the resource's object class.
+  An entry of another kind that sat at the resolved DN, or carried the id
+  attribute, could otherwise be read, altered or deleted through the wrong
+  route — `DELETE /Groups/<cn>` reaching a non-group leaf, say — which
+  affected deployments leaving the SCIM bases at `--ldap-base`
+  ([GHSA-ppjv-f9pw-7pj5](https://github.com/linagora/ldap-rest/security/advisories/GHSA-ppjv-f9pw-7pj5)).
+- `lsc-plugin`: the LSC connector now sends the whole destination DN, escaped,
+  for update, delete, rename and group-member calls, instead of the bare RDN
+  value. The bare value let a source naming attribute (a `uid` or `cn`) that
+  was itself a DN be re-read by the server as a DN and redirect the call to
+  another entry, since both server routes accept a name or a DN. A
+  multi-valued RDN is now refused rather than resolved on an arbitrary one of
+  its values
+  ([GHSA-72rf-jqhc-qr5x](https://github.com/linagora/ldap-rest/security/advisories/GHSA-72rf-jqhc-qr5x)).
+- A SCIM Bulk operation is now authorized on its own method and path. A Bulk
+  envelope reaches the server as a single `POST /Bulk`, so `authzPerRoute`
+  matched it once and let every operation it carried through; a caller allowed
+  to post bulk envelopes could thus make changes its route rules forbade it
+  directly, such as deleting a user. Each inner operation is now judged as a
+  direct request would be, and one the rules refuse answers `403` in its slot
+  of the Bulk response
+  ([GHSA-ffxx-684f-mg6q](https://github.com/linagora/ldap-rest/security/advisories/GHSA-ffxx-684f-mg6q)).
+- A storage read that fails is no longer answered as "absent": the backends
+  raise it, and Back-Channel Logout refuses a session it cannot check. An
+  ended OIDC session was otherwise served again while the store errored —
+  through an outage or load on the pool — the fail-open the feature exists
+  to prevent
+  ([GHSA-vxfp-4x22-82h6](https://github.com/linagora/ldap-rest/security/advisories/GHSA-vxfp-4x22-82h6)).
+  During a store outage, OIDC sessions that depend on it are refused.
+- The flat entity and group listing routes no longer serve credential
+  attributes when a client names them (`?attributes=pwdHistory`): the
+  password, previous password hashes, `sambaNTPassword` and the directory's
+  other credential attributes are dropped from every projected answer, as
+  the raw API and SCIM already hold
+  ([GHSA-x7jg-66x8-f335](https://github.com/linagora/ldap-rest/security/advisories/GHSA-x7jg-66x8-f335)).
+- `authzPerBranch`: writing an entry that carries authorization rules — a
+  group named in `authz_per_branch_config.groups`, or an account whose
+  identity is a key of `users` — now requires holding, with write, every
+  branch those rules grant. A delegated administrator could otherwise claim
+  such an entry into their own branch, join it or reset its password, and
+  take over whatever it administers, up to the whole directory
+  ([GHSA-wcjr-ww3x-r3vf](https://github.com/linagora/ldap-rest/security/advisories/GHSA-wcjr-ww3x-r3vf)).
+- With `--authz-filter-attached-entries` and no `--authz-transit-branch`, an
+  entry carrying no organization link is judged on its parent branch again,
+  not claimable by any administrator with write on a destination alone. Set
+  a transit branch to hand such entries over deliberately.
+- `twake/cozyProvision` (deprecated): a SCIM delete destroys the Cozy
+  instance only when no other directory entry still carries the same
+  userName, and a `409` on create is no longer treated as success when
+  another entry holds it. Under a multi-tenant SCIM base two tenants' users
+  share one instance name, so without this one tenant's delete could wipe
+  another tenant's instance
+  ([GHSA-jxmm-wrpx-2fm7](https://github.com/linagora/ldap-rest/security/advisories/GHSA-jxmm-wrpx-2fm7))
+- The organization modify, delete and move routes act only on an
+  organizational unit under `--ldap-top-organization`, and the per-user
+  password-policy routes (`/users/:id/password-status`, `/unlock`,
+  `/password-policy`) only on a user directly under `--ldap-users-base`. Any
+  other DN is refused. Previously a principal authorized for these routes
+  alone could read, modify, move or delete an arbitrary entry, including an
+  administrator account
+  ([GHSA-j8v9-9cfr-3j8x](https://github.com/linagora/ldap-rest/security/advisories/GHSA-j8v9-9cfr-3j8x))
+- `core/auth/authzLinid1`: an organization entry can no longer be relinked to
+  another organization by an administrator who does not write the branch it
+  sits in. An unlinked organization was wrongly treated as "in transit" and
+  claimable with write on the destination alone, which allowed a tenant
+  takeover (GHSA-2xqj-m37x-p844)
+  ([transit](docs/usage/plugins/auth/authz-linid1.md#transit-handing-an-entry-over))
+- `core/auth/llng`: a request whose path holds a `.` or `..` segment (in any
+  percent-encoded spelling) is refused with `400`. `lemonldap-ng-handler`
+  resolved such a segment away before matching the location rules, while
+  Express kept it as a route parameter, so a route a rule refused could run
+  under a parent rule (GHSA-9fh2-4jcw-gm6h)
+  ([location rules](docs/usage/plugins/auth/llng.md#location-rules-and-letter-case))
 
 ## v2.8.0 (2026-12-03)
 

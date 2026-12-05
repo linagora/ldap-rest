@@ -136,6 +136,24 @@ describe('Back-Channel Logout, over the shared store', function () {
     expect(await alive({ iss: ISS, sid: 'S2' })).to.equal(true);
   });
 
+  it('should refuse a session it cannot check, rather than let it through', async () => {
+    // No mark is recorded for this session, so it would be alive. A read the
+    // store cannot answer must not be mistaken for "no mark": the session is
+    // refused while the store is down.
+    const store = (
+      storage as unknown as {
+        store: { get: (ns: string, key: string) => Promise<string | null> };
+      }
+    ).store;
+    const real = store.get.bind(store);
+    store.get = () => Promise.reject(new Error('store unreachable'));
+    try {
+      expect(await alive({ iss: ISS, sid: 'Sdown' })).to.equal(false);
+    } finally {
+      store.get = real;
+    }
+  });
+
   it('should kill the one session /logout names, not its siblings', async () => {
     // `/logout` names the session by the id given at login: the provider's
     // `sid` and `sub` are shared by every session of that person in Dex.

@@ -70,8 +70,9 @@ own seven-day session; shorten it only alongside the session lifetime.
 
 A copy of a session `/logout` ended is refused, so no longer renewed: it
 dies a day after its last use at the latest, the cookie's rolling lifetime.
-While the store cannot answer, though, a copy is still renewed, up to the
-week; keep the retention at the session lifetime.
+While the store cannot answer, a session is refused rather than renewed: a
+store outage logs out the OIDC sessions that depend on it until it recovers.
+Keep the retention at the session lifetime.
 
 Expiry is enforced when the mark is read, not only when the sweeper passes,
 so a late sweeper never keeps out someone who has since logged in again.

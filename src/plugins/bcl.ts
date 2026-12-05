@@ -154,7 +154,17 @@ export default class Bcl extends DmPlugin {
         // The store answers null for a mark past its deadline, whatever its
         // sweeper has done — so a sweeper running late never keeps out
         // someone who has since logged in again.
-        const mark = await this.store.get(NAMESPACE, key);
+        let mark: string | null;
+        try {
+          mark = await this.store.get(NAMESPACE, key);
+        } catch (err) {
+          // A read that could not be answered is no proof the session is
+          // alive: refuse it, the fail-closed this plugin exists for.
+          this.logger.warn(
+            `${this.name}: cannot check a logout mark, the session is refused: ${String(err)}`
+          );
+          return [claims, false];
+        }
         if (mark === null) continue;
         if (kind !== 'sub') return [claims, false];
         // A `sub` mark ends every session of that person that existed when
