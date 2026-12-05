@@ -985,7 +985,7 @@ export default class LdapOrganizations extends DmPlugin {
    * or not. Without this, a principal granted the organization routes alone
    * (route-level authorization, no LDAP-level plugin confining the subtree)
    * could modify, delete or move any entry the directory holds, a user's
-   * `userPassword` included (GHSA-j8v9-9cfr-3j8x).
+   * `userPassword` included.
    *
    * @throws NotFoundError when no organization sits at `dn`
    * @throws BadRequestError when the entry is not an organizational unit
@@ -1488,8 +1488,8 @@ export default class LdapOrganizations extends DmPlugin {
       throw new NotFoundError(`Source organization ${dn} not found`);
     }
     // The entry being moved must itself be an organization in the tree, not
-    // an arbitrary entry this route was pointed at (GHSA-j8v9-9cfr-3j8x). An
-    // out-of-tree source answers like a missing one.
+    // an arbitrary entry this route was pointed at. An out-of-tree source
+    // answers like a missing one.
     const top = this.settings.ldap_top_organization;
     if (!top || !isDnInBranch(dn, top)) {
       throw new NotFoundError(`Source organization ${dn} not found`);
