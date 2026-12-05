@@ -35,6 +35,7 @@ import SearchCache, { digestKey, membersNamed } from './ldap/searchCache.js';
 import DirectorySchema from './ldap/schema.js';
 import CallerView from './ldap/callerView.js';
 import {
+  maskSecretAttributes,
   maskSecretChanges,
   redactSecretValues,
   secretValuesOf,
@@ -1213,8 +1214,12 @@ class ldapActions {
           ? changes.delete.length > 0
           : Object.keys(changes.delete || {}).length > 0);
       if (asked) {
+        // The asked changes are shown, masked, so the translation bug that
+        // dropped them is not invisible from the logs.
         this.logger.warn(
-          `Modify on ${dn} asked for changes but emitted none; nothing was written`
+          `Modify on ${dn} asked for changes but emitted none; nothing was written: ${JSON.stringify(
+            maskSecretAttributes({ ...changes.add, ...changes.replace })
+          )}`
         );
       } else {
         this.logger.debug(`Modify on ${dn} had nothing to apply`);

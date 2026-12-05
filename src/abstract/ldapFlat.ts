@@ -1545,12 +1545,6 @@ export default abstract class LdapFlat extends DmPlugin {
       entry: JSON.stringify(loggable, null, 2),
     });
 
-    // Log each attribute to see exact values
-    this.logger.debug('Entry attributes breakdown:');
-    for (const [key, value] of Object.entries(loggable)) {
-      this.logger.debug(`  ${key}: ${typeof value} = ${JSON.stringify(value)}`);
-    }
-
     let res;
     try {
       res = await this.ldap.add(dn, entry, req);
