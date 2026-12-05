@@ -478,23 +478,19 @@ export default class OpenIDConnect extends AuthBase {
         // threw and every login answered 500, with the session cookie already
         // set: authenticated, and stuck on an error page.
         //
-        // What it has to do is forget what would kill the session just
-        // established. A mark on the `sub` kills every session of that
-        // person, so left in place it would kill the ones created after it.
+        // It fires `oidclogin` so a subscriber can act on a genuine new
+        // login — the one signal that an authentication, not a cookie replay,
+        // has just happened.
         onLogin: async (req: DmRequest): Promise<void> => {
           if (!this.server.hookBus.has('oidclogin')) return;
           const claims = (
             req as unknown as { oidc: { idTokenClaims: OidcSessionClaims } }
           ).oidc?.idTokenClaims;
           if (!claims) return;
-          // Not a notification either, and not for the provider's benefit:
-          // what these subscribers do is clear what would refuse the session
-          // just established. `bcl` deletes the mark its logout token set on
-          // the `sub`, and a mark left in place kills every session of that
-          // person — `oidcsessionvalid` reads it without comparing any
-          // timestamp. Swallowing the failure would hand the caller a login
-          // that works and a next request already refused, which behind a
-          // provider that logs back in on its own is a loop of the two.
+          // A subscriber that throws refuses the login: fail-closed. Swallowing
+          // it would hand the caller a login that works and a next request
+          // already refused, which behind a provider that logs back in on its
+          // own is a loop of the two.
           try {
             await this.hookBus.notifyStrict('oidclogin', claims);
           } catch (err) {
@@ -505,9 +501,8 @@ export default class OpenIDConnect extends AuthBase {
             // rethrown error included. A refusal that left it in place would
             // answer the caller with an error *and* a working session; on
             // the silent path, which redirects instead of failing, it would
-            // send a live session and no error at all. Emptying it is what
-            // makes the refusal hold on its own, rather than by the mark the
-            // subscriber failed to clear.
+            // send a live session and no error at all. Emptying it makes the
+            // refusal hold on its own.
             const session = (
               req as unknown as { appSession?: Record<string, unknown> }
             ).appSession;

@@ -48,6 +48,7 @@ import {
 } from './mapping.js';
 import { scimFilterToLdap } from './filter.js';
 import { pagedSearch } from './list.js';
+import { scimClassFilter } from './objectClass.js';
 import { patchToModifyRequest, writePatch } from './patch.js';
 import {
   extractLdapCode,
@@ -175,6 +176,15 @@ export class ScimUsers {
   }
 
   /**
+   * The object class a single-resource read must match. A `/Users` route
+   * acts on people only: without this, an entry of another kind that shares
+   * the DN or the id attribute under the base is reached through it.
+   */
+  private classFilter(): string {
+    return scimClassFilter(this.objectClass);
+  }
+
+  /**
    * DN of the entry a SCIM id names.
    *
    * With `--scim-id-attribute rdn` the id is the RDN value and the DN is
@@ -191,7 +201,7 @@ export class ScimUsers {
     try {
       result = (await this.ldap.forRequest(req).search(
         {
-          filter: `(${this.idAttribute}=${escapeLdapFilter(id)})`,
+          filter: `(&${this.classFilter()}(${this.idAttribute}=${escapeLdapFilter(id)}))`,
           scope: 'sub',
           paged: false,
           attributes: ['dn'],
@@ -223,6 +233,7 @@ export class ScimUsers {
     try {
       result = (await this.ldap.forRequest(req).search(
         {
+          filter: this.classFilter(),
           paged: false,
           scope: 'base',
           attributes: this.ldapAttributes(),
@@ -252,7 +263,7 @@ export class ScimUsers {
       Math.max(0, query.count ?? this.maxResults)
     );
 
-    let ldapFilter = `(${this.objectClass.includes('inetOrgPerson') ? 'objectClass=inetOrgPerson' : `objectClass=${this.objectClass[0]}`})`;
+    let ldapFilter = this.classFilter();
     let idEquals: string | undefined;
     if (query.filter) {
       const translated = scimFilterToLdap(query.filter, this.mapping, {
@@ -379,6 +390,7 @@ export class ScimUsers {
     try {
       currentResult = (await this.ldap.forRequest(req).search(
         {
+          filter: this.classFilter(),
           paged: false,
           scope: 'base',
           attributes: this.ldapAttributes(),
@@ -568,6 +580,7 @@ export class ScimUsers {
     try {
       result = (await this.ldap.forRequest(req).search(
         {
+          filter: this.classFilter(),
           paged: false,
           scope: 'base',
           attributes: this.ldapAttributes(true),

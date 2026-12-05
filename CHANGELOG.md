@@ -15,6 +15,42 @@
   added to this mask, so a credential a deployment holds under its own
   attribute name is kept out of the logs, not only out of the API responses
   ([GHSA-6wcq-3p3f-jq5r](https://github.com/linagora/ldap-rest/security/advisories/GHSA-6wcq-3p3f-jq5r)).
+- SCIM: a base supplied through `--scim-user-base-header` /
+  `--scim-group-base-header` no longer overrides the per-tenant map, wildcard
+  or template. The header is now ranked below them, so it only replaces the
+  static/fallback base and a tenant can no longer point it at another
+  tenant's branch under the shared root. The header remains intended for a
+  single trusted caller; its mode and precedence are now documented
+  ([GHSA-gpg9-qp2f-6gf3](https://github.com/linagora/ldap-rest/security/advisories/GHSA-gpg9-qp2f-6gf3))
+- `core/bcl`: a "log out everywhere" now ends only the sessions that existed
+  when it was issued. The mark it leaves was cleared by the next login, so a
+  login — the provider's own, logging back in on its own — revived every
+  session that logout had ended, a copy of an older cookie included. The mark
+  now keeps the logout's issued-at and is weighed against each session's own,
+  so a later login survives while the older sessions stay ended
+  ([GHSA-w8rx-j8m4-v8h6](https://github.com/linagora/ldap-rest/security/advisories/GHSA-w8rx-j8m4-v8h6)).
+  See [back-channel logout](docs/usage/plugins/auth/back-channel-logout.md#a-log-out-everywhere-weighs-a-sessions-age);
+  a roll-back past this release needs [a note](docs/usage/upgrading.md#from-280).
+- A flat entity's `POST …/:id/move` no longer tells a caller whether a DN
+  exists outside the branches they can read. The move is authorized before
+  its target is read, so an unreadable target is refused with `403` whether
+  or not it exists, where an absent one used to answer `404`
+  ([GHSA-6f4c-hfvh-h5vg](https://github.com/linagora/ldap-rest/security/advisories/GHSA-6f4c-hfvh-h5vg)).
+- A SCIM single-resource route (`GET`/`PUT`/`PATCH`/`DELETE` on `/Users/:id`
+  or `/Groups/:id`) now acts only on an entry of the resource's object class.
+  An entry of another kind that sat at the resolved DN, or carried the id
+  attribute, could otherwise be read, altered or deleted through the wrong
+  route — `DELETE /Groups/<cn>` reaching a non-group leaf, say — which
+  affected deployments leaving the SCIM bases at `--ldap-base`
+  ([GHSA-ppjv-f9pw-7pj5](https://github.com/linagora/ldap-rest/security/advisories/GHSA-ppjv-f9pw-7pj5)).
+- `lsc-plugin`: the LSC connector now sends the whole destination DN, escaped,
+  for update, delete, rename and group-member calls, instead of the bare RDN
+  value. The bare value let a source naming attribute (a `uid` or `cn`) that
+  was itself a DN be re-read by the server as a DN and redirect the call to
+  another entry, since both server routes accept a name or a DN. A
+  multi-valued RDN is now refused rather than resolved on an arbitrary one of
+  its values
+  ([GHSA-72rf-jqhc-qr5x](https://github.com/linagora/ldap-rest/security/advisories/GHSA-72rf-jqhc-qr5x)).
 - A SCIM Bulk operation is now authorized on its own method and path. A Bulk
   envelope reaches the server as a single `POST /Bulk`, so `authzPerRoute`
   matched it once and let every operation it carried through; a caller allowed

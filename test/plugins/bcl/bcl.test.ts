@@ -2,7 +2,7 @@
  * Back-Channel Logout over the shared store.
  *
  * The policy is what lives here now: which keys a token kills, how long a
- * mark is kept, and what a login forgets. Where the marks go is
+ * mark is kept, and which sessions a `sub` logout outlives. Where the marks go is
  * `core/storage`'s business, and this suite uses the file backend so it needs
  * no directory server.
  *
@@ -32,8 +32,6 @@ describe('Back-Channel Logout, over the shared store', function () {
     (bcl.hooks.oidclogouttoken as (c: OidcSessionClaims) => Promise<void>)(
       claims
     );
-  const login = async (claims: OidcSessionClaims): Promise<void> =>
-    (bcl.hooks.oidclogin as (c: OidcSessionClaims) => Promise<void>)(claims);
   const alive = async (claims: OidcSessionClaims): Promise<boolean> => {
     const [, valid] = await (
       bcl.hooks.oidcsessionvalid as (
@@ -176,21 +174,29 @@ describe('Back-Channel Logout, over the shared store', function () {
     ).to.equal(false);
   });
 
-  it('should forget what would kill a session just established', async () => {
-    await record({ iss: ISS, sid: 'S3', sub: 'bob' });
-    expect(
-      await alive({ iss: ISS, sid: 'S4', sub: 'bob' }),
-      'a new session is dead while the sub mark stands'
-    ).to.equal(false);
+  it('should end the sessions a log-out-everywhere predates, not the later ones', async () => {
+    // A `sub` mark ends every session of that person issued before the logout,
+    // and only those: a login after it is not revived by it, and a copy of an
+    // older cookie — a stolen one included — stays dead. The session the
+    // logout actually named by its own `sid` is ended outright, whatever its
+    // age. The mark keeps the logout's issued-at; sessions carry the id token's.
+    await record({ iss: ISS, sid: 'S3', sub: 'bob', iat: 1000 });
 
-    await login({ iss: ISS, sid: 'S4', sub: 'bob' });
     expect(
-      await alive({ iss: ISS, sid: 'S4', sub: 'bob' }),
-      'and alive once login has cleared it'
+      await alive({ iss: ISS, sid: 'S4', sub: 'bob', iat: 500 }),
+      'a session issued before the logout is ended'
+    ).to.equal(false);
+    expect(
+      await alive({ iss: ISS, sid: 'S4', sub: 'bob', iat: 2000 }),
+      'a session issued after it is not'
     ).to.equal(true);
     expect(
-      await alive({ iss: ISS, sid: 'S3', sub: 'bob' }),
-      'while the session actually logged out stays dead'
+      await alive({ iss: ISS, sid: 'S3', sub: 'bob', iat: 2000 }),
+      'and the session the logout named by sid stays dead whatever its age'
+    ).to.equal(false);
+    expect(
+      await alive({ iss: ISS, sub: 'bob' }),
+      'a session with no issued-at to weigh is ended, not let through'
     ).to.equal(false);
   });
 
@@ -223,5 +229,40 @@ describe('Back-Channel Logout, over the shared store', function () {
     await record({ iss: ISS, sid: 'S6' });
     await record({ iss: ISS, sid: 'S6' });
     expect(await alive({ iss: ISS, sid: 'S6' })).to.equal(false);
+  });
+
+  it('should let a session issued in the same second as the logout survive', async () => {
+    // "at or after" is the line: a session whose issued-at equals the logout
+    // time is not undone by it. A same-second collision resolves for the login.
+    await record({ iss: ISS, sub: 'dave', iat: 1000 });
+    expect(
+      await alive({ iss: ISS, sub: 'dave', iat: 1000 }),
+      'issued-at equal to the logout time stands'
+    ).to.equal(true);
+  });
+
+  it('should honour a legacy sub mark written as the constant "1"', async () => {
+    // A version before this one stored "1" for every mark. A `sub` one left
+    // in the shared store across an upgrade must still end the sessions it
+    // recorded, not read as a logout at epoch second 1 that every session
+    // outlives.
+    await storage.store.set(
+      'bcl',
+      `${ISS}|sub|legacy`,
+      '1',
+      Date.now() + 3600_000
+    );
+    expect(
+      await alive({ iss: ISS, sub: 'legacy', iat: 2_000_000_000 }),
+      'a legacy "1" sub mark still ends a session'
+    ).to.equal(false);
+  });
+
+  it('no longer subscribes to oidclogin', async () => {
+    // The fix weighs a session's age instead of clearing the mark at login,
+    // so the plugin reacts to no login event.
+    expect((bcl.hooks as Record<string, unknown>).oidclogin).to.equal(
+      undefined
+    );
   });
 });

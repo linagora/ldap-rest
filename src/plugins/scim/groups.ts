@@ -57,6 +57,7 @@ import { scimFilterToLdap } from './filter.js';
 import { pagedSearch } from './list.js';
 import { projectionKeeps, type ProjectionQuery } from './projection.js';
 import { patchToModifyRequest, writePatch } from './patch.js';
+import { scimClassFilter } from './objectClass.js';
 import {
   extractLdapCode,
   kindOf,
@@ -188,6 +189,15 @@ export class ScimGroups {
     );
   }
 
+  /**
+   * The object class a single-resource read must match. A `/Groups` route
+   * acts on groups only: without this, an entry of another kind that shares
+   * the DN or the id attribute under the base is reached through it.
+   */
+  private classFilter(): string {
+    return scimClassFilter(this.objectClass);
+  }
+
   /** DN of the entry a SCIM id names, see ScimUsers.dnForId */
   private async dnForId(id: string, req: DmRequest): Promise<string> {
     if (this.idIsRdn)
@@ -213,7 +223,7 @@ export class ScimGroups {
     try {
       result = (await this.ldap.forRequest(req).search(
         {
-          filter: `(${this.idAttribute}=${escapeLdapFilter(id)})`,
+          filter: `(&${this.classFilter()}(${this.idAttribute}=${escapeLdapFilter(id)}))`,
           scope: 'sub',
           paged: false,
           attributes: ['dn'],
@@ -418,6 +428,7 @@ export class ScimGroups {
     try {
       result = (await this.ldap.forRequest(req).search(
         {
+          filter: this.classFilter(),
           paged: false,
           scope: 'base',
           attributes: this.attributes,
@@ -458,7 +469,7 @@ export class ScimGroups {
       Math.max(0, query.count ?? this.maxResults)
     );
 
-    let ldapFilter = `(objectClass=${this.objectClass.find(c => c !== 'top') || 'groupOfNames'})`;
+    let ldapFilter = this.classFilter();
     let idEquals: string | undefined;
     if (query.filter) {
       const translated = scimFilterToLdap(query.filter, this.mapping);
@@ -704,6 +715,7 @@ export class ScimGroups {
     try {
       result = (await this.ldap.forRequest(req).search(
         {
+          filter: this.classFilter(),
           paged: false,
           scope: 'base',
           attributes: this.patchAttributes,
