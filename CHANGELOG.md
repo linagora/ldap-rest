@@ -4,8 +4,8 @@
 
 ### Security
 
-- A write no longer logs its cleartext password. Credential attributes are
-  masked in every line that records a write: the per-entry dump on each
+- A write no longer logs its cleartext password. The known credential
+  attributes are masked where a write is recorded: the per-entry dump on each
   creation at `--log-level debug`, the entry logged when an add fails, and
   the changes logged when a modify (`PUT`, a password reset, an organization
   or Twake update) is refused. A failed add logs the error's message, not the
