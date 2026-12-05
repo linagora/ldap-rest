@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Security
+
+- `core/auth/llng`: a request whose path holds a `.` or `..` segment (in any
+  percent-encoded spelling) is refused with `400`. `lemonldap-ng-handler`
+  resolved such a segment away before matching the location rules, while
+  Express kept it as a route parameter, so a route a rule refused could run
+  under a parent rule (GHSA-9fh2-4jcw-gm6h)
+  ([location rules](docs/usage/plugins/auth/llng.md#location-rules-and-letter-case))
+
 ## v2.8.0 (2026-12-03)
 
 ### Added

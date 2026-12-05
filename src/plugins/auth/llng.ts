@@ -453,12 +453,34 @@ export default class AuthLLNG extends AuthBase {
     );
   }
 
+  /** The path of a request, before any query string. */
+  private static pathOf(req: DmRequest): string {
+    const url = typeof req.url === 'string' ? req.url : '';
+    const query = url.indexOf('?');
+    return query === -1 ? url : url.slice(0, query);
+  }
+
   authMethod(req: DmRequest, res: Response, next: () => void): void {
     // api() runs before any request reaches here and would already have
     // thrown if the dependency were missing, so this only guards against
     // authMethod being called out of order.
     if (!this.handler) {
       throw new Error(`${this.name}: lemonldap-ng-handler is not loaded`);
+    }
+    // A `.` or `..` path segment, in any percent-encoded spelling, is
+    // resolved away by lemonldap-ng-handler (it matches the rules on
+    // `new URL(...).pathname`), but left as a route parameter by Express 5.
+    // The two then disagree on which location rule applies, so a route a
+    // specific rule refuses can run under a parent rule (often `default`).
+    // Refuse such a path before the handler judges it. The query string does
+    // not select the rule or the route, so it is not examined. The bound on
+    // the quantifier keeps this linear in the path length.
+    if (/(?:^|\/)(?:\.|%2e){1,2}(?:\/|$)/i.test(AuthLLNG.pathOf(req))) {
+      this.logger.warn(
+        `${this.name}: refusing a path with a "." or ".." segment: ${req.url}`
+      );
+      res.status(400).json({ error: 'Bad Request' });
+      return;
     }
     // Both names the client could supply, before the handler runs. The
     // second one matters as much as the first: `--llng-username-header`
