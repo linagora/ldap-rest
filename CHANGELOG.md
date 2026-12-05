@@ -4,6 +4,13 @@
 
 ### Security
 
+- `twake/cozyProvision` (deprecated): a SCIM delete destroys the Cozy
+  instance only when no other directory entry still carries the same
+  userName, and a `409` on create is no longer treated as success when
+  another entry holds it. Under a multi-tenant SCIM base two tenants' users
+  share one instance name, so without this one tenant's delete could wipe
+  another tenant's instance
+  ([GHSA-jxmm-wrpx-2fm7](https://github.com/linagora/ldap-rest/security/advisories/GHSA-jxmm-wrpx-2fm7))
 - The organization modify, delete and move routes act only on an
   organizational unit under `--ldap-top-organization`, and the per-user
   password-policy routes (`/users/:id/password-status`, `/unlock`,
