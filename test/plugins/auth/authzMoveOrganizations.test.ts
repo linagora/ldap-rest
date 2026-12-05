@@ -77,11 +77,12 @@ describe('Authorization for Organization Move', function () {
           },
         },
         testuser3: {
-          // Has read/write access to both parents
+          // Full access to both parents: delete on the source is what a move
+          // out of it now asks for (GHSA-xjxg-wxc4-9729)
           [getParentOrg1Dn()]: {
             read: true,
             write: true,
-            delete: false,
+            delete: true,
           },
           [getParentOrg2Dn()]: {
             read: true,
@@ -190,7 +191,9 @@ describe('Authorization for Organization Move', function () {
     }
   });
 
-  it('should allow move when user has read access to source and write access to destination', async () => {
+  it('should reject move when user has only read (not delete) on source', async () => {
+    // Taking the child out of parent1 asks for delete there; read is not
+    // enough (GHSA-xjxg-wxc4-9729).
     const res = await request
       .post(
         `/api/v1/ldap/organizations/${encodeURIComponent(getChildOrgDn())}/move`
@@ -201,16 +204,15 @@ describe('Authorization for Organization Move', function () {
         targetOrgDn: getParentOrg2Dn(),
       });
 
-    expect(res.status).to.equal(200);
-    expect(res.body).to.have.property('newDn');
+    expect(res.status).to.equal(403);
+    expect(res.body.error).to.equal('Permission denied on this branch');
 
-    // Verify organization was moved
-    const movedChildDn = `ou=child,${getParentOrg2Dn()}`;
+    // The child stayed under parent1
     const org = await server.ldap.search(
       { paged: false, scope: 'base' },
-      movedChildDn
+      getChildOrgDn()
     );
-    expect((org as SearchResult).searchEntries[0].dn).to.equal(movedChildDn);
+    expect((org as SearchResult).searchEntries[0].dn).to.equal(getChildOrgDn());
   });
 
   it('should reject move when user lacks read access to source', async () => {

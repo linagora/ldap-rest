@@ -68,7 +68,9 @@ function originSuite(
       ctx.backend = `ou=OriginBackend,${top}`;
       ctx.transit = `ou=OriginTransit,${top}`;
 
-      const rw = { read: true, write: true, delete: false };
+      // delete too: taking an entry out of a branch now asks for it, so the
+      // admin can move its own entries (GHSA-xjxg-wxc4-9729)
+      const full = { read: true, write: true, delete: true };
       const env: Record<string, string | undefined> = {
         DM_AUTHZ_FILTER_ATTACHED_ENTRIES: 'true',
         DM_AUTHZ_TRANSIT_BRANCH: withTransit ? ctx.transit : undefined,
@@ -77,7 +79,11 @@ function originSuite(
         DM_AUTHZ_PER_BRANCH_CONFIG: JSON.stringify({
           default: { read: false, write: false, delete: false },
           users: {
-            [ADMIN]: { [ctx.sales]: rw, [ctx.backend]: rw, [ctx.transit]: rw },
+            [ADMIN]: {
+              [ctx.sales]: full,
+              [ctx.backend]: full,
+              [ctx.transit]: full,
+            },
           },
           groups: {},
         }),

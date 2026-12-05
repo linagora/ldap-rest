@@ -210,4 +210,24 @@ describe('Flat entity read and write, authorization', function () {
     expect(del.status, JSON.stringify(del.body)).to.equal(200);
     expect(await exists(`uid=${ALICE},${userBranch}`)).to.equal(false);
   });
+
+  it('does not reveal, by a move, whether a target exists in a branch the caller cannot write', async () => {
+    // The target used to be resolved as the server before the move was
+    // authorized: a missing one answered 404 and an existing one 403, an
+    // existence oracle for any DN of the directory (GHSA-6f4c-hfvh-h5vg).
+    const existing = await request
+      .post(`/api/v1/ldap/users/${ALICE}/move`)
+      .set('X-Test-User', READER)
+      .type('json')
+      .send({ targetOrgDn: orgDn });
+    const missing = await request
+      .post(`/api/v1/ldap/users/${ALICE}/move`)
+      .set('X-Test-User', READER)
+      .type('json')
+      .send({ targetOrgDn: `ou=RwGhostOrg,${base}` });
+    expect(existing.status, JSON.stringify(existing.body)).to.equal(403);
+    expect(missing.status, JSON.stringify(missing.body)).to.equal(
+      existing.status
+    );
+  });
 });

@@ -219,7 +219,10 @@ describe('SCIM baseResolver', () => {
       }
     });
 
-    it('takes precedence over the template', () => {
+    it('does not move a templated identity out of its own subtree', () => {
+      // The header is ranked below the template: a tenant resolved by the
+      // template cannot aim the header at another tenant's branch under the
+      // same root (GHSA-gpg9-qp2f-6gf3).
       const br = new BaseResolver(
         cfg({
           scim_user_base: 'ou=b2b,dc=example,dc=com',
@@ -233,7 +236,7 @@ describe('SCIM baseResolver', () => {
         'ou=acme,ou=b2b,dc=example,dc=com'
       );
       (req as { user?: string }).user = 'tenant1';
-      expect(br.userBase(req)).to.equal('ou=acme,ou=b2b,dc=example,dc=com');
+      expect(br.userBase(req)).to.equal('ou=tenant1,dc=example,dc=com');
     });
   });
 

@@ -65,9 +65,12 @@ What the caller may read is the authorization model's to say:
   organization, not on its group branch only. What stays every
   administrator's: whether an organization exists or is deleted, its spaces,
   and users carrying no link, whose link is the provisioning tool's to set.
-  Such users are in transit: any administrator may claim them into an
-  organization they manage, the first to do so taking them — see
-  [transit](../auth/authz-linid1.md#transit-handing-an-entry-over).
+  With a transit branch (`--authz-transit-branch`), such users are in
+  transit: any administrator may claim them into an organization they
+  manage, the first to do so taking them — see
+  [transit](../auth/authz-linid1.md#transit-handing-an-entry-over). Without
+  one, they are judged on their parent branch, not claimable by write on a
+  destination alone.
   With `core/ldap/organizations` loaded too, the organizations must lie under
   `--ldap-top-organization`, where it accepts a link.
 - A plugin judging every read made for the request, as
@@ -243,7 +246,9 @@ no group here; point it at the organizations' group branches.
 ## SCIM groups
 
 SCIM groups take the organization's group branch through SCIM's per-request
-group base (`--scim-group-base-header`, `--scim-base-header-root`), the same
+group base (`--scim-group-base-header`, `--scim-base-header-root` — the header
+ranks below a per-tenant map or template, see
+[How the base is resolved](scim.md#how-the-base-is-resolved)), the same
 classes through `--scim-group-object-class`, and the provider's `externalId`
 through `--scim-group-external-id-attribute`. Map SCIM `displayName` to the
 display name attribute in `--scim-group-mapping`: the name is kept there,
