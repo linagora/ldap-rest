@@ -11,8 +11,9 @@
  * stateless and the storage small.
  *
  * Where the marks live is `core/storage`'s business, not this plugin's. What
- * stays here is the policy: which keys a token kills, how long a mark is
- * kept, and what a login forgets.
+ * stays here is the policy: which keys a token kills, how long a mark is kept,
+ * and how a "log out everywhere" tells a session that predates it from one a
+ * later login created.
  *
  * @group Plugins
  */
@@ -87,18 +88,36 @@ export default class Bcl extends DmPlugin {
   }
 
   /**
-   * The keys a token kills.
+   * The keys a token kills, each with what naming it stands for.
    *
    * A provider sends `sid`, or `sub`, or both: `sid` ends one session, `sub`
    * ends every session of that person. `/logout` sends `session`, the id
-   * this server gave the one session it ends.
+   * this server gave the one session it ends. Only `sub` is weighed against
+   * a session's age; `sid` and `session` name one session and end it outright.
    */
-  private static keys(claims: OidcSessionClaims): string[] {
-    const out: string[] = [];
-    if (claims.sid) out.push(`${claims.iss}|sid|${claims.sid}`);
-    if (claims.sub) out.push(`${claims.iss}|sub|${claims.sub}`);
-    if (claims.session) out.push(`${claims.iss}|session|${claims.session}`);
+  private static keys(
+    claims: OidcSessionClaims
+  ): { kind: 'sid' | 'sub' | 'session'; key: string }[] {
+    const out: { kind: 'sid' | 'sub' | 'session'; key: string }[] = [];
+    if (claims.sid)
+      out.push({ kind: 'sid', key: `${claims.iss}|sid|${claims.sid}` });
+    if (claims.sub)
+      out.push({ kind: 'sub', key: `${claims.iss}|sub|${claims.sub}` });
+    if (claims.session)
+      out.push({
+        kind: 'session',
+        key: `${claims.iss}|session|${claims.session}`,
+      });
     return out;
+  }
+
+  /**
+   * When a logout happened, in epoch seconds: the logout token's own `iat`,
+   * or now for a token that carries none. A `sub` mark keeps this so that a
+   * session issued before it is ended and one issued after it is not.
+   */
+  private static logoutTime(token: OidcLogoutToken): number {
+    return token.iat ?? Math.floor(Date.now() / 1000);
   }
 
   hooks = {
@@ -111,25 +130,16 @@ export default class Bcl extends DmPlugin {
         return;
       }
       const deadline = Date.now() + this.retention;
+      // The mark records when the logout happened, so a `sub` mark can tell a
+      // session that predates it from one that a later login created. A `sid`
+      // or `session` mark names one session and ignores the value.
+      //
       // Failures are not swallowed: `openidconnect` turns them into the 400
       // that makes a provider retry, rather than a 204 about a logout
       // nothing kept.
+      const since = String(Bcl.logoutTime(token));
       await Promise.all(
-        keys.map(k => this.store.set(NAMESPACE, k, '1', deadline))
-      );
-    },
-
-    oidclogin: async (claims: OidcSessionClaims): Promise<void> => {
-      // A mark on the `sub` kills every session of that person, so left in
-      // place it would kill the ones created after it — for the whole
-      // retention. Clearing it here is what keeps an old logout from
-      // reaching a session younger than itself.
-      //
-      // It has a consequence worth knowing, which the SDK's own default
-      // shares: this also revives sessions killed by a "log out everywhere"
-      // token that carried no `sid`.
-      await Promise.all(
-        Bcl.keys(claims).map(k => this.store.delete(NAMESPACE, k))
+        keys.map(({ key }) => this.store.set(NAMESPACE, key, since, deadline))
       );
     },
 
@@ -140,7 +150,7 @@ export default class Bcl extends DmPlugin {
       // A verdict already given stands: a refusal is never turned back into
       // an acceptance by a later subscriber.
       if (!valid) return [claims, valid];
-      for (const key of Bcl.keys(claims)) {
+      for (const { kind, key } of Bcl.keys(claims)) {
         // The store answers null for a mark past its deadline, whatever its
         // sweeper has done — so a sweeper running late never keeps out
         // someone who has since logged in again.
@@ -155,7 +165,24 @@ export default class Bcl extends DmPlugin {
           );
           return [claims, false];
         }
-        if (mark !== null) return [claims, false];
+        if (mark === null) continue;
+        if (kind !== 'sub') return [claims, false];
+        // A `sub` mark ends every session of that person that existed when
+        // the logout was issued. A session issued at or after it survives, so
+        // a later login stands; one issued before it, or one that carries no
+        // issued-at to compare, is ended.
+        //
+        // An upgrade can meet a `sub` mark a prior version wrote as the
+        // constant `'1'` rather than a time: read it as older than any
+        // session, so the logout it recorded still holds until it expires.
+        if (mark === '1') return [claims, false];
+        const since = Number(mark);
+        if (
+          !Number.isFinite(since) ||
+          claims.iat === undefined ||
+          claims.iat < since
+        )
+          return [claims, false];
       }
       return [claims, true];
     },

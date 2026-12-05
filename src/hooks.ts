@@ -33,12 +33,18 @@ export type ChainedHook<T> = (arg: T) => MaybePromise<T>;
  * keeps in its cookie. `/logout` ends a session by it: a provider that sends
  * no `sid` leaves nothing else naming that one session, and a mark on the
  * `sub` would end every session of that person.
+ *
+ * `iat` is the issued-at of the carrier, in epoch seconds: the id token for a
+ * session, the logout token for a `sub` mark. It is what lets a "log out
+ * everywhere" end the sessions that existed when it was issued without ending
+ * the ones a later login creates.
  */
 export interface OidcSessionClaims {
   iss: string;
   sid?: string;
   sub?: string;
   session?: string;
+  iat?: number;
 }
 export type OidcLogoutToken = OidcSessionClaims;
 
