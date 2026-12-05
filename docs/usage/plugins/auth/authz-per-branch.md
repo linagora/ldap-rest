@@ -171,7 +171,8 @@ Intercepts all LDAP modify operations:
 
 1. For regular modifications: checks `write` permission on the entry's branch
 2. For **move operations** (changing organization link):
-   - Verifies user has `read` permission on source branch
+   - Verifies user has `delete` permission on source branch (a move
+     removes the entry from it)
    - Verifies user has `write` permission on destination branch
    - Throws error if either permission is missing
 
@@ -189,7 +190,8 @@ Intercepts all LDAP delete operations:
 Intercepts all LDAP rename/modifyDN operations (for organization moves):
 
 1. Extracts source and destination branches from DNs
-2. Verifies user has `read` permission on source branch
+2. Verifies user has `delete` permission on source branch (a move
+   removes the entry from it)
 3. Verifies user has `write` permission on destination branch
 4. Throws error if either permission is missing
 
@@ -372,7 +374,7 @@ Grant access to multiple branches:
 
 ### Example 5: Move Operations Authorization
 
-For move operations (groups or organizations), the user needs **both** read permission on the source and write permission on the destination:
+For move operations (groups or organizations), the user needs **both** `delete` permission on the source (a move removes the entry from it) and `write` permission on the destination:
 
 ```json
 {
@@ -381,7 +383,7 @@ For move operations (groups or organizations), the user needs **both** read perm
       "ou=DeptA,ou=organization,dc=example,dc=com": {
         "read": true,
         "write": false,
-        "delete": false
+        "delete": true
       },
       "ou=DeptB,ou=organization,dc=example,dc=com": {
         "read": true,
@@ -395,9 +397,9 @@ For move operations (groups or organizations), the user needs **both** read perm
 
 With this configuration:
 
-- ✅ User `manager` **CAN** move items from DeptA to DeptB (has read on source, write on destination)
-- ❌ User `manager` **CANNOT** move items from DeptB to DeptA (has write on source but no write on destination)
-- ❌ User `manager` **CANNOT** move items from DeptC to DeptB (no read permission on source)
+- ✅ User `manager` **CAN** move items from DeptA to DeptB (has delete on source, write on destination)
+- ❌ User `manager` **CANNOT** move items from DeptB to DeptA (no write on destination DeptA)
+- ❌ User `manager` **CANNOT** move items from DeptC to DeptB (no delete permission on source)
 
 ## API Integration
 
@@ -544,7 +546,7 @@ This plugin only handles **authorization**. Combine with an authentication plugi
 With logs showing:
 
 ```
-User jdoe does not have read permission for source branch ou=DeptA,dc=example,dc=com
+User jdoe does not have delete permission for source branch ou=DeptA,dc=example,dc=com
 ```
 
 or
@@ -555,9 +557,11 @@ User jdoe does not have write permission for destination branch ou=DeptB,dc=exam
 
 **Solutions:**
 
-1. Verify user has **read** permission on the source branch
+1. Verify user has **delete** permission on the source branch (a move
+   removes the entry from it)
 2. Verify user has **write** permission on the destination branch
-3. Move operations require **both** permissions - having write on source is not sufficient
+3. Move operations require **both** permissions - read on the source is
+   not sufficient
 
 Example fix:
 
@@ -567,7 +571,8 @@ Example fix:
     "jdoe": {
       "ou=DeptA,dc=example,dc=com": {
         "read": true,
-        "write": false
+        "write": false,
+        "delete": true
       },
       "ou=DeptB,dc=example,dc=com": {
         "read": true,

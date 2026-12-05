@@ -155,9 +155,11 @@ describe('Transit branch under authzPerBranch', function () {
     }
   });
 
-  it('moves an entry out of a branch held read-only, as before', async () => {
+  it('does not move an entry out of a branch held read-only', async () => {
+    // Taking an entry out of a branch now asks for delete there, not the read
+    // a reader holds (GHSA-xjxg-wxc4-9729).
     const res = await move(MOVED, orgWrite, READER);
-    expect(res.status).to.equal(200);
+    expect(res.status).to.equal(403);
   });
 
   it('does not put in transit an entry of a branch held read-only', async () => {

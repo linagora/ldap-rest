@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Security
+
+- `authzPerBranch` and `authzDynamic`: moving an entry (or an organization
+  subtree) out of a branch now requires `delete` on the source branch, not
+  the `read` the default config grants on every branch. Read on a branch was
+  enough to move its entries into one the caller writes and take them over
+  ([GHSA-xjxg-wxc4-9729](https://github.com/linagora/ldap-rest/security/advisories/GHSA-xjxg-wxc4-9729)).
+  Administrators who relied on read-only source branches for moves must grant
+  `delete` on those branches
+  ([docs](docs/usage/plugins/auth/authz-per-branch.md#example-5-move-operations-authorization)).
+
 ## v2.8.0 (2026-12-03)
 
 ### Added
