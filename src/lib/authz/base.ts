@@ -419,8 +419,7 @@ export default abstract class AuthzBase extends DmPlugin {
   ): boolean {
     // No link counts as in transit only where a transit branch is
     // configured. Without one, such an entry is judged on its parent, not
-    // claimable by any administrator with write on the destination alone
-    // (GHSA-wcjr-ww3x-r3vf).
+    // claimable by any administrator with write on the destination alone.
     if (link === undefined) return key !== undefined;
     return key !== undefined && normalizeDn(link) === key;
   }

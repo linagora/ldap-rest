@@ -13,7 +13,12 @@ import type { AuthConfig, BranchPermissions } from '../../config/args.js';
 import type { DmRequest } from '../../lib/auth/base.js';
 import AuthzBase, { mostSpecificBranchRule } from '../../lib/authz/base.js';
 import { AmbiguousIdentityError } from '../../lib/errors.js';
-import { escapeLdapFilter, getRdn, normalizeDn } from '../../lib/utils.js';
+import {
+  escapeLdapFilter,
+  getRdn,
+  normalizeDn,
+  rdnValue,
+} from '../../lib/utils.js';
 import { warnUnmatchedRuleKeys } from '../../lib/auth/base.js';
 
 interface CachedGroups {
@@ -239,7 +244,7 @@ export default class AuthzPerBranch extends AuthzBase {
    * the entry over is held to them. Here rights come from the config, not a
    * directory attribute: a group named in `groups`, an account whose
    * identity is a key of `users`, or an account in a configured group all
-   * carry the branches their rules write or delete (GHSA-wcjr-ww3x-r3vf).
+   * carry the branches their rules write or delete.
    */
   protected async administeredBranches(dn: string): Promise<string[]> {
     if (!this.authConfig) return [];
@@ -249,12 +254,16 @@ export default class AuthzPerBranch extends AuthzBase {
         if (perms?.write || perms?.delete) branches.add(branch);
     };
     add(this.groupRules(dn));
-    const [attr, ...rest] = getRdn(dn).split('=');
-    const value = rest.join('=').trim();
+    const attr = getRdn(dn).split('=', 1)[0]?.trim().toLowerCase();
+    // The RDN value is decoded but not folded: it is matched against a
+    // `users` key and resolved to groups the same way a caller's login is,
+    // and resolveCaller does not fold. Folding here would miss the entry's
+    // own rules and leave a privileged account unguarded.
+    const value = rdnValue(dn);
     const mainAttr = (
       this.config.ldap_user_main_attribute ?? 'uid'
     ).toLowerCase();
-    if (value && attr?.toLowerCase() === mainAttr) {
+    if (value && attr === mainAttr) {
       add(this.authConfig.users?.[value]);
       for (const groupDn of await this.getUserGroups(value))
         add(this.groupRules(groupDn));

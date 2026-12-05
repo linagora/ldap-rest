@@ -638,6 +638,9 @@ describe('Branch rule precedence', function () {
             [ATTACKER]: { [sales]: { read: true, write: true, delete: true } },
             [ROOT_ADMIN]: { [base]: { read: true, write: true, delete: true } },
             wcjrvictim: { [base]: { read: true, write: true, delete: true } },
+            'wcjr,victim': {
+              [base]: { read: true, write: true, delete: true },
+            },
           },
           groups: {
             [adminsGroup]: {
@@ -672,6 +675,17 @@ describe('Branch rule precedence', function () {
       it('lets an administrator of the base write them', async () => {
         await modify(adminsGroup, ROOT_ADMIN);
         await modify(victim, ROOT_ADMIN);
+      });
+
+      it('holds a privileged account whose uid escapes a comma', async () => {
+        // The guard reads the entry's identity from its RDN to find its own
+        // rules; a `users` key "wcjr,victim" must guard uid=wcjr\,victim. A
+        // raw RDN value left "wcjr\,victim" would miss the key, leave the
+        // account unguarded, and let a branch administrator claim it.
+        const commaVictim = `uid=wcjr\\,victim,${sales}`;
+        let error: unknown;
+        await modify(commaVictim, ATTACKER).catch(e => (error = e));
+        expect(isAuthzRefusal(error)).to.equal(true);
       });
 
       it('does not let a no-link entry be claimed with write on the destination alone, with no transit branch', async () => {
