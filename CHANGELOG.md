@@ -10,6 +10,44 @@
   other credential attributes are dropped from every projected answer, as
   the raw API and SCIM already hold
   ([GHSA-x7jg-66x8-f335](https://github.com/linagora/ldap-rest/security/advisories/GHSA-x7jg-66x8-f335)).
+- `authzPerBranch`: writing an entry that carries authorization rules — a
+  group named in `authz_per_branch_config.groups`, or an account whose
+  identity is a key of `users` — now requires holding, with write, every
+  branch those rules grant. A delegated administrator could otherwise claim
+  such an entry into their own branch, join it or reset its password, and
+  take over whatever it administers, up to the whole directory
+  ([GHSA-wcjr-ww3x-r3vf](https://github.com/linagora/ldap-rest/security/advisories/GHSA-wcjr-ww3x-r3vf)).
+- With `--authz-filter-attached-entries` and no `--authz-transit-branch`, an
+  entry carrying no organization link is judged on its parent branch again,
+  not claimable by any administrator with write on a destination alone. Set
+  a transit branch to hand such entries over deliberately.
+- `twake/cozyProvision` (deprecated): a SCIM delete destroys the Cozy
+  instance only when no other directory entry still carries the same
+  userName, and a `409` on create is no longer treated as success when
+  another entry holds it. Under a multi-tenant SCIM base two tenants' users
+  share one instance name, so without this one tenant's delete could wipe
+  another tenant's instance
+  ([GHSA-jxmm-wrpx-2fm7](https://github.com/linagora/ldap-rest/security/advisories/GHSA-jxmm-wrpx-2fm7))
+- The organization modify, delete and move routes act only on an
+  organizational unit under `--ldap-top-organization`, and the per-user
+  password-policy routes (`/users/:id/password-status`, `/unlock`,
+  `/password-policy`) only on a user directly under `--ldap-users-base`. Any
+  other DN is refused. Previously a principal authorized for these routes
+  alone could read, modify, move or delete an arbitrary entry, including an
+  administrator account
+  ([GHSA-j8v9-9cfr-3j8x](https://github.com/linagora/ldap-rest/security/advisories/GHSA-j8v9-9cfr-3j8x))
+- `core/auth/authzLinid1`: an organization entry can no longer be relinked to
+  another organization by an administrator who does not write the branch it
+  sits in. An unlinked organization was wrongly treated as "in transit" and
+  claimable with write on the destination alone, which allowed a tenant
+  takeover (GHSA-2xqj-m37x-p844)
+  ([transit](docs/usage/plugins/auth/authz-linid1.md#transit-handing-an-entry-over))
+- `core/auth/llng`: a request whose path holds a `.` or `..` segment (in any
+  percent-encoded spelling) is refused with `400`. `lemonldap-ng-handler`
+  resolved such a segment away before matching the location rules, while
+  Express kept it as a route parameter, so a route a rule refused could run
+  under a parent rule (GHSA-9fh2-4jcw-gm6h)
+  ([location rules](docs/usage/plugins/auth/llng.md#location-rules-and-letter-case))
 
 ## v2.8.0 (2026-12-03)
 

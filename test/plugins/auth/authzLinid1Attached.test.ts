@@ -26,6 +26,7 @@ import LdapFlatGeneric from '../../../src/plugins/ldap/flatGeneric';
 import LdapGroups from '../../../src/plugins/ldap/groups';
 import LdapOrganizations from '../../../src/plugins/ldap/organizations';
 import { skipIfMissingEnvVars } from '../../helpers/env';
+import { isAuthzRefusal } from '../../../src/lib/errors';
 
 class TestAuthPlugin extends AuthBase {
   name = 'testAuth';
@@ -83,6 +84,7 @@ describe('AuthzLinid1 by attachment', function () {
     T_HELD_B,
   ];
   const groups = [GROUP_A, GROUP_B, GROUP_LOOSE];
+  let authz: AuthzLinid1;
   let previousFilter: string | undefined;
   let previousSchema: string | undefined;
   let previousTransit: string | undefined;
@@ -196,7 +198,8 @@ describe('AuthzLinid1 by attachment', function () {
     }
 
     await server.registerPlugin('testAuth', new TestAuthPlugin(server));
-    await server.registerPlugin('authzLinid1', new AuthzLinid1(server));
+    authz = new AuthzLinid1(server);
+    await server.registerPlugin('authzLinid1', authz);
     await server.registerPlugin('ldapFlatGeneric', new LdapFlatGeneric(server));
     await server.registerPlugin('ldapGroups', groupsPlugin);
     await server.registerPlugin(
@@ -358,6 +361,50 @@ describe('AuthzLinid1 by attachment', function () {
         .set(as(ADMIN_A))
         .send({ replace: { twakeDepartmentLink: orgA } });
       expect(res.status, JSON.stringify(res.body)).to.equal(200);
+    });
+  });
+
+  describe('organization entries', () => {
+    const link = (): string =>
+      server.config.ldap_organization_link_attribute as string;
+
+    // An organization carries no link, so inTransit would read it as "in
+    // transit": the modify hook would then let any administrator relink it
+    // with write on the destination alone, then name themselves its
+    // administrator. It is judged by the branch it sits in instead, where the
+    // administrator of one organization has no write.
+    it('does not let an administrator relink another organization', async () => {
+      let error: unknown;
+      await Promise.resolve(
+        authz.hooks.ldapmodifyrequest!([
+          orgB,
+          { replace: { [link()]: orgA } },
+          0,
+          { user: ADMIN_A, headers: {} } as unknown as DmRequest,
+        ])
+      ).catch((err: unknown) => (error = err));
+      expect(isAuthzRefusal(error)).to.equal(true);
+    });
+
+    it('does not let an administrator relink the transit organization itself', async () => {
+      let error: unknown;
+      await Promise.resolve(
+        authz.hooks.ldapmodifyrequest!([
+          transit,
+          { replace: { [link()]: orgA } },
+          0,
+          { user: ADMIN_A, headers: {} } as unknown as DmRequest,
+        ])
+      ).catch((err: unknown) => (error = err));
+      expect(isAuthzRefusal(error)).to.equal(true);
+    });
+
+    it('does not let an administrator change another organization', async () => {
+      const res = await request
+        .put(`/api/v1/ldap/organizations/${encodeURIComponent(orgB)}`)
+        .set(as(ADMIN_A))
+        .send({ replace: { description: 'Taken over' } });
+      expect(res.status, JSON.stringify(res.body)).to.equal(403);
     });
   });
 
