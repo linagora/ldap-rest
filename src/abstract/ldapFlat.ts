@@ -65,6 +65,7 @@ import {
 import { extractLdapCode } from '../lib/ldapCodes.js';
 import type { FlatHookBus } from '../lib/hookBus.js';
 import { loadSchemaFile } from '../lib/schemaFile.js';
+import { maskSecretAttributes } from '../lib/secretAttributes.js';
 
 import DmPlugin, { defineRoute } from './plugin.js';
 
@@ -1525,15 +1526,19 @@ export default abstract class LdapFlat extends DmPlugin {
 
     [dn, entry] = await this.ownHooks.chain('add', [dn, entry]);
 
-    // Debug log entry before sending to LDAP
+    // Debug log entry before sending to LDAP. The password and other
+    // credential material are masked: an entry carries them as the client
+    // sent them, and the logs have wider access than the directory
+    // (GHSA-6wcq-3p3f-jq5r).
+    const loggable = maskSecretAttributes(entry);
     this.logger.debug('Adding LDAP entry:', {
       dn,
-      entry: JSON.stringify(entry, null, 2),
+      entry: JSON.stringify(loggable, null, 2),
     });
 
     // Log each attribute to see exact values
     this.logger.debug('Entry attributes breakdown:');
-    for (const [key, value] of Object.entries(entry)) {
+    for (const [key, value] of Object.entries(loggable)) {
       this.logger.debug(`  ${key}: ${typeof value} = ${JSON.stringify(value)}`);
     }
 
@@ -1548,7 +1553,7 @@ export default abstract class LdapFlat extends DmPlugin {
       const refusal = err instanceof HttpError && err.statusCode < 500;
       this.logger[refusal ? 'debug' : 'error']('LDAP add failed:', {
         dn,
-        entry: JSON.stringify(entry, null, 2),
+        entry: JSON.stringify(maskSecretAttributes(entry), null, 2),
         error: err,
       });
       // `ldapActions.add` already turned entryAlreadyExists into a

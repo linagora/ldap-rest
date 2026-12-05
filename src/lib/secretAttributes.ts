@@ -27,3 +27,19 @@ export const SECRET_ATTRIBUTES: readonly string[] = [
   'mslaps-encrypteddsrmpassword',
   'msds-managedpassword',
 ];
+
+const SECRET_SET: ReadonlySet<string> = new Set(SECRET_ATTRIBUTES);
+
+/**
+ * A shallow copy of an entry with every credential-bearing attribute (matched
+ * case-insensitively against {@link SECRET_ATTRIBUTES}) replaced by a mask, so
+ * an entry can be logged without writing a password or hash to the logs.
+ */
+export function maskSecretAttributes(
+  entry: Record<string, unknown>
+): Record<string, unknown> {
+  const masked: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(entry))
+    masked[key] = SECRET_SET.has(key.toLowerCase()) ? '***' : value;
+  return masked;
+}
