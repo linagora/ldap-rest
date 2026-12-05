@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Security
+
+- A SCIM single-resource route (`GET`/`PUT`/`PATCH`/`DELETE` on `/Users/:id`
+  or `/Groups/:id`) now acts only on an entry of the resource's object class.
+  An entry of another kind that sat at the resolved DN, or carried the id
+  attribute, could otherwise be read, altered or deleted through the wrong
+  route — `DELETE /Groups/<cn>` reaching a non-group leaf, say — which bit
+  deployments leaving the SCIM bases at `--ldap-base`
+  ([GHSA-ppjv-f9pw-7pj5](https://github.com/linagora/ldap-rest/security/advisories/GHSA-ppjv-f9pw-7pj5)).
+
 ## v2.8.0 (2026-12-03)
 
 ### Added
