@@ -51,13 +51,13 @@ export default class LdapStore extends Store {
       const entry = res.searchEntries?.[0];
       return entry ? LdapStore.decodeRecord(entry.description) : null;
     } catch (err) {
-      // 32 is noSuchObject, the ordinary outcome. Read the code and not the
-      // sentence: the sentence is one this repository writes about itself.
-      if ((err as { code?: number })?.code !== 32)
-        this.logger.warn(
-          `${this.name}: cannot read a record, the answer is a guess: ${errorText(err)}`
-        );
-      return null;
+      // 32 is noSuchObject, the ordinary "absent" outcome. Read the code and
+      // not the sentence: the sentence is one this repository writes about
+      // itself. Any other error is a read that failed, not an absent record:
+      // rethrow, so a security read fails closed.
+      if ((err as { code?: number })?.code === 32) return null;
+      this.logger.warn(`${this.name}: cannot read a record: ${errorText(err)}`);
+      throw err;
     }
   }
 

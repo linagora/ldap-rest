@@ -4,6 +4,13 @@
 
 ### Security
 
+- A storage read that fails is no longer answered as "absent": the backends
+  raise it, and Back-Channel Logout refuses a session it cannot check. An
+  ended OIDC session was otherwise served again while the store errored —
+  through an outage or load on the pool — the fail-open the feature exists
+  to prevent
+  ([GHSA-vxfp-4x22-82h6](https://github.com/linagora/ldap-rest/security/advisories/GHSA-vxfp-4x22-82h6)).
+  During a store outage, OIDC sessions that depend on it are refused.
 - The flat entity and group listing routes no longer serve credential
   attributes when a client names them (`?attributes=pwdHistory`): the
   password, previous password hashes, `sambaNTPassword` and the directory's
