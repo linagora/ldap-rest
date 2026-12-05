@@ -19,14 +19,15 @@ import javax.naming.ldap.Rdn;
  *
  * <p>Three resource families are supported:</p>
  * <ul>
- *     <li>{@code groups} — endpoints under {@code /groups}, identified
- *         by the bare {@code cn} value.</li>
- *     <li>{@code organizations} — endpoints under {@code /organizations},
- *         identified by the URL-encoded full DN.</li>
- *     <li>everything else (e.g. {@code users}) — flat resources where
- *         the identifier is the RDN value (e.g. {@code uid=alice}'s
- *         {@code alice}).</li>
+ *     <li>{@code groups} — endpoints under {@code /groups}.</li>
+ *     <li>{@code organizations} — endpoints under {@code /organizations}.</li>
+ *     <li>everything else (e.g. {@code users}) — flat resources under
+ *         {@code /{resource}}.</li>
  * </ul>
+ *
+ * <p>In every family the item identifier on the wire is the full DN,
+ * URL-encoded and escaped per RFC 4514; {@link #encodeId(String)} builds it.
+ * ldap-rest parses it escape-aware and holds it to the branch.</p>
  */
 public class ResourceMapper {
 
@@ -128,7 +129,6 @@ public class ResourceMapper {
         try {
             name = new LdapName(trimmed);
         } catch (InvalidNameException e) {
-            // Not a DN: a bare value LSC passed through, sent as-is.
             return encode(trimmed);
         }
         if (name.isEmpty()) {
