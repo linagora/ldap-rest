@@ -97,7 +97,7 @@ export default class CozyProvision extends DmPlugin {
       // is deployment-wide, so under a multi-tenant SCIM base two tenants'
       // users share one instance name. Destroy it only when no other
       // directory entry still carries this userName, or one tenant's delete
-      // would wipe another tenant's instance (GHSA-jxmm-wrpx-2fm7).
+      // would wipe another tenant's instance.
       if (await this.otherEntryHoldsUserName(id, dn)) {
         this.logger.warn({
           plugin: this.name,
@@ -220,8 +220,7 @@ export default class CozyProvision extends DmPlugin {
         if (res.status === 409) {
           // A 409 is idempotent only when this userName is ours. If another
           // directory entry already holds it, the existing instance belongs
-          // to that entry: do not claim it, and publish no user.created
-          // (GHSA-jxmm-wrpx-2fm7).
+          // to that entry: do not claim it, and publish no user.created.
           if (dn && (await this.otherEntryHoldsUserName(id, dn))) {
             this.logger.warn({
               ...log,
