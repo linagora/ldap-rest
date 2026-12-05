@@ -10,7 +10,11 @@ import { expect } from 'chai';
 import { UserList } from '../../src/browser/ldap-user-editor/components/UserList';
 import { UserTree } from '../../src/browser/ldap-user-editor/components/UserTree';
 import { PointerField } from '../../src/browser/ldap-user-editor/components/PointerField';
+import { MoveUserModal } from '../../src/browser/ldap-user-editor/components/MoveUserModal';
+import { UserEditor } from '../../src/browser/ldap-user-editor/components/UserEditor';
+import { MoveUnitModal } from '../../src/browser/ldap-unit-editor/components/MoveUnitModal';
 import type { UserApiClient } from '../../src/browser/ldap-user-editor/api/UserApiClient';
+import type { UnitApiClient } from '../../src/browser/ldap-unit-editor/api/UnitApiClient';
 import type {
   SchemaAttribute,
   PointerOption,
@@ -146,5 +150,64 @@ describe('Browser user-editor: stored attributes are escaped', () => {
       assertEscaped(html, 'DNMARK');
       assertEscaped(html, 'LABELMARK');
     }
+  });
+
+  it('MoveUserModal escapes the org node dn (attribute) and display name (text)', async () => {
+    const api = {
+      baseUrl: 'http://api.test',
+      cachedFetch: async (): Promise<unknown> => ({ ou: [payload('OUMARK')] }),
+    } as unknown as UserApiClient;
+    const modal = new MoveUserModal(
+      api,
+      'ou=current,dc=example,dc=com',
+      () => undefined
+    );
+    // Not expanded, so renderNode returns this node alone (no subnode fetch).
+    const html = await (
+      modal as unknown as {
+        renderNode(dn: string, level: number): Promise<string>;
+      }
+    ).renderNode(`ou=${payload('DNMARK')},dc=example,dc=com`, 0);
+    assertEscaped(html, 'DNMARK');
+    assertEscaped(html, 'OUMARK');
+  });
+
+  it('UserEditor escapes the user dn (attribute) and name (text) in its header', () => {
+    const container = stubEl();
+    const editor = new UserEditor(
+      container,
+      {} as unknown as UserApiClient,
+      `uid=${payload('DNMARK')},ou=people,dc=example,dc=com`,
+      () => undefined,
+      () => undefined
+    );
+    // The name comes from the entry's main attribute: writer-controlled too.
+    Object.assign(editor as unknown as Record<string, unknown>, {
+      user: { uid: [payload('NAMEMARK')] },
+      schema: { entity: { mainAttribute: 'uid' }, attributes: {} },
+    });
+    (editor as unknown as { render(): void }).render();
+    assertEscaped(container.innerHTML, 'NAMEMARK');
+    assertEscaped(container.innerHTML, 'DNMARK');
+  });
+});
+
+describe('Browser unit-editor: stored attributes are escaped', () => {
+  it('MoveUnitModal escapes the org node dn (attribute) and display name (text)', async () => {
+    const api = {
+      getUnit: async (): Promise<unknown> => ({ ou: [payload('OUMARK')] }),
+    } as unknown as UnitApiClient;
+    const modal = new MoveUnitModal(
+      api,
+      'ou=current,dc=example,dc=com',
+      () => undefined
+    );
+    const html = await (
+      modal as unknown as {
+        renderNode(dn: string, level: number): Promise<string>;
+      }
+    ).renderNode(`ou=${payload('DNMARK')},dc=example,dc=com`, 0);
+    assertEscaped(html, 'DNMARK');
+    assertEscaped(html, 'OUMARK');
   });
 });
