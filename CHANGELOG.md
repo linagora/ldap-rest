@@ -4,6 +4,11 @@
 
 ### Security
 
+- A flat entity's `POST …/:id/move` no longer tells a caller whether a DN
+  exists outside the branches they can read. The move is authorized before
+  its target is read, so an unreadable target is refused with `403` whether
+  or not it exists, where an absent one used to answer `404`
+  ([GHSA-6f4c-hfvh-h5vg](https://github.com/linagora/ldap-rest/security/advisories/GHSA-6f4c-hfvh-h5vg)).
 - A SCIM single-resource route (`GET`/`PUT`/`PATCH`/`DELETE` on `/Users/:id`
   or `/Groups/:id`) now acts only on an entry of the resource's object class.
   An entry of another kind that sat at the resolved DN, or carried the id
