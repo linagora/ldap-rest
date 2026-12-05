@@ -89,6 +89,11 @@ on purpose: it is how the entries other tools insert without one are
 caught. Nothing ties such an entry to an organization: any administrator
 may claim it into one they manage, and the first to claim it takes it.
 
+This covers accounts and groups. An **organization** of the tree carries no
+link of its own, but it is never in transit: it is judged by the branch it
+sits in, so its link, like any other of its attributes, is written only by
+an administrator who writes that branch.
+
 - Every administrator sees the entries in transit, but in a global branch
   (`--authz-global-branch`), which only its holders read.
 - **Claiming** one (`POST /api/v1/ldap/users/:id/move` towards an
