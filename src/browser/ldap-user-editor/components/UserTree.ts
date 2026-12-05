@@ -6,6 +6,7 @@
 import type { LdapUser } from '../types.js';
 import { CacheManager } from '../cache/CacheManager.js';
 import { DisposableComponent } from '../../shared/components/DisposableComponent.js';
+import { escapeHtml } from '../../shared/utils/dom.js';
 
 export class UserTree extends DisposableComponent {
   private container: HTMLElement;
@@ -117,11 +118,11 @@ export class UserTree extends DisposableComponent {
 
     let html = `
       <div class="tree-node ${isSelected ? 'active' : ''}" style="padding-left: ${indent}px">
-        <span class="material-icons tree-node-toggle" data-dn="${dn}">
+        <span class="material-icons tree-node-toggle" data-dn="${escapeHtml(dn)}">
           ${isExpanded ? 'expand_more' : 'chevron_right'}
         </span>
         <span class="material-icons">business</span>
-        <span class="tree-node-label" data-dn="${dn}">${displayName}</span>
+        <span class="tree-node-label" data-dn="${escapeHtml(dn)}">${escapeHtml(displayName)}</span>
       </div>
     `;
 

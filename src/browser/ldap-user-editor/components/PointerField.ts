@@ -4,6 +4,7 @@
 
 import type { PointerOption, SchemaAttribute } from '../types.js';
 import type { UserApiClient } from '../api/UserApiClient.js';
+import { escapeHtml } from '../../shared/utils/dom.js';
 
 export class PointerField {
   private api: UserApiClient;
@@ -68,20 +69,20 @@ export class PointerField {
     return `
       <div class="form-group">
         <label class="form-label">
-          ${this.fieldName}
+          ${escapeHtml(this.fieldName)}
           ${required ? '<span class="required">*</span>' : ''}
         </label>
         <select
           class="form-select pointer-field-select"
-          data-field="${this.fieldName}"
+          data-field="${escapeHtml(this.fieldName)}"
           ${required ? 'required' : ''}
         >
           <option value="">Select...</option>
           ${this.options
             .map(
               opt => `
-            <option value="${opt.dn}" ${currentValue === opt.dn ? 'selected' : ''}>
-              ${opt.label}
+            <option value="${escapeHtml(opt.dn)}" ${currentValue === opt.dn ? 'selected' : ''}>
+              ${escapeHtml(opt.label)}
             </option>
           `
             )
@@ -97,10 +98,10 @@ export class PointerField {
     return `
       <div class="form-group">
         <label class="form-label">
-          ${this.fieldName}
+          ${escapeHtml(this.fieldName)}
           ${required ? '<span class="required">*</span>' : ''}
         </label>
-        <div class="array-field" data-field="${this.fieldName}">
+        <div class="array-field" data-field="${escapeHtml(this.fieldName)}">
           ${values
             .map(
               (val, idx) => `
@@ -110,8 +111,8 @@ export class PointerField {
                 ${this.options
                   .map(
                     opt => `
-                  <option value="${opt.dn}" ${val === opt.dn ? 'selected' : ''}>
-                    ${opt.label}
+                  <option value="${escapeHtml(opt.dn)}" ${val === opt.dn ? 'selected' : ''}>
+                    ${escapeHtml(opt.label)}
                   </option>
                 `
                   )
@@ -126,7 +127,7 @@ export class PointerField {
             .join('')}
           <button type="button" class="btn btn-secondary add-array-item">
             <span class="material-icons">add</span>
-            Add ${this.fieldName}
+            Add ${escapeHtml(this.fieldName)}
           </button>
         </div>
       </div>
@@ -143,7 +144,7 @@ export class PointerField {
 
   private attachSingleHandlers(container: HTMLElement): void {
     const select = container.querySelector(
-      `select[data-field="${this.fieldName}"]`
+      `select[data-field="${CSS.escape(this.fieldName)}"]`
     ) as HTMLSelectElement;
 
     select?.addEventListener('change', () => {
@@ -153,7 +154,7 @@ export class PointerField {
 
   private attachArrayHandlers(container: HTMLElement): void {
     const arrayContainer = container.querySelector(
-      `.array-field[data-field="${this.fieldName}"]`
+      `.array-field[data-field="${CSS.escape(this.fieldName)}"]`
     );
     if (!arrayContainer) return;
 

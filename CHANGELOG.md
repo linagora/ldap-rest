@@ -4,6 +4,12 @@
 
 ### Security
 
+- `ldap-user-editor` browser component: organization names, entry DNs and
+  pointer-target labels are HTML-escaped before being written to the page.
+  A value a delegated administrator or a provisioning feed can store (for
+  instance an organization `ou` or a user's `dn`) no longer runs as
+  script in another administrator's browser
+  ([GHSA-7fwr-7fcq-6x3q](https://github.com/linagora/ldap-rest/security/advisories/GHSA-7fwr-7fcq-6x3q))
 - `core/ldap/bulkImport`: the upload now caps the number and size of text
   fields and parts, not only the file size. An authenticated caller could
   otherwise send thousands of ~1 MiB text parts and grow the request body
