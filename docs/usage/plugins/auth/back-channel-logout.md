@@ -116,8 +116,9 @@ Two consequences follow from weighing the issued-at:
   closes.
 - The comparison is to the second. A logout token that carries no `iat` (Dex
   sends none) is timed at reception instead, and two events in the same second
-  fall on the safe side, the session surviving. Providers that stamp `iat` on
-  the logout token, or a sub-second clock, remove the ambiguity.
+  resolve in the session's favour: it survives, so a logout never ends a login
+  of the same second. Providers that stamp `iat` on the logout token, or a
+  sub-second clock, remove the ambiguity.
 
 ## Failures Are Not Swallowed
 

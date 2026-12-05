@@ -215,7 +215,7 @@ describe('Back-Channel Logout, over the shared store', function () {
 
   it('should let a session issued in the same second as the logout survive', async () => {
     // "at or after" is the line: a session whose issued-at equals the logout
-    // time is not undone by it. Sub-second collisions fall on the safe side.
+    // time is not undone by it. A same-second collision resolves for the login.
     await record({ iss: ISS, sub: 'dave', iat: 1000 });
     expect(
       await alive({ iss: ISS, sub: 'dave', iat: 1000 }),
