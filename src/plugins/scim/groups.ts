@@ -55,6 +55,7 @@ import { scimFilterToLdap } from './filter.js';
 import { pagedSearch } from './list.js';
 import { projectionKeeps, type ProjectionQuery } from './projection.js';
 import { patchToModifyRequest, writePatch } from './patch.js';
+import { scimClassFilter } from './objectClass.js';
 import {
   extractLdapCode,
   kindOf,
@@ -189,7 +190,7 @@ export class ScimGroups {
    * the DN or the id attribute under the base is reached through it.
    */
   private classFilter(): string {
-    return `(objectClass=${this.objectClass.find(c => c !== 'top') || 'groupOfNames'})`;
+    return scimClassFilter(this.objectClass);
   }
 
   /** DN of the entry a SCIM id names, see ScimUsers.dnForId */

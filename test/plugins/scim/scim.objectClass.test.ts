@@ -51,15 +51,25 @@ describe('SCIM single-resource object-class confinement (integration)', function
     else process.env.DM_SCIM_GROUP_BASE = savedGroupBase;
   });
 
-  beforeEach(async () => {
-    // A person, reachable through /Users; an account and an organizational
-    // role, which share the bases but are of neither resource's class.
-    await plugin.ldap.add(`uid=${PERSON},${userBase}`, {
-      objectClass: ['top', 'inetOrgPerson', 'organizationalPerson', 'person'],
-      uid: PERSON,
-      cn: PERSON,
-      sn: PERSON,
-    });
+  // The fixtures are set once and never mutated: the point of the suite is
+  // that the decoys are *not* reached, so no case removes one. Setting them in
+  // `before` means a directory that refuses one (a schema requiring an
+  // attribute the fixture omits) fails here, once and unambiguously, rather
+  // than once per case. The person is created through the SCIM API so it
+  // carries whatever the deployment's schema requires; the decoys, being of
+  // the wrong class on purpose, cannot go through that API and are written to
+  // the directory directly.
+  before(async function () {
+    if (!server) return;
+    await supertest(server.app)
+      .post('/scim/v2/Users')
+      .set('Content-Type', 'application/scim+json')
+      .send({
+        schemas: ['urn:ietf:params:scim:schemas:core:2.0:User'],
+        userName: PERSON,
+        name: { familyName: PERSON },
+      })
+      .expect(201);
     await plugin.ldap.add(`uid=${USER_DECOY},${userBase}`, {
       objectClass: ['top', 'account'],
       uid: USER_DECOY,
@@ -70,7 +80,8 @@ describe('SCIM single-resource object-class confinement (integration)', function
     });
   });
 
-  afterEach(async () => {
+  after(async () => {
+    if (!plugin) return;
     for (const dn of [
       `uid=${PERSON},${userBase}`,
       `uid=${USER_DECOY},${userBase}`,
@@ -129,5 +140,20 @@ describe('SCIM single-resource object-class confinement (integration)', function
         Operations: [{ op: 'replace', path: 'active', value: false }],
       })
       .expect(404);
+  });
+
+  it('refuses to overwrite a non-person entry through PUT', async () => {
+    // PUT is the one path where replace() reads the entry before the hook
+    // chain and writes to the DN it hands back: it too must not reach a decoy.
+    await supertest(server.app)
+      .put(`/scim/v2/Users/${USER_DECOY}`)
+      .set('Content-Type', 'application/scim+json')
+      .send({
+        schemas: ['urn:ietf:params:scim:schemas:core:2.0:User'],
+        userName: USER_DECOY,
+        name: { familyName: 'Overwritten' },
+      })
+      .expect(404);
+    expect(await exists(`uid=${USER_DECOY},${userBase}`)).to.equal(true);
   });
 });

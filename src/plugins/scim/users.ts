@@ -46,6 +46,7 @@ import {
 } from './mapping.js';
 import { scimFilterToLdap } from './filter.js';
 import { pagedSearch } from './list.js';
+import { scimClassFilter } from './objectClass.js';
 import { patchToModifyRequest, writePatch } from './patch.js';
 import {
   extractLdapCode,
@@ -170,6 +171,15 @@ export class ScimUsers {
   }
 
   /**
+   * The object class a single-resource read must match. A `/Users` route
+   * acts on people only: without this, an entry of another kind that shares
+   * the DN or the id attribute under the base is reached through it.
+   */
+  private classFilter(): string {
+    return scimClassFilter(this.objectClass);
+  }
+
+  /**
    * DN of the entry a SCIM id names.
    *
    * With `--scim-id-attribute rdn` the id is the RDN value and the DN is
@@ -178,19 +188,6 @@ export class ScimUsers {
    * id the server answered must name the same entry when the client sends it
    * back.
    */
-  /**
-   * The object class a single-resource read must match. A `/Users` route
-   * acts on people only: without this, an entry of another kind that shares
-   * the DN or the id attribute under the base is reached through it.
-   */
-  private classFilter(): string {
-    const cls = this.objectClass.includes('inetOrgPerson')
-      ? 'inetOrgPerson'
-      : (this.objectClass.find(c => c.toLowerCase() !== 'top') ??
-        this.objectClass[0]);
-    return `(objectClass=${cls})`;
-  }
-
   private async dnForId(id: string, req: DmRequest): Promise<string> {
     const base = this.baseResolver.userBase(req);
     if (this.idIsRdn)
