@@ -23,7 +23,11 @@ import {
   type SchemaAttribute,
 } from '../../config/schema.js';
 import type { AttributesList, AttributeValue } from '../../lib/ldapActions.js';
-import { badRequest, serverError } from '../../lib/expressFormatedResponses.js';
+import {
+  badRequest,
+  payloadTooLarge,
+  serverError,
+} from '../../lib/expressFormatedResponses.js';
 import {
   AUTHZ_REFUSED,
   HttpError,
@@ -278,11 +282,9 @@ export default class LdapBulkImport extends DmPlugin {
 
     this.upload = multer({
       storage: multer.memoryStorage(),
-      // Without these, busboy keeps `fields` and `parts` at Infinity and
-      // every text part is buffered in memory until the request ends: an
-      // authenticated caller could grow `req.body` past the heap with
-      // thousands of ~1 MiB text parts, before the per-row authorization in
-      // the handler runs. The handler reads one file and three flags.
+      // busboy leaves `fields` and `parts` at Infinity unless set, buffering
+      // every text part in memory until the request ends; bound them. The
+      // handler reads one file and three flags. See the bulk-import page.
       limits: {
         fileSize: maxFileSize,
         files: 1,
@@ -474,8 +476,9 @@ export default class LdapBulkImport extends DmPlugin {
     return (req: Request, res: Response, next: NextFunction): void => {
       single(req, res, (err: unknown) => {
         if (err instanceof multer.MulterError) {
-          const status = err.code === 'LIMIT_FILE_SIZE' ? 413 : 400;
-          res.status(status).json({ error: `Upload rejected: ${err.code}` });
+          const message = `Upload rejected: ${err.code}`;
+          if (err.code === 'LIMIT_FILE_SIZE') payloadTooLarge(res, message);
+          else badRequest(res, message);
           return;
         }
         if (err) return next(err);

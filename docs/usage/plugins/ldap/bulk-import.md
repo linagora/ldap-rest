@@ -100,6 +100,12 @@ Bulk import entries from CSV file.
 | `updateExisting`  | Boolean | No       | `false` | Update entries if they already exist          |
 | `continueOnError` | Boolean | No       | `true`  | Continue processing even if some entries fail |
 
+The upload is bounded: one `file` up to `--bulk-import-max-file-size`, and the
+form's text fields (the flags above) to a small count and size. Without these
+bounds an authenticated caller could exhaust the server's heap with a flood of
+large text parts before the per-row authorization runs. A file over the size
+limit is answered `413`; a field, part or name over its bound, `400`.
+
 **Response (200)**:
 
 ```json

@@ -192,6 +192,24 @@ describe('LDAP Bulk Import Plugin', function () {
       expect(res.status).to.equal(400);
     });
 
+    it('rejects a text field whose value is over the size limit with 400', async function () {
+      const csvContent = 'uid,cn,sn,givenName,mail\n';
+      const res = await request
+        .post('/api/v1/ldap/bulk-import/testusers')
+        .attach('file', Buffer.from(csvContent), 'test.csv')
+        .field('dryRun', 'x'.repeat(2048));
+      expect(res.status).to.equal(400);
+    });
+
+    it('rejects a file over the size limit with 413', async function () {
+      // DM_BULK_IMPORT_MAX_FILE_SIZE is 1 MiB in this suite.
+      const oversized = Buffer.alloc(1048576 + 1, 0x61);
+      const res = await request
+        .post('/api/v1/ldap/bulk-import/testusers')
+        .attach('file', oversized, 'big.csv');
+      expect(res.status).to.equal(413);
+    });
+
     it('should import users from valid CSV file', async function () {
       this.timeout(10000);
 

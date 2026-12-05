@@ -8,8 +8,11 @@
   fields and parts, not only the file size. An authenticated caller could
   otherwise send thousands of ~1 MiB text parts and grow the request body
   past the heap, taking the whole API down, before the per-row authorization
-  ran. A rejected upload answers `400` (or `413` for an oversized file)
-  (GHSA-3gm6-h6rg-w6qx, GHSA-g42p-84vw-x8rc)
+  ran. The documented request (the `file` and the boolean flags) is
+  unaffected; an upload beyond the bounds answers `400`, or `413` for an
+  oversized file
+  ([GHSA-3gm6-h6rg-w6qx](https://github.com/linagora/ldap-rest/security/advisories/GHSA-3gm6-h6rg-w6qx),
+  [GHSA-g42p-84vw-x8rc](https://github.com/linagora/ldap-rest/security/advisories/GHSA-g42p-84vw-x8rc))
 
 ## v2.8.0 (2026-12-03)
 
