@@ -17,6 +17,20 @@ before, it outranked them. For such callers the template (or map entry) now
 wins and the header is ignored. To keep routing a caller by its header, move
 that caller to an explicit `--scim-base-map` entry.
 
+### A roll-back past the back-channel-logout fix re-opens it
+
+**Who is affected:** a deployment loading `core/auth/openidconnect` together
+with `core/bcl`, that rolls back to a release before this one while logout
+marks are still held in the shared store.
+
+A "log out everywhere" now leaves its `sub` mark in place and weighs each
+session's age against it. The earlier releases instead cleared that mark at the
+next login. Roll back, and the old code meets the marks this release wrote and
+clears them again on login, so a logout issued before the roll-back stops
+ending the older sessions it was meant to — the fixed behaviour is lost at
+once. Nothing needs to be done to upgrade; a roll-back, if it is necessary,
+should be weighed against this. No configuration changes.
+
 ## From 2.5.0
 
 ### A console on another origin must be trusted for changes

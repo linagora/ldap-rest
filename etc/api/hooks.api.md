@@ -799,6 +799,7 @@ export interface Hooks {
     onLdapQuotaChange?: (dn: string, mail: string, oldQuota: number, newQuota: number) => MaybePromise<void>;
     // (undocumented)
     scimbulkdone?: VoidHook<[BulkResponse]>;
+    scimbulkoperation?: ChainedHook<[string, string, Request_2?]>;
     scimgroupcreate?: ChainedHook<[ScimGroup, Request_2, string]>;
     // (undocumented)
     scimgroupcreatedone?: VoidHook<[ScimGroup]>;
@@ -898,6 +899,8 @@ export type OidcLogoutToken = OidcSessionClaims;
 
 // @public
 export interface OidcSessionClaims {
+    // (undocumented)
+    iat?: number;
     // (undocumented)
     iss: string;
     // (undocumented)

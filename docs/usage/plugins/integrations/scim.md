@@ -728,6 +728,12 @@ curl -X POST http://localhost:8081/scim/v2/Bulk \
   }'
 ```
 
+A Bulk envelope reaches the server as a single `POST /Bulk` request, but each
+operation it carries is authorized on its own method and path. When
+`authzPerRoute` is loaded, an operation the caller could not make directly
+answers `403` in its slot of the Bulk response while the rest still run — see
+[Route-Level Authorization](../auth/authz-per-route.md#scim-bulk-operations).
+
 ## Error envelope
 
 All errors conform to RFC 7644 §3.12:
@@ -746,7 +752,9 @@ All errors conform to RFC 7644 §3.12:
 Other plugins can observe and transform SCIM operations via the dynamic hooks
 `scimusercreate`, `scimusercreatedone`, `scimuserupdate`, `scimuserupdatedone`,
 `scimuserdelete`, `scimuserdeletedone`, and their `scimgroup*` equivalents, plus
-`scimbulkdone` for Bulk.
+`scimbulkdone` for Bulk. Bulk also raises `scimbulkoperation` before each inner
+operation, with its method and full path; a subscriber that throws refuses that
+operation, which `authzPerRoute` uses to authorize Bulk operations one by one.
 
 `scimgroupcreate` receives the group, the request and the group base. A
 group's RDN value is its `displayName`, unless the hook sets `id` on the group
