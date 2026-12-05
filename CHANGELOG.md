@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Security
+
+- `lsc-plugin`: the LSC connector now sends the whole destination DN, escaped,
+  for update, delete, rename and group-member calls, instead of the bare RDN
+  value. The bare value let a source naming attribute (a `uid` or `cn`) that
+  was itself a DN be re-read by the server as a DN and redirect the call to
+  another entry, since both server routes accept a name or a DN. A
+  multi-valued RDN is now refused rather than resolved on an arbitrary one of
+  its values
+  ([GHSA-72rf-jqhc-qr5x](https://github.com/linagora/ldap-rest/security/advisories/GHSA-72rf-jqhc-qr5x)).
+
 ## v2.8.0 (2026-12-03)
 
 ### Added

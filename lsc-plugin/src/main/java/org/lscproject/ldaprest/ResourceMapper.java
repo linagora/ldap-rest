@@ -104,20 +104,40 @@ public class ResourceMapper {
 
     /**
      * Build the URL-suitable identifier from a LSC main identifier.
-     * For groups/flat resources we want the bare RDN value (so
-     * {@code uid=alice,ou=users,dc=...} → {@code alice}). For
-     * organizations we want the entire DN URL-encoded.
+     *
+     * <p>LSC hands us a full DN. When it is one, we send it whole, escaped per
+     * RFC 4514: ldap-rest parses it escape-aware and holds it to the configured
+     * branch, so both sides read the same entry. Sending the bare RDN value
+     * instead let a naming value that is itself a DN (a {@code uid} of
+     * {@code uid=admin,ou=users,dc=ex}, say) be re-read by the server as a DN
+     * and redirect the call to another entry. A value that is not a DN (a bare
+     * {@code alice}) is sent as-is. For organizations the whole DN was already
+     * sent.</p>
+     *
+     * @throws IllegalArgumentException for a multi-valued RDN, whose naming
+     *         attribute is not its only assertion and so cannot be resolved
+     *         unambiguously
      */
     public String encodeId(String dn) {
         Objects.requireNonNull(dn, "dn");
-        switch (family) {
-            case ORGANIZATIONS:
-                return encode(dn);
-            case GROUPS:
-            case FLAT:
-            default:
-                return encode(rdnValue(dn));
+        if (family == Family.ORGANIZATIONS) {
+            return encode(dn);
         }
+        String trimmed = dn.trim();
+        LdapName name;
+        try {
+            name = new LdapName(trimmed);
+        } catch (InvalidNameException e) {
+            // Not a DN: a bare value LSC passed through, sent as-is.
+            return encode(trimmed);
+        }
+        if (name.isEmpty()) {
+            return encode(trimmed);
+        }
+        if (name.getRdn(name.size() - 1).size() != 1) {
+            throw new IllegalArgumentException("multi-valued RDN not supported: " + trimmed);
+        }
+        return encode(name.toString());
     }
 
     /**
@@ -135,10 +155,12 @@ public class ResourceMapper {
      *     <li>{@code alice} → {@code alice} (bare value passthrough)</li>
      * </ul>
      *
-     * <p>The result is the *logical* identifier value that ldap-rest
-     * expects in path params (the server re-escapes it itself via
-     * {@code escapeDnValue}). Returning the escaped form would
-     * double-escape on the wire.</p>
+     * <p>The result is the unescaped RDN value, not a DN. It must not be used
+     * as an identifier the server could read as a DN: a value that is itself a
+     * DN (a {@code uid} of {@code uid=admin,ou=users,dc=ex}) would then
+     * redirect the call to another entry — use {@link #encodeId(String)},
+     * which sends the whole DN, for that. This is the plain value a route
+     * expects in its body, such as the new {@code cn} of a group rename.</p>
      */
     public static String rdnValue(String dn) {
         Objects.requireNonNull(dn, "dn");
