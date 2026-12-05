@@ -437,4 +437,90 @@ describe('CozyProvision plugin', () => {
       expect(rabbit2.calls).to.have.length(0);
     });
   });
+
+  // Instances are named by the SCIM userName alone and the org domain is
+  // deployment-wide, so under a multi-tenant SCIM base two tenants' users
+  // share one instance name. One tenant's delete must not wipe another
+  // tenant's instance (GHSA-jxmm-wrpx-2fm7).
+  describe('cross-tenant protection', () => {
+    let base: string;
+    let container: string;
+
+    beforeEach(async () => {
+      base = dm.config.ldap_base as string;
+      container = `ou=jxmmtenant,${base}`;
+      await dm.ldap.delete(container).catch(() => undefined);
+      await dm.ldap.add(container, {
+        objectClass: ['top', 'organizationalUnit'],
+        ou: 'jxmmtenant',
+      });
+    });
+
+    afterEach(async () => {
+      for (const dn of [
+        `uid=jdoe,${container}`,
+        `uid=bob,${container}`,
+        `uid=bob,${base}`,
+      ])
+        await dm.ldap.delete(dn).catch(() => undefined);
+      await dm.ldap.delete(container).catch(() => undefined);
+    });
+
+    it('does not destroy the instance when another entry still holds the userName', async () => {
+      // The survivor (another tenant) keeps uid=jdoe; the deleted entry's DN
+      // is gone, as it would be when the hook fires.
+      await dm.ldap.add(`uid=jdoe,${container}`, {
+        objectClass: ['top', 'inetOrgPerson', 'person'],
+        cn: 'jdoe',
+        sn: 'jdoe',
+        uid: 'jdoe',
+      });
+      const scope = nock(COZY_URL)
+        .delete('/instances/jdoe.twake.local')
+        .reply(204);
+
+      const hook = plugin.hooks?.scimuserdeletedone as (
+        id: string,
+        dn: string
+      ) => Promise<void>;
+      await hook('jdoe', `uid=jdoe,${base}`);
+
+      expect(scope.isDone(), 'DELETE must not be sent').to.equal(false);
+      expect(rabbit.calls).to.have.length(0);
+      nock.cleanAll();
+    });
+
+    it('does not claim an instance on 409 when another entry holds the userName', async () => {
+      // self (the entry just created) and another tenant both carry uid=bob
+      await dm.ldap.add(`uid=bob,${base}`, {
+        objectClass: ['top', 'inetOrgPerson', 'person'],
+        cn: 'bob',
+        sn: 'bob',
+        uid: 'bob',
+      });
+      await dm.ldap.add(`uid=bob,${container}`, {
+        objectClass: ['top', 'inetOrgPerson', 'person'],
+        cn: 'bob',
+        sn: 'bob',
+        uid: 'bob',
+      });
+      nock(COZY_URL)
+        .post('/instances')
+        .query(true)
+        .reply(409, { error: 'exists' });
+
+      const user: ScimUser = {
+        schemas: ['urn:ietf:params:scim:schemas:core:2.0:User'],
+        userName: 'bob',
+      };
+      const hook = plugin.hooks?.scimusercreatedone as (
+        u: ScimUser,
+        dn: string
+      ) => Promise<void>;
+      await hook(user, `uid=bob,${base}`);
+
+      expect(rabbit.calls, 'no user.created on foreign 409').to.have.length(0);
+      nock.cleanAll();
+    });
+  });
 });

@@ -974,6 +974,42 @@ export default class LdapOrganizations extends DmPlugin {
       .some(c => entryClasses.includes(c.toLowerCase()));
   }
 
+  /**
+   * Confine an organization write to an actual organization: the entry at
+   * `dn` must exist, sit under `--ldap-top-organization`, and be an
+   * organizational unit.
+   *
+   * Called after the operation is authorized, so the read reveals nothing a
+   * refused caller could not already learn — the authorization layer turns a
+   * denied caller away first, with the same answer whether the entry is there
+   * or not. Without this, a principal granted the organization routes alone
+   * (route-level authorization, no LDAP-level plugin confining the subtree)
+   * could modify, delete or move any entry the directory holds, a user's
+   * `userPassword` included.
+   *
+   * @throws NotFoundError when no organization sits at `dn`
+   * @throws BadRequestError when the entry is not an organizational unit
+   */
+  private async assertStoredOrganization(dn: string): Promise<void> {
+    const top = this.settings.ldap_top_organization;
+    let entry: AttributesList | undefined;
+    try {
+      // As the server: the write was authorized first; this only reads to
+      // confirm the target is an organization, not whether the caller may see it
+      const res = (await this.server.ldap.system.search(
+        { paged: false, scope: 'base', attributes: ['objectClass'] },
+        dn
+      )) as SearchResult;
+      entry = res.searchEntries[0];
+    } catch {
+      entry = undefined;
+    }
+    if (!entry || !top || !isDnInBranch(dn, top))
+      throw new NotFoundError(`Organization ${dn} not found`);
+    if (!this.isOu(entry))
+      throw new BadRequestError(`${dn} is not an organizational unit`);
+  }
+
   async getOrganisationTop(
     req?: Request
   ): Promise<AttributesList | AttributesList[]> {
@@ -1345,13 +1381,15 @@ export default class LdapOrganizations extends DmPlugin {
     changes: ModifyRequest,
     req?: Request
   ): Promise<boolean> {
-    // Before the checks reading the directory, as on a creation
+    // Authorize first, so a refused caller is turned away before the entry
+    // is read, then confine the write to an actual organization.
     await this.server.ldap.authorize('ldapmodifyrequest', [
       dn,
       changes,
       this.opNumber(),
       req,
     ]);
+    await this.assertStoredOrganization(dn);
     await this.validator().validateChanges(changes);
     // Hooks will validate any changes to organization link and path
     return await this.server.ldap.modify(dn, changes, req);
@@ -1449,6 +1487,16 @@ export default class LdapOrganizations extends DmPlugin {
     if (!sourceOrg.searchEntries || sourceOrg.searchEntries.length === 0) {
       throw new NotFoundError(`Source organization ${dn} not found`);
     }
+    // The entry being moved must itself be an organization in the tree, not
+    // an arbitrary entry this route was pointed at. An out-of-tree source
+    // answers like a missing one.
+    const top = this.settings.ldap_top_organization;
+    if (!top || !isDnInBranch(dn, top)) {
+      throw new NotFoundError(`Source organization ${dn} not found`);
+    }
+    if (!this.isOu(sourceOrg.searchEntries[0])) {
+      throw new BadRequestError(`${dn} is not an organizational unit`);
+    }
 
     // Prevent moving to itself or creating circular references
     if (newDn === dn) {
@@ -1481,6 +1529,11 @@ export default class LdapOrganizations extends DmPlugin {
   }
 
   async deleteOrganization(dn: string, req?: Request): Promise<boolean> {
+    // Authorize first, so a refused caller is turned away before the type is
+    // read; `ldap.delete` judges it again, harmlessly. Then confine the
+    // delete to an actual organization.
+    await this.server.ldap.authorize('ldapdeleterequest', [dn, req]);
+    await this.assertStoredOrganization(dn);
     // Hook will check that organization is empty before deletion
     try {
       return await this.server.ldap.delete(dn, req);
