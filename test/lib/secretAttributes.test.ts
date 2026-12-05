@@ -60,6 +60,8 @@ describe('isSecretAttribute', () => {
     // userPassword by numeric OID, the form a client can send when the server
     // has not resolved it to the name.
     expect(isSecretAttribute('{2.16.840.1.113730.3.1.24}')).to.equal(true);
+    // With an attribute option (a subtype): still the same attribute.
+    expect(isSecretAttribute('userPassword;binary')).to.equal(true);
     expect(isSecretAttribute('cn')).to.equal(false);
   });
 });
@@ -86,6 +88,16 @@ describe('maskSecretChanges', () => {
           type: '{2.16.840.1.113730.3.1.24}',
           values: ['s3cret'],
         },
+      },
+    ]);
+    expect(masked[0].modification.values).to.equal('***');
+  });
+
+  it('masks a password carrying an attribute option', () => {
+    const masked = maskSecretChanges([
+      {
+        operation: 'replace',
+        modification: { type: 'userPassword;binary', values: ['s3cret'] },
       },
     ]);
     expect(masked[0].modification.values).to.equal('***');

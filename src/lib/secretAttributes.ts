@@ -33,11 +33,15 @@ export const SECRET_ATTRIBUTES: readonly string[] = [
 
 const SECRET_SET: ReadonlySet<string> = new Set(SECRET_ATTRIBUTES);
 
-// An attribute may be named by an alias or by its numeric OID in braces
-// (`{2.16.840.1.113730.3.1.24}` is userPassword); match on the bare,
-// lower-cased form.
+// An attribute may be named by an alias, by its numeric OID in braces
+// (`{2.16.840.1.113730.3.1.24}` is userPassword), or with options after a
+// semicolon (`userPassword;binary`, `;lang-en`). Match on the bare,
+// lower-cased base type: drop the options, then the braces.
 const canonicalName = (name: string): string =>
-  name.toLowerCase().replace(/^\{(.+)\}$/, '$1');
+  name
+    .toLowerCase()
+    .split(';')[0]
+    .replace(/^\{(.+)\}$/, '$1');
 
 /** Whether an attribute name holds credential material. */
 export function isSecretAttribute(name: string): boolean {
