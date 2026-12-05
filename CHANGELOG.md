@@ -4,6 +4,14 @@
 
 ### Security
 
+- `authzPerBranch` and `authzDynamic`: moving an entry (or an organization
+  subtree) out of a branch now requires `delete` on the source branch, not
+  the `read` the default config grants on every branch. Read on a branch was
+  enough to move its entries into one the caller writes and take them over
+  ([GHSA-xjxg-wxc4-9729](https://github.com/linagora/ldap-rest/security/advisories/GHSA-xjxg-wxc4-9729)).
+  Administrators who relied on read-only source branches for moves must grant
+  `delete` on those branches
+  ([docs](docs/usage/plugins/auth/authz-per-branch.md#example-5-move-operations-authorization)).
 - A write no longer logs its cleartext password. The known credential
   attributes are masked where a write is recorded: the per-entry dump on each
   creation at `--log-level debug`, the entry logged when an add fails, and

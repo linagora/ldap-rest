@@ -6,6 +6,16 @@ decision or a configuration change appear here; see the
 
 ## Unreleased
 
+### Moving an entry out of a branch requires `delete` on that branch
+
+**Who is affected:** a deployment using `core/auth/authzPerBranch`,
+`authzLinid1` or `authzDynamic` whose administrators move or rename an entry
+out of a branch they hold with `read` but not `delete`.
+
+Moving or renaming an entry out of a branch now requires `delete` on the source
+branch, where `read` was enough before. An administrator who could move an
+entry out on `read` alone is answered `403`; grant them `delete` on that branch
+to allow the move again.
 ### The SCIM base header no longer outranks a template or map
 
 **Who is affected:** a deployment setting `--scim-user-base-header` or

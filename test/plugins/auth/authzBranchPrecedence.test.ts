@@ -347,7 +347,9 @@ describe('Branch rule precedence', function () {
           default: { read: false, write: false, delete: false },
           users: {
             [USER]: {
-              [acme]: { read: true, write: false, delete: false },
+              // delete on acme: a relink moves the entry out of it, which now
+              // asks for delete there (GHSA-xjxg-wxc4-9729)
+              [acme]: { read: true, write: false, delete: true },
               [payroll]: { read: true, write: true, delete: false },
             },
           },
@@ -410,7 +412,9 @@ describe('Branch rule precedence', function () {
           default: { read: false, write: false, delete: false },
           users: {
             [USER]: {
-              [acme]: { read: true, write: false, delete: false },
+              // delete on acme: the relink moves the entry out of it
+              // (GHSA-xjxg-wxc4-9729)
+              [acme]: { read: true, write: false, delete: true },
               [payroll]: { read: true, write: true, delete: true },
             },
           },
