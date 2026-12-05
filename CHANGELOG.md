@@ -4,6 +4,12 @@
 
 ### Security
 
+- `core/auth/authzLinid1`: an organization entry can no longer be relinked to
+  another organization by an administrator who does not write the branch it
+  sits in. An unlinked organization was wrongly treated as "in transit" and
+  claimable with write on the destination alone, which allowed a tenant
+  takeover (GHSA-2xqj-m37x-p844)
+  ([transit](docs/usage/plugins/auth/authz-linid1.md#transit-handing-an-entry-over))
 - `core/auth/llng`: a request whose path holds a `.` or `..` segment (in any
   percent-encoded spelling) is refused with `400`. `lemonldap-ng-handler`
   resolved such a segment away before matching the location rules, while
