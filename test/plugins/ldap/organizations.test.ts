@@ -1077,4 +1077,51 @@ describe('LDAP Organizations Plugin', function () {
       });
     });
   });
+
+  // The organization routes take their DN from the client. Without a
+  // confinement they act on any entry, so a route-scoped principal could
+  // delete or move a user or service account, or set its password
+  // (GHSA-j8v9-9cfr-3j8x). Here no authorization plugin is loaded, so the
+  // confinement is the only guard.
+  describe('route DN confinement', () => {
+    let leafDn: string;
+
+    beforeEach(async () => {
+      leafDn = `cn=j8v9guard,${process.env.DM_LDAP_BASE}`;
+      await server.ldap.delete(leafDn).catch(() => undefined);
+      await server.ldap.add(leafDn, {
+        objectClass: ['top', 'organizationalRole'],
+        cn: 'j8v9guard',
+      });
+    });
+
+    afterEach(async () => {
+      await server.ldap.delete(leafDn).catch(() => undefined);
+    });
+
+    const exists = async (): Promise<boolean> => {
+      const res = (await server.ldap.search(
+        { paged: false, scope: 'base' },
+        leafDn
+      )) as { searchEntries: unknown[] };
+      return res.searchEntries.length === 1;
+    };
+
+    it('does not delete an entry that is not an organization', async () => {
+      const res = await request
+        .delete(`/api/v1/ldap/organizations/${encodeURIComponent(leafDn)}`)
+        .set('Accept', 'application/json');
+      expect(res.status).to.equal(404);
+      expect(await exists(), 'entry still present').to.equal(true);
+    });
+
+    it('does not move an entry that is not an organization', async () => {
+      const res = await request
+        .post(`/api/v1/ldap/organizations/${encodeURIComponent(leafDn)}/move`)
+        .set('Accept', 'application/json')
+        .send({ targetOrgDn: DM_LDAP_TOP_ORGANIZATION });
+      expect(res.status).to.equal(404);
+      expect(await exists(), 'entry still present').to.equal(true);
+    });
+  });
 });

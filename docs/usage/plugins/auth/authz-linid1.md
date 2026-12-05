@@ -94,6 +94,11 @@ Without `--authz-transit-branch`, an entry carrying no link is **not** in
 transit: it is judged on its parent branch, like any other entry there, and
 write on a destination organization alone does not claim it.
 
+This covers accounts and groups. An **organization** of the tree carries no
+link of its own, but it is never in transit: it is judged by the branch it
+sits in, so its link, like any other of its attributes, is written only by
+an administrator who writes that branch.
+
 - Every administrator sees the entries in transit, but in a global branch
   (`--authz-global-branch`), which only its holders read.
 - **Claiming** one (`POST /api/v1/ldap/users/:id/move` towards an
