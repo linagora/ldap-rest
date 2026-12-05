@@ -677,6 +677,12 @@ describe('Branch rule precedence', function () {
         await modify(victim, ROOT_ADMIN);
       });
 
+      it('still lets a branch administrator write an ordinary entry of their branch', async () => {
+        // The guard is not blanket: an entry that administers nothing is
+        // judged on the ordinary branch rule, which the attacker holds.
+        await modify(`uid=wcjrplain,${sales}`, ATTACKER);
+      });
+
       it('holds a privileged account whose uid escapes a comma', async () => {
         // The guard reads the entry's identity from its RDN to find its own
         // rules; a `users` key "wcjr,victim" must guard uid=wcjr\,victim. A

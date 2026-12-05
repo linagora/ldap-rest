@@ -590,11 +590,13 @@ export default abstract class AuthzBase extends DmPlugin {
   abstract ruleBranches(user: string): Promise<string[]>;
 
   /**
-   * The branches that name `dn` one of their administrators.
+   * The branches `dn` administers.
    *
    * Taking over an administrator account grants everything it administers,
-   * so it is not an ordinary entry of the branch it is attached to. Empty
-   * for a model that does not name administrators in the directory.
+   * so it is not an ordinary entry of the branch it is attached to. How an
+   * administrator is named is the model's: a directory attribute
+   * (`authzLinid1`) or a key of the configuration (`authzPerBranch`). Empty
+   * for a model that names none.
    *
    * @param _dn the entry about to be written
    * @returns the branches it administers

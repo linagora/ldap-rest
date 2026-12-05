@@ -254,7 +254,7 @@ export default class AuthzPerBranch extends AuthzBase {
         if (perms?.write || perms?.delete) branches.add(branch);
     };
     add(this.groupRules(dn));
-    const attr = getRdn(dn).split('=', 1)[0]?.trim().toLowerCase();
+    const attr = getRdn(dn).split('=', 1)[0].trim().toLowerCase();
     // The RDN value is decoded but not folded: it is matched against a
     // `users` key and resolved to groups the same way a caller's login is,
     // and resolveCaller does not fold. Folding here would miss the entry's
