@@ -244,8 +244,8 @@ export default abstract class AuthzBase extends DmPlugin {
    * source asks for `delete`, not the `read` every administrator may hold by
    * default. Otherwise read on a branch would be enough to move its entries
    * (or a whole subtree) into a branch the caller writes, and take them over
-   * under the destination's rules (GHSA-xjxg-wxc4-9729). A model that means
-   * read to be enough overrides this.
+   * under the destination's rules. A model that means read to be enough
+   * overrides this.
    */
   protected sourcePermission(_branch: string): keyof BranchPermissions {
     return 'delete';

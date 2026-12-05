@@ -664,7 +664,7 @@ export default class AuthzDynamic extends AuthBase {
       // Taking an entry out of its branch removes it from there: ask for
       // delete, not the read a shared branch may grant, or read on a branch
       // would be enough to move its entries into one the caller writes and
-      // take them over (GHSA-xjxg-wxc4-9729).
+      // take them over.
       this.requireBranchPermission(token, getParentDn(oldDn), 'delete');
       this.requireBranchPermission(token, getParentDn(newDn), 'write');
       return [oldDn, newDn, req];
