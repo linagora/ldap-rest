@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Security
+
+- The flat entity and group listing routes no longer serve credential
+  attributes when a client names them (`?attributes=pwdHistory`): previous
+  password hashes, `sambaNTPassword` and the other `SECRET_ATTRIBUTES` are
+  dropped from every projected answer, as the raw API and SCIM already hold
+  ([GHSA-x7jg-66x8-f335](https://github.com/linagora/ldap-rest/security/advisories/GHSA-x7jg-66x8-f335)).
+
 ## v2.8.0 (2026-12-03)
 
 ### Added

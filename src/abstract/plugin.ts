@@ -28,6 +28,7 @@ import {
   type OptionSet,
 } from '../config/options.js';
 import configArgs from '../config/args.js';
+import { SECRET_ATTRIBUTES } from '../lib/secretAttributes.js';
 
 const parsedOptionKeys = new Set(
   configArgs.map(entry => entry[0].replace(/^--?/, '').replace(/-/g, '_'))
@@ -318,7 +319,13 @@ export default abstract class DmPlugin {
       schemas.every((schema, i) => schema === cached.schemas[i])
     )
       return cached.hidden;
-    const hidden = neverReturnAttributes(schemas);
+    // Credential attributes are never served, as the raw API and SCIM
+    // already hold: a listing asked for `pwdHistory` would otherwise hand
+    // out previous password hashes (GHSA-x7jg-66x8-f335).
+    const hidden = new Set([
+      ...neverReturnAttributes(schemas),
+      ...SECRET_ATTRIBUTES,
+    ]);
     this.hiddenFromSchemas = { schemas, hidden };
     return hidden;
   }
