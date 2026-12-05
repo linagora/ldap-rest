@@ -4,6 +4,7 @@
  */
 
 import type { UnitApiClient } from '../api/UnitApiClient.js';
+import { escapeHtml } from '../../shared/utils/dom.js';
 
 export class MoveUnitModal {
   private modal: HTMLElement | null = null;
@@ -22,22 +23,6 @@ export class MoveUnitModal {
     this.api = api;
     this.currentOrgDn = currentOrgDn;
     this.onMove = onMove;
-  }
-
-  /**
-   * Escape HTML special characters to prevent XSS attacks
-   */
-  private static escapeHtml(text: unknown): string {
-    if (text == null) return '';
-    const map: Record<string, string> = {
-      '&': '&amp;',
-      '<': '&lt;',
-      '>': '&gt;',
-      '"': '&quot;',
-      "'": '&#x27;',
-      '/': '&#x2F;',
-    };
-    return String(text).replace(/[&<>"'/]/g, m => map[m]);
   }
 
   async show(): Promise<void> {
@@ -133,7 +118,7 @@ export class MoveUnitModal {
       container.innerHTML = `
         <div class="alert alert-error">
           <span class="material-icons">error</span>
-          <div>Failed to load organizations: ${MoveUnitModal.escapeHtml((error as Error).message)}</div>
+          <div>Failed to load organizations: ${escapeHtml((error as Error).message)}</div>
         </div>
       `;
     }
@@ -151,7 +136,7 @@ export class MoveUnitModal {
       container.innerHTML = `
         <div class="alert alert-error">
           <span class="material-icons">error</span>
-          <div>Error rendering tree: ${MoveUnitModal.escapeHtml((error as Error).message)}</div>
+          <div>Error rendering tree: ${escapeHtml((error as Error).message)}</div>
         </div>
       `;
     }
@@ -178,7 +163,7 @@ export class MoveUnitModal {
     let html = `
       <div
         class="org-node ${isCurrentOrg ? 'org-current' : ''} ${isSelected ? 'org-selected' : ''}"
-        data-org-dn="${MoveUnitModal.escapeHtml(dn)}"
+        data-org-dn="${escapeHtml(dn)}"
         style="
           padding: 0.5rem;
           padding-left: ${indent + 8}px;
@@ -191,14 +176,14 @@ export class MoveUnitModal {
           border-left: 2px solid ${isSelected ? '#2196f3' : 'transparent'};
         "
       >
-        <span class="material-icons tree-toggle" data-dn="${MoveUnitModal.escapeHtml(dn)}" style="cursor: pointer; font-size: 1.2rem;">
+        <span class="material-icons tree-toggle" data-dn="${escapeHtml(dn)}" style="cursor: pointer; font-size: 1.2rem;">
           ${isExpanded ? 'expand_more' : 'chevron_right'}
         </span>
         <span class="material-icons" style="font-size: 1.2rem; color: ${isCurrentOrg ? '#999' : '#2196f3'};">
           ${isCurrentOrg ? 'business' : 'folder'}
         </span>
         <span style="flex: 1; font-weight: ${isSelected ? '600' : '500'};">
-          ${MoveUnitModal.escapeHtml(displayName)}
+          ${escapeHtml(displayName)}
           ${isCurrentOrg ? '<span style="font-size: 0.85rem; color: #666; margin-left: 0.5rem;">(current)</span>' : ''}
         </span>
         ${isSelected ? '<span class="material-icons" style="color: #2196f3;">check_circle</span>' : ''}
@@ -312,7 +297,7 @@ export class MoveUnitModal {
         alertContainer.innerHTML = `
           <div class="alert alert-error" style="margin-bottom: 1rem;">
             <span class="material-icons">error</span>
-            <div>Move failed: ${MoveUnitModal.escapeHtml((error as Error).message)}</div>
+            <div>Move failed: ${escapeHtml((error as Error).message)}</div>
           </div>
         `;
       }
