@@ -466,9 +466,10 @@ export default abstract class LdapFlat extends DmPlugin {
   }
 
   /**
-   * Remove the `neverReturn` attributes from an entry about to be serialised.
-   * LDAP attribute names are case-insensitive and may carry options
-   * (`userPassword;binary`), so both are normalised before comparison.
+   * Remove the `hidden` attributes (`neverReturn` and credential) from an
+   * entry about to be serialised. LDAP attribute names are case-insensitive
+   * and may carry options (`userPassword;binary`), so both are normalised
+   * before comparison.
    *
    * @param entry entry as read from the directory
    * @param hidden the attributes to leave out, when the caller projects many

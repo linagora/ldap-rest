@@ -262,7 +262,8 @@ export default abstract class DmPlugin {
 
   /**
    * Leave out of data about to be sent every attribute a loaded schema marks
-   * `neverReturn`.
+   * `neverReturn`, and every credential attribute, which are hidden whatever
+   * the schema says.
    *
    * A flat entity hides its own attributes, but an organization's subnodes are
    * users, groups, positions…, each described by another plugin's schema: an
@@ -291,10 +292,12 @@ export default abstract class DmPlugin {
 
   /**
    * The attributes the schemas of the loaded plugins mark `neverReturn`,
-   * rebuilt only when one of those schemas is not the one read last time.
+   * together with the credential attributes, rebuilt only when one of those
+   * schemas is not the one read last time.
    *
    * The list of schemas is read on each answer, as a host may register a
-   * plugin after the server started serving.
+   * plugin after the server started serving. The credential attributes are
+   * added whatever the schemas say, so a listing never serves a password.
    *
    * @returns lowercased attribute names
    */
