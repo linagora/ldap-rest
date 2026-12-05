@@ -243,7 +243,9 @@ no group here; point it at the organizations' group branches.
 ## SCIM groups
 
 SCIM groups take the organization's group branch through SCIM's per-request
-group base (`--scim-group-base-header`, `--scim-base-header-root`), the same
+group base (`--scim-group-base-header`, `--scim-base-header-root` — the header
+ranks below a per-tenant map or template, see
+[How the base is resolved](scim.md#how-the-base-is-resolved)), the same
 classes through `--scim-group-object-class`, and the provider's `externalId`
 through `--scim-group-external-id-attribute`. Map SCIM `displayName` to the
 display name attribute in `--scim-group-mapping`: the name is kept there,

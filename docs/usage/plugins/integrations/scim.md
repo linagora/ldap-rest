@@ -561,7 +561,7 @@ identifies the caller. Supported out of the box:
 In the examples below we use `core/auth/token`, but any of the above works the
 same way — the SCIM plugin only reads `req.user`.
 
-### Three modes, evaluated in order
+### How the base is resolved
 
 The plugin resolves `userBase` and `groupBase` on **every request**, in this
 precedence:

@@ -4,6 +4,19 @@ What to check before deploying, newest first. Only releases that need a
 decision or a configuration change appear here; see the
 [CHANGELOG](../../CHANGELOG.md) for everything else.
 
+## From 2.8.0
+
+### The SCIM base header no longer outranks a template or map
+
+**Who is affected:** a deployment setting `--scim-user-base-header` or
+`--scim-group-base-header` together with `--scim-user-base-template`,
+`--scim-group-base-template`, or a templated `"*"` entry in `--scim-base-map`.
+
+The request header now ranks below the per-tenant map, wildcard and template;
+before, it outranked them. For such callers the template (or map entry) now
+wins and the header is ignored. To keep routing a caller by its header, move
+that caller to an explicit `--scim-base-map` entry.
+
 ## From 2.5.0
 
 ### A console on another origin must be trusted for changes
