@@ -10,6 +10,8 @@
 import type { Express, Request, Response, NextFunction } from 'express';
 
 import DmPlugin, { type Role } from '../../abstract/plugin.js';
+import type { Hooks } from '../../hooks.js';
+import { AuthzRefusedError } from '../../lib/errors.js';
 import { forbidden } from '../../lib/expressFormatedResponses.js';
 import {
   assertIdentityMode,
@@ -197,6 +199,48 @@ export default class AuthzPerRoute extends DmPlugin {
       }
     }
     return false;
+  }
+
+  /**
+   * A SCIM Bulk envelope passes the route middleware once, for `POST` on the
+   * bulk path; its inner operations never reach the middleware. Judge each as
+   * its own request so the envelope cannot carry an operation its caller is
+   * not allowed to make directly.
+   */
+  hooks: Hooks = {
+    scimbulkoperation: ([method, path, req]: [string, string, DmRequest?]): [
+      string,
+      string,
+      DmRequest?,
+    ] => {
+      this.authorizeBulkOperation(method, path, req);
+      return [method, path, req];
+    },
+  };
+
+  /**
+   * Throw an `AuthzRefusedError` when the caller's rules do not allow
+   * `method` on `path`. Lets through, untouched, the same populations the
+   * middleware does: a request with no identity, and one vouched for by
+   * authenticators this plugin does not serve.
+   */
+  private authorizeBulkOperation(
+    method: string,
+    path: string,
+    req?: DmRequest
+  ): void {
+    if (!req) return;
+    const { value: user } = identityFor(req, this.config);
+    if (!user) return;
+    if (!servesRequest(req, this.config)) return;
+    const rules = this.rules.get(user);
+    if (rules && this.matches(rules, method, path)) return;
+    this.logger.warn(
+      `authzPerRoute: user '${user}' denied bulk operation ${method} ${path}`
+    );
+    throw new AuthzRefusedError(
+      `authzPerRoute: ${method} ${path} not allowed for this caller`
+    );
   }
 
   /**
