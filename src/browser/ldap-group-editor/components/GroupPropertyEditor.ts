@@ -2,6 +2,7 @@
  * Group Property Editor Component - Edits properties of a selected group
  */
 
+import { escapeHtml } from '../../shared/utils/dom.js';
 import type { GroupApiClient } from '../api/GroupApiClient.js';
 import type {
   Entry,
@@ -250,7 +251,7 @@ export class GroupPropertyEditor {
       if (fieldName === 'member' || fieldName === 'owner') {
         return `
           <div class="form-group" style="margin-bottom: 16px;">
-            <label style="display: block; margin-bottom: 8px; font-weight: 500;">${this.escapeHtml(label)}</label>
+            <label style="display: block; margin-bottom: 8px; font-weight: 500;">${escapeHtml(label)}</label>
             <div style="display: flex; gap: 8px; margin-bottom: 8px;">
               <input type="text" id="${fieldName}-add-input" placeholder="Search DN or email..." style="flex: 1; padding: 8px; border: 1px solid #ddd; border-radius: 4px;" list="${fieldName}-suggestions" />
               <datalist id="${fieldName}-suggestions"></datalist>
@@ -259,7 +260,7 @@ export class GroupPropertyEditor {
                 Add
               </button>
             </div>
-            <textarea name="${this.escapeHtml(fieldName)}" id="${fieldName}-list" style="width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 4px; min-height: 120px; font-family: 'Roboto', sans-serif;" ${required}>${this.escapeHtml(arrayValue)}</textarea>
+            <textarea name="${escapeHtml(fieldName)}" id="${fieldName}-list" style="width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 4px; min-height: 120px; font-family: 'Roboto', sans-serif;" ${required}>${escapeHtml(arrayValue)}</textarea>
             <div style="font-size: 12px; color: #666; margin-top: 4px;">
               One DN per line. Type to search for users, or enter DN/email manually. Select a line and press Delete to remove.
             </div>
@@ -269,8 +270,8 @@ export class GroupPropertyEditor {
 
       return `
         <div class="form-group" style="margin-bottom: 16px;">
-          <label style="display: block; margin-bottom: 8px; font-weight: 500;">${this.escapeHtml(label)}</label>
-          <textarea name="${this.escapeHtml(fieldName)}" style="width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 4px; min-height: 80px; font-family: 'Roboto', sans-serif;" ${required}>${this.escapeHtml(arrayValue)}</textarea>
+          <label style="display: block; margin-bottom: 8px; font-weight: 500;">${escapeHtml(label)}</label>
+          <textarea name="${escapeHtml(fieldName)}" style="width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 4px; min-height: 80px; font-family: 'Roboto', sans-serif;" ${required}>${escapeHtml(arrayValue)}</textarea>
           <div style="font-size: 12px; color: #666; margin-top: 4px;">Enter one value per line</div>
         </div>
       `;
@@ -279,8 +280,8 @@ export class GroupPropertyEditor {
     if (attribute.type === 'number' || attribute.type === 'integer') {
       return `
         <div class="form-group" style="margin-bottom: 16px;">
-          <label style="display: block; margin-bottom: 8px; font-weight: 500;">${this.escapeHtml(label)}</label>
-          <input type="number" name="${this.escapeHtml(fieldName)}" value="${value || ''}" style="width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 4px;" ${required} />
+          <label style="display: block; margin-bottom: 8px; font-weight: 500;">${escapeHtml(label)}</label>
+          <input type="number" name="${escapeHtml(fieldName)}" value="${value || ''}" style="width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 4px;" ${required} />
         </div>
       `;
     }
@@ -289,8 +290,8 @@ export class GroupPropertyEditor {
     const type = fieldName.toLowerCase().includes('mail') ? 'email' : 'text';
     return `
       <div class="form-group" style="margin-bottom: 16px;">
-        <label style="display: block; margin-bottom: 8px; font-weight: 500;">${this.escapeHtml(label)}</label>
-        <input type="${type}" name="${this.escapeHtml(fieldName)}" value="${this.escapeHtml(String(value || ''))}" style="width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 4px;" ${required} />
+        <label style="display: block; margin-bottom: 8px; font-weight: 500;">${escapeHtml(label)}</label>
+        <input type="${type}" name="${escapeHtml(fieldName)}" value="${escapeHtml(String(value || ''))}" style="width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 4px;" ${required} />
       </div>
     `;
   }
@@ -402,7 +403,7 @@ export class GroupPropertyEditor {
             listValues(user.uid)[0] ||
             listValues(user.mail)[0] ||
             user.dn;
-          return `<option value="${this.escapeHtml(user.dn)}">${this.escapeHtml(label)}</option>`;
+          return `<option value="${escapeHtml(user.dn)}">${escapeHtml(label)}</option>`;
         })
         .join('');
     } catch (error) {
@@ -624,18 +625,5 @@ export class GroupPropertyEditor {
       console.error('Failed to delete group:', error);
       alert(`Failed to delete group: ${(error as Error).message}`);
     }
-  }
-
-  private escapeHtml(text: string | null | undefined): string {
-    if (text == null) return '';
-    const map: Record<string, string> = {
-      '&': '&amp;',
-      '<': '&lt;',
-      '>': '&gt;',
-      '"': '&quot;',
-      "'": '&#x27;',
-      '/': '&#x2F;',
-    };
-    return String(text).replace(/[&<>"'/]/g, m => map[m]);
   }
 }

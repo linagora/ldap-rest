@@ -2,6 +2,7 @@
  * Unit Property Editor Component - Edits properties of a selected organizational unit
  */
 
+import { escapeHtml } from '../../shared/utils/dom.js';
 import type { UnitApiClient } from '../api/UnitApiClient.js';
 import type { LdapUnit, SchemaDefinition } from '../types.js';
 import { MoveUnitModal } from './MoveUnitModal.js';
@@ -204,8 +205,8 @@ export class UnitPropertyEditor {
       const arrayValue = listValues(value).join('\n');
       return `
         <div class="form-group" style="margin-bottom: 16px;">
-          <label style="display: block; margin-bottom: 8px; font-weight: 500;">${this.escapeHtml(label)}</label>
-          <textarea name="${this.escapeHtml(fieldName)}" style="width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 4px; min-height: 80px; font-family: 'Roboto', sans-serif;" ${required}>${this.escapeHtml(arrayValue)}</textarea>
+          <label style="display: block; margin-bottom: 8px; font-weight: 500;">${escapeHtml(label)}</label>
+          <textarea name="${escapeHtml(fieldName)}" style="width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 4px; min-height: 80px; font-family: 'Roboto', sans-serif;" ${required}>${escapeHtml(arrayValue)}</textarea>
           <div style="font-size: 12px; color: #666; margin-top: 4px;">Enter one value per line</div>
         </div>
       `;
@@ -214,8 +215,8 @@ export class UnitPropertyEditor {
     if (attribute.type === 'number' || attribute.type === 'integer') {
       return `
         <div class="form-group" style="margin-bottom: 16px;">
-          <label style="display: block; margin-bottom: 8px; font-weight: 500;">${this.escapeHtml(label)}</label>
-          <input type="number" name="${this.escapeHtml(fieldName)}" value="${value || ''}" style="width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 4px;" ${required} />
+          <label style="display: block; margin-bottom: 8px; font-weight: 500;">${escapeHtml(label)}</label>
+          <input type="number" name="${escapeHtml(fieldName)}" value="${value || ''}" style="width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 4px;" ${required} />
         </div>
       `;
     }
@@ -223,8 +224,8 @@ export class UnitPropertyEditor {
     // String field
     return `
       <div class="form-group" style="margin-bottom: 16px;">
-        <label style="display: block; margin-bottom: 8px; font-weight: 500;">${this.escapeHtml(label)}</label>
-        <input type="text" name="${this.escapeHtml(fieldName)}" value="${this.escapeHtml(String(value || ''))}" style="width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 4px;" ${required} />
+        <label style="display: block; margin-bottom: 8px; font-weight: 500;">${escapeHtml(label)}</label>
+        <input type="text" name="${escapeHtml(fieldName)}" value="${escapeHtml(String(value || ''))}" style="width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 4px;" ${required} />
       </div>
     `;
   }
@@ -358,18 +359,5 @@ export class UnitPropertyEditor {
       console.error('Failed to delete unit:', error);
       alert(`Failed to delete unit: ${(error as Error).message}`);
     }
-  }
-
-  private escapeHtml(text: string | null | undefined): string {
-    if (text == null) return '';
-    const map: Record<string, string> = {
-      '&': '&amp;',
-      '<': '&lt;',
-      '>': '&gt;',
-      '"': '&quot;',
-      "'": '&#x27;',
-      '/': '&#x2F;',
-    };
-    return String(text).replace(/[&<>"'/]/g, m => map[m]);
   }
 }

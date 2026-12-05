@@ -3,6 +3,7 @@
  * @author Xavier Guimard
  */
 
+import { escapeHtml } from '../shared/utils/dom.js';
 import type { GroupEditorOptions, Config } from './types.js';
 import { GroupApiClient } from './api/GroupApiClient.js';
 import { GroupTree } from './components/GroupTree.js';
@@ -109,9 +110,9 @@ export class LdapGroupEditor {
               ${groups
                 .map(
                   group => `
-                <div class="group-item" data-dn="${this.escapeHtml(group.dn)}" style="padding: 12px; border: 1px solid #ddd; border-radius: 4px; cursor: pointer; display: flex; align-items: center; gap: 8px;">
+                <div class="group-item" data-dn="${escapeHtml(group.dn)}" style="padding: 12px; border: 1px solid #ddd; border-radius: 4px; cursor: pointer; display: flex; align-items: center; gap: 8px;">
                   <span class="material-icons">group</span>
-                  <span>${this.escapeHtml(group.cn || group.dn)}</span>
+                  <span>${escapeHtml(group.cn || group.dn)}</span>
                 </div>
               `
                 )
@@ -195,19 +196,6 @@ export class LdapGroupEditor {
     );
 
     await modal.show();
-  }
-
-  private escapeHtml(text: string | null | undefined): string {
-    if (text == null) return '';
-    const map: Record<string, string> = {
-      '&': '&amp;',
-      '<': '&lt;',
-      '>': '&gt;',
-      '"': '&quot;',
-      "'": '&#x27;',
-      '/': '&#x2F;',
-    };
-    return String(text).replace(/[&<>"'/]/g, m => map[m]);
   }
 
   private handleError(error: Error): void {

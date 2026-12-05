@@ -5,6 +5,9 @@
  * a text node, or it runs in the administrator's browser on the API origin
  * (GHSA-7fwr-7fcq-6x3q).
  */
+import fs from 'fs';
+import path from 'path';
+
 import { expect } from 'chai';
 
 import { UserList } from '../../src/browser/ldap-user-editor/components/UserList';
@@ -172,7 +175,7 @@ describe('Browser user-editor: stored attributes are escaped', () => {
     assertEscaped(html, 'OUMARK');
   });
 
-  it('UserEditor escapes the user dn (attribute) and name (text) in its header', () => {
+  it('UserEditor escapes the user dn and name (both text nodes) in its header', () => {
     const container = stubEl();
     const editor = new UserEditor(
       container,
@@ -209,5 +212,36 @@ describe('Browser unit-editor: stored attributes are escaped', () => {
     ).renderNode(`ou=${payload('DNMARK')},dc=example,dc=com`, 0);
     assertEscaped(html, 'DNMARK');
     assertEscaped(html, 'OUMARK');
+  });
+});
+
+describe('Browser: a single escapeHtml implementation', () => {
+  // A render test cannot tell a shared call from an identical private copy, so
+  // the deduplication is guarded structurally: shared/utils/dom is the only
+  // place in src/browser that defines escapeHtml.
+  const browserDir = path.join(__dirname, '../../src/browser');
+
+  function tsFiles(dir: string): string[] {
+    return fs.readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) return tsFiles(full);
+      return entry.isFile() && full.endsWith('.ts') ? [full] : [];
+    });
+  }
+
+  // A definition has a typed parameter — escapeHtml(x: …); a call never does.
+  const defines = (file: string): boolean =>
+    /escapeHtml\s*\(\s*\w+\s*:/.test(fs.readFileSync(file, 'utf8'));
+
+  it('defines escapeHtml only in shared/utils/dom', () => {
+    const shared = path.join(browserDir, 'shared/utils/dom.ts');
+    expect(defines(shared), 'shared/utils/dom defines escapeHtml').to.equal(
+      true
+    );
+    const copies = tsFiles(browserDir)
+      .filter(file => file !== shared && defines(file))
+      .map(file => path.relative(browserDir, file));
+    expect(copies, `private escapeHtml copies: ${copies.join(', ')}`).to.be
+      .empty;
   });
 });

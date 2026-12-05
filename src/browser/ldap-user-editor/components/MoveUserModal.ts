@@ -25,9 +25,6 @@ export class MoveUserModal {
     this.onMove = onMove;
   }
 
-  /**
-   * Escape HTML special characters to prevent XSS attacks
-   */
   async show(): Promise<void> {
     // Create modal container
     this.modal = document.createElement('div');
