@@ -435,7 +435,7 @@ async function syncJames() {
     dm.logger.error('Error during synchronization:', err);
     process.exit(1);
   } finally {
-    await dm.ldap.unbind();
+    await dm.ldap.close();
   }
 }
 
