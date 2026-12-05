@@ -180,6 +180,36 @@ describe('LDAP Bulk Import Plugin', function () {
   });
 
   describe('Bulk Import', () => {
+    it('rejects an upload with too many text fields before parsing them', async function () {
+      // multer caps the fields and parts so a caller cannot buffer an
+      // unbounded body in memory (GHSA-3gm6-h6rg-w6qx, GHSA-g42p-84vw-x8rc).
+      const csvContent = 'uid,cn,sn,givenName,mail\n';
+      let req = request
+        .post('/api/v1/ldap/bulk-import/testusers')
+        .attach('file', Buffer.from(csvContent), 'test.csv');
+      for (let i = 0; i < 20; i++) req = req.field(`pad${i}`, 'x');
+      const res = await req;
+      expect(res.status).to.equal(400);
+    });
+
+    it('rejects a text field whose value is over the size limit with 400', async function () {
+      const csvContent = 'uid,cn,sn,givenName,mail\n';
+      const res = await request
+        .post('/api/v1/ldap/bulk-import/testusers')
+        .attach('file', Buffer.from(csvContent), 'test.csv')
+        .field('dryRun', 'x'.repeat(2048));
+      expect(res.status).to.equal(400);
+    });
+
+    it('rejects a file over the size limit with 413', async function () {
+      // DM_BULK_IMPORT_MAX_FILE_SIZE is 1 MiB in this suite.
+      const oversized = Buffer.alloc(1048576 + 1, 0x61);
+      const res = await request
+        .post('/api/v1/ldap/bulk-import/testusers')
+        .attach('file', oversized, 'big.csv');
+      expect(res.status).to.equal(413);
+    });
+
     it('should import users from valid CSV file', async function () {
       this.timeout(10000);
 

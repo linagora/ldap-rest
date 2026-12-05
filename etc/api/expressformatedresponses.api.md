@@ -60,6 +60,9 @@ export const notFound: (res: Response_2, message?: string) => void;
 // @public (undocumented)
 export const ok: (res: Response_2, data?: object) => void;
 
+// @public (undocumented)
+export const payloadTooLarge: (res: Response_2, message?: string) => void;
+
 // @public
 interface Refusal {
     attribute?: string;

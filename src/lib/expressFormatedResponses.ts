@@ -207,6 +207,10 @@ export const notFound = (res: Response, message = 'Not found'): void =>
   _rejectResponse(404, res, message);
 export const conflict = (res: Response, message = 'Conflict'): void =>
   _rejectResponse(409, res, message);
+export const payloadTooLarge = (
+  res: Response,
+  message = 'Payload Too Large'
+): void => _rejectResponse(413, res, message);
 export const uriTooLong = (res: Response, message = 'URI Too Long'): void =>
   _rejectResponse(414, res, message);
 export const tooManyRequests = (

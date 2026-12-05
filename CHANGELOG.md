@@ -10,6 +10,15 @@
   instance an organization `ou` or a user's `dn`) no longer runs as
   script in another administrator's browser
   ([GHSA-7fwr-7fcq-6x3q](https://github.com/linagora/ldap-rest/security/advisories/GHSA-7fwr-7fcq-6x3q))
+- `core/ldap/bulkImport`: the upload now caps the number and size of text
+  fields and parts, not only the file size. An authenticated caller could
+  otherwise send thousands of ~1 MiB text parts and grow the request body
+  past the heap, taking the whole API down, before the per-row authorization
+  ran. The documented request (the `file` and the boolean flags) is
+  unaffected; an upload beyond the bounds answers `400`, or `413` for an
+  oversized file
+  ([GHSA-3gm6-h6rg-w6qx](https://github.com/linagora/ldap-rest/security/advisories/GHSA-3gm6-h6rg-w6qx),
+  [GHSA-g42p-84vw-x8rc](https://github.com/linagora/ldap-rest/security/advisories/GHSA-g42p-84vw-x8rc))
 - `sync-james` no longer lets a `mail` or alias value stored in the directory
   redirect its James WebAdmin calls — made with the operator's global token —
   to another user. A tenant administrator could otherwise embed `/`, `?`, `#`,
