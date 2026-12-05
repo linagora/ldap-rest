@@ -12,6 +12,18 @@
   alone could read, modify, move or delete an arbitrary entry, including an
   administrator account
   ([GHSA-j8v9-9cfr-3j8x](https://github.com/linagora/ldap-rest/security/advisories/GHSA-j8v9-9cfr-3j8x))
+- `core/auth/authzLinid1`: an organization entry can no longer be relinked to
+  another organization by an administrator who does not write the branch it
+  sits in. An unlinked organization was wrongly treated as "in transit" and
+  claimable with write on the destination alone, which allowed a tenant
+  takeover (GHSA-2xqj-m37x-p844)
+  ([transit](docs/usage/plugins/auth/authz-linid1.md#transit-handing-an-entry-over))
+- `core/auth/llng`: a request whose path holds a `.` or `..` segment (in any
+  percent-encoded spelling) is refused with `400`. `lemonldap-ng-handler`
+  resolved such a segment away before matching the location rules, while
+  Express kept it as a route parameter, so a route a rule refused could run
+  under a parent rule (GHSA-9fh2-4jcw-gm6h)
+  ([location rules](docs/usage/plugins/auth/llng.md#location-rules-and-letter-case))
 
 ## v2.8.0 (2026-12-03)
 
