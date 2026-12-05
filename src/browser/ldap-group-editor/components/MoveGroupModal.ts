@@ -2,6 +2,7 @@
  * Move Group Modal Component - Modal for selecting target organization when moving a group
  */
 
+import { escapeHtml } from '../../shared/utils/dom.js';
 import type { GroupApiClient } from '../api/GroupApiClient.js';
 import type { Entry } from '../types.js';
 
@@ -144,12 +145,12 @@ export class MoveGroupModal {
     const nodeStyle = `padding-left: ${indent}px; padding: 8px 8px 8px ${indent}px; cursor: ${isCurrent ? 'not-allowed' : 'pointer'}; display: flex; align-items: center; gap: 4px; ${isCurrent ? 'opacity: 0.5; background: #f5f5f5;' : isSelected ? 'background: #e3f2fd;' : ''}`;
 
     let html = `
-      <div class="${nodeClass}" style="${nodeStyle}" data-dn="${this.escapeHtml(dn)}" data-is-current="${isCurrent}">
-        <span class="material-icons tree-node-toggle" data-dn="${this.escapeHtml(dn)}" style="font-size: 18px; cursor: pointer;">
+      <div class="${nodeClass}" style="${nodeStyle}" data-dn="${escapeHtml(dn)}" data-is-current="${isCurrent}">
+        <span class="material-icons tree-node-toggle" data-dn="${escapeHtml(dn)}" style="font-size: 18px; cursor: pointer;">
           ${isExpanded ? 'expand_more' : 'chevron_right'}
         </span>
         <span class="material-icons" style="font-size: 18px;">business</span>
-        <span class="tree-node-label" data-dn="${this.escapeHtml(dn)}">${this.escapeHtml(displayName)}</span>
+        <span class="tree-node-label" data-dn="${escapeHtml(dn)}">${escapeHtml(displayName)}</span>
         ${isCurrent ? '<span style="font-size: 12px; color: #666; margin-left: 8px;">(current)</span>' : ''}
       </div>
     `;
@@ -255,18 +256,5 @@ export class MoveGroupModal {
       document.body.removeChild(this.modal);
       this.modal = null;
     }
-  }
-
-  private escapeHtml(text: string | null | undefined): string {
-    if (text == null) return '';
-    const map: Record<string, string> = {
-      '&': '&amp;',
-      '<': '&lt;',
-      '>': '&gt;',
-      '"': '&quot;',
-      "'": '&#x27;',
-      '/': '&#x2F;',
-    };
-    return String(text).replace(/[&<>"'/]/g, m => map[m]);
   }
 }

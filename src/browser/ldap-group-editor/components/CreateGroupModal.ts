@@ -2,6 +2,7 @@
  * Create Group Modal Component - Modal for creating a new group
  */
 
+import { escapeHtml } from '../../shared/utils/dom.js';
 import type { GroupApiClient } from '../api/GroupApiClient.js';
 import type { Config } from '../types.js';
 
@@ -86,7 +87,7 @@ export class CreateGroupModal {
 
         <div style="padding: 12px; background: #f5f5f5; border-radius: 4px;">
           <p style="margin: 0 0 8px 0; font-size: 14px; color: #666;">Organization:</p>
-          <p style="margin: 0; font-weight: 500;">${this.escapeHtml(orgPath || this.orgDn)}</p>
+          <p style="margin: 0; font-weight: 500;">${escapeHtml(orgPath || this.orgDn)}</p>
         </div>
 
         <div id="error-message" style="display: none; padding: 12px; background: #ffebee; border-radius: 4px; color: #c62828;"></div>
@@ -224,18 +225,5 @@ export class CreateGroupModal {
       document.body.removeChild(this.modal);
       this.modal = null;
     }
-  }
-
-  private escapeHtml(text: string | null | undefined): string {
-    if (text == null) return '';
-    const map: Record<string, string> = {
-      '&': '&amp;',
-      '<': '&lt;',
-      '>': '&gt;',
-      '"': '&quot;',
-      "'": '&#x27;',
-      '/': '&#x2F;',
-    };
-    return String(text).replace(/[&<>"'/]/g, m => map[m]);
   }
 }

@@ -5,6 +5,9 @@
  * a text node, or it runs in the administrator's browser on the API origin
  * (GHSA-7fwr-7fcq-6x3q).
  */
+import fs from 'fs';
+import path from 'path';
+
 import { expect } from 'chai';
 
 import { UserList } from '../../src/browser/ldap-user-editor/components/UserList';
@@ -172,7 +175,7 @@ describe('Browser user-editor: stored attributes are escaped', () => {
     assertEscaped(html, 'OUMARK');
   });
 
-  it('UserEditor escapes the user dn (attribute) and name (text) in its header', () => {
+  it('UserEditor escapes the user dn and name (both text nodes) in its header', () => {
     const container = stubEl();
     const editor = new UserEditor(
       container,
@@ -209,5 +212,60 @@ describe('Browser unit-editor: stored attributes are escaped', () => {
     ).renderNode(`ou=${payload('DNMARK')},dc=example,dc=com`, 0);
     assertEscaped(html, 'DNMARK');
     assertEscaped(html, 'OUMARK');
+  });
+});
+
+describe('Browser: a single escapeHtml implementation', () => {
+  // The escaping helper must have one definition. A render test cannot tell a
+  // shared call from an identical copy, so guard it structurally: every file
+  // under src/browser that mentions escapeHtml imports it from shared/utils/dom
+  // and none declares its own. Checked by the import, not by the shape of a
+  // definition, so a copy in any spelling is caught. Verified non-vacuous: on
+  // the tree before the dedup this lists every private copy.
+  const browserDir = path.join(__dirname, '../../src/browser');
+  const shared = path.resolve(browserDir, 'shared/utils/dom.ts');
+
+  function tsFiles(dir: string): string[] {
+    return fs.readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) return tsFiles(full);
+      return entry.isFile() && full.endsWith('.ts') ? [full] : [];
+    });
+  }
+
+  // Imports { escapeHtml } (any alias) from a specifier resolving to the shared
+  // module — the specifier is relative and its depth varies, so resolve it.
+  function importsShared(src: string, file: string): boolean {
+    return [...src.matchAll(/import\s*\{([^}]*)\}\s*from\s*'([^']+)'/g)].some(
+      ([, names, spec]) =>
+        /(^|,)\s*escapeHtml\s*(,|$)/.test(
+          names.replace(/\s+/g, ' ').replace(/ as \w+/g, '')
+        ) &&
+        path.resolve(path.dirname(file), spec.replace(/\.js$/, '.ts')) ===
+          shared
+    );
+  }
+
+  function declaresOwn(src: string): boolean {
+    return /^\s*(export\s+)?(async\s+)?(function|const|let|var|class)\s+escapeHtml\b/m.test(
+      src
+    );
+  }
+
+  it('is imported from shared/utils/dom everywhere, and defined nowhere else', () => {
+    expect(fs.readFileSync(shared, 'utf8')).to.match(
+      /export\s+function\s+escapeHtml\b/
+    );
+    const problems: string[] = [];
+    for (const file of tsFiles(browserDir)) {
+      if (path.resolve(file) === shared) continue;
+      const src = fs.readFileSync(file, 'utf8');
+      if (!/\bescapeHtml\b/.test(src)) continue;
+      const rel = path.relative(browserDir, file);
+      if (!importsShared(src, file))
+        problems.push(`does not import it: ${rel}`);
+      if (declaresOwn(src)) problems.push(`declares its own: ${rel}`);
+    }
+    expect(problems, problems.join('; ')).to.be.empty;
   });
 });

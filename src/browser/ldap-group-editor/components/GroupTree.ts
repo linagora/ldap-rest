@@ -2,6 +2,8 @@
  * Group Tree Component - Shows organizations tree (same as UserTree)
  */
 
+import { escapeHtml } from '../../shared/utils/dom.js';
+
 export class GroupTree {
   private container: HTMLElement;
   private apiBaseUrl: string;
@@ -88,11 +90,11 @@ export class GroupTree {
 
     let html = `
       <div class="tree-node ${isSelected ? 'active' : ''}" style="padding-left: ${indent}px; padding: 8px 8px 8px ${indent}px; cursor: pointer; display: flex; align-items: center; gap: 4px;">
-        <span class="material-icons tree-node-toggle" data-dn="${this.escapeHtml(dn)}" style="font-size: 18px; cursor: pointer;">
+        <span class="material-icons tree-node-toggle" data-dn="${escapeHtml(dn)}" style="font-size: 18px; cursor: pointer;">
           ${isExpanded ? 'expand_more' : 'chevron_right'}
         </span>
         <span class="material-icons" style="font-size: 18px;">business</span>
-        <span class="tree-node-label" data-dn="${this.escapeHtml(dn)}">${this.escapeHtml(displayName)}</span>
+        <span class="tree-node-label" data-dn="${escapeHtml(dn)}">${escapeHtml(displayName)}</span>
       </div>
     `;
 
@@ -156,18 +158,5 @@ export class GroupTree {
         this.renderTree();
       });
     });
-  }
-
-  private escapeHtml(text: string | null | undefined): string {
-    if (text == null) return '';
-    const map: Record<string, string> = {
-      '&': '&amp;',
-      '<': '&lt;',
-      '>': '&gt;',
-      '"': '&quot;',
-      "'": '&#x27;',
-      '/': '&#x2F;',
-    };
-    return String(text).replace(/[&<>"'/]/g, m => map[m]);
   }
 }
