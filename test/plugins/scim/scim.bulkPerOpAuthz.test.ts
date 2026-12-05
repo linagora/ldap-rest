@@ -133,4 +133,25 @@ describe('SCIM Bulk per-operation route authorization (integration)', function (
     // And the entry it targeted is still there.
     expect(await exists(`uid=${VICTIM},${userBase}`)).to.equal(true);
   });
+
+  it('refuses an inner path with extra segments instead of acting on its id alone', async () => {
+    // A path deeper than `/Users/:id` is dispatched on its second segment
+    // while the rest is dropped, so the route check would be shown a path
+    // other than the one that ran. Such a path is refused outright, as a
+    // direct request to it would be, and nothing is deleted.
+    const res = await supertest(server.app)
+      .post('/scim/v2/Bulk')
+      .set('Authorization', 'Bearer tok-prov')
+      .set('Content-Type', 'application/scim+json')
+      .send({
+        schemas: ['urn:ietf:params:scim:api:messages:2.0:BulkRequest'],
+        Operations: [
+          { method: 'DELETE', path: `/Users/../../Users/${VICTIM}` },
+        ],
+      });
+
+    expect(res.status).to.equal(200);
+    expect(res.body.Operations[0].status).to.equal('400');
+    expect(await exists(`uid=${VICTIM},${userBase}`)).to.equal(true);
+  });
 });

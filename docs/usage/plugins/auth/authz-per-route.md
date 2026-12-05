@@ -152,8 +152,9 @@ for example a `DELETE /Users/<id>` while holding no delete rule.
 `authzPerRoute` closes this: the SCIM plugin announces each inner operation and
 `authzPerRoute` judges it against the caller's rules exactly as it would a direct
 request. An operation the rules refuse answers `403` in that operation's slot of
-the Bulk response; the others still run. Write a rule for each method and path a
-caller may reach through Bulk, as you would for direct requests:
+the Bulk response; the others still run. A caller's rules therefore have to
+cover each method and path it is to reach through Bulk, exactly as for direct
+requests — an operation no rule matches is already refused:
 
 ```bash
 # prov may create users and post bulk envelopes, but cannot delete a user —

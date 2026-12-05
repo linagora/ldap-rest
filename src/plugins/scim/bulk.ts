@@ -132,7 +132,16 @@ export class ScimBulk {
       const pathParts = op.path.replace(/^\//, '').split('/');
       const resource = pathParts[0];
       const maybeId = pathParts[1];
-      if (resource !== 'Users' && resource !== 'Groups') {
+      // A single-resource path is `/Users`, `/Users/:id`, `/Groups` or
+      // `/Groups/:id` — nothing deeper. A path with further segments is
+      // dispatched on its id alone while the rest is dropped, so the operation
+      // the route check is shown would not be the one that ran: refuse it, as
+      // a direct request to such a path is refused.
+      if (
+        (resource !== 'Users' && resource !== 'Groups') ||
+        pathParts.length > 2 ||
+        (pathParts.length === 2 && !maybeId)
+      ) {
         throw scimInvalidValue(`Unsupported bulk path '${op.path}'`);
       }
       const isUser = resource === 'Users';
