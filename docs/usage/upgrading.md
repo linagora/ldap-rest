@@ -4,7 +4,7 @@ What to check before deploying, newest first. Only releases that need a
 decision or a configuration change appear here; see the
 [CHANGELOG](../../CHANGELOG.md) for everything else.
 
-## From 2.8.0
+## Unreleased
 
 ### The SCIM base header no longer outranks a template or map
 
