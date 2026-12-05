@@ -103,7 +103,9 @@ A password longer than 256 characters, or holding a control character (a NUL
 byte, a newline…), is refused too: nobody can type it at a login prompt. The
 endpoint applies no minimum length or complexity rule of its own. These rules
 belong to this endpoint: a password written as an attribute, through
-`PUT /api/v1/ldap/{pluralName}/{id}` or a creation, is not checked.
+`PUT /api/v1/ldap/{pluralName}/{id}` or a creation, is not checked. Either way
+the server keeps the value out of its logs: credential attributes are masked in
+every line that records a write, refused writes included.
 
 `forceChange` (a boolean, true by default) also writes the `passwordReset`-role attribute
 so the directory asks for a new password at next login. For a boolean

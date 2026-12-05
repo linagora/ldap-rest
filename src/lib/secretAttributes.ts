@@ -26,9 +26,23 @@ export const SECRET_ATTRIBUTES: readonly string[] = [
   'mslaps-encryptedpassword',
   'mslaps-encrypteddsrmpassword',
   'msds-managedpassword',
+  // userPassword by its numeric OID, the form a client can send instead of
+  // the name when the server has not resolved it to one.
+  '2.16.840.1.113730.3.1.24',
 ];
 
 const SECRET_SET: ReadonlySet<string> = new Set(SECRET_ATTRIBUTES);
+
+// An attribute may be named by an alias or by its numeric OID in braces
+// (`{2.16.840.1.113730.3.1.24}` is userPassword); match on the bare,
+// lower-cased form.
+const canonicalName = (name: string): string =>
+  name.toLowerCase().replace(/^\{(.+)\}$/, '$1');
+
+/** Whether an attribute name holds credential material. */
+export function isSecretAttribute(name: string): boolean {
+  return SECRET_SET.has(canonicalName(name));
+}
 
 /**
  * A shallow copy of an entry with every credential-bearing attribute (matched
@@ -40,6 +54,29 @@ export function maskSecretAttributes(
 ): Record<string, unknown> {
   const masked: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(entry))
-    masked[key] = SECRET_SET.has(key.toLowerCase()) ? '***' : value;
+    masked[key] = isSecretAttribute(key) ? '***' : value;
   return masked;
+}
+
+/**
+ * A loggable view of an LDAP modification list, each credential-bearing
+ * change's values replaced by a mask, so a refused modify can be logged
+ * without writing a password. The same guard as {@link maskSecretAttributes},
+ * for the other write path.
+ */
+export function maskSecretChanges(
+  changes: readonly {
+    operation: string;
+    modification: { type: string; values?: unknown };
+  }[]
+): { operation: string; modification: { type: string; values: unknown } }[] {
+  return changes.map(({ operation, modification }) => ({
+    operation,
+    modification: {
+      type: modification.type,
+      values: isSecretAttribute(modification.type)
+        ? '***'
+        : modification.values,
+    },
+  }));
 }

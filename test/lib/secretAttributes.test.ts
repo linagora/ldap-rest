@@ -7,7 +7,9 @@ import { expect } from 'chai';
 
 import {
   SECRET_ATTRIBUTES,
+  isSecretAttribute,
   maskSecretAttributes,
+  maskSecretChanges,
 } from '../../src/lib/secretAttributes';
 
 describe('maskSecretAttributes', () => {
@@ -48,5 +50,44 @@ describe('maskSecretAttributes', () => {
       maskSecretAttributes({ uid: 'jdoe', userPassword: 'cleartext-secret' })
     );
     expect(json).to.not.include('cleartext-secret');
+  });
+});
+
+describe('isSecretAttribute', () => {
+  it('matches a name case-insensitively and by its braced OID', () => {
+    expect(isSecretAttribute('userPassword')).to.equal(true);
+    expect(isSecretAttribute('USERPASSWORD')).to.equal(true);
+    // userPassword by numeric OID, the form a client can send when the server
+    // has not resolved it to the name.
+    expect(isSecretAttribute('{2.16.840.1.113730.3.1.24}')).to.equal(true);
+    expect(isSecretAttribute('cn')).to.equal(false);
+  });
+});
+
+describe('maskSecretChanges', () => {
+  it('masks the values of a credential change and leaves the others', () => {
+    const masked = maskSecretChanges([
+      {
+        operation: 'replace',
+        modification: { type: 'userPassword', values: ['cleartext-secret'] },
+      },
+      { operation: 'replace', modification: { type: 'cn', values: ['Jane'] } },
+    ]);
+    expect(masked[0].modification.values).to.equal('***');
+    expect(masked[1].modification.values).to.deep.equal(['Jane']);
+    expect(JSON.stringify(masked)).to.not.include('cleartext-secret');
+  });
+
+  it('masks a password named by its braced OID', () => {
+    const masked = maskSecretChanges([
+      {
+        operation: 'replace',
+        modification: {
+          type: '{2.16.840.1.113730.3.1.24}',
+          values: ['s3cret'],
+        },
+      },
+    ]);
+    expect(masked[0].modification.values).to.equal('***');
   });
 });

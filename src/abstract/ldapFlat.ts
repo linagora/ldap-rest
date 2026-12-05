@@ -1550,10 +1550,13 @@ export default abstract class LdapFlat extends DmPlugin {
       // already used" into an opaque 500. A refusal is also an ordinary
       // outcome, not an incident, so it is not logged as one.
       const refusal = err instanceof HttpError && err.statusCode < 500;
+      // The error is logged as its message, not the object: a directory error
+      // carries response controls and a stack, and the mask only covers what
+      // the entry key holds. `loggable` is the masked entry from above, reused.
       this.logger[refusal ? 'debug' : 'error']('LDAP add failed:', {
         dn,
-        entry: JSON.stringify(maskSecretAttributes(entry), null, 2),
-        error: err,
+        entry: JSON.stringify(loggable, null, 2),
+        error: err instanceof Error ? err.message : String(err),
       });
       // `ldapActions.add` already turned entryAlreadyExists into a
       // `ConflictError`, for every creation route at once, so a duplicate

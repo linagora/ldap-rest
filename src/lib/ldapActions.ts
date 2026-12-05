@@ -34,6 +34,7 @@ import LdapPool from './ldap/pool.js';
 import SearchCache, { digestKey, membersNamed } from './ldap/searchCache.js';
 import DirectorySchema from './ldap/schema.js';
 import CallerView from './ldap/callerView.js';
+import { maskSecretChanges } from './secretAttributes.js';
 import { BadRequestError, ConflictError, NotFoundError } from './errors.js';
 import {
   extractLdapCode,
@@ -1149,8 +1150,10 @@ class ldapActions {
         );
         return true;
       } catch (error) {
+        // Credential values are masked: a refused change carries the password
+        // the client sent, and the logs have wider access than the directory.
         this.logger.warn(
-          `Changes that failed: ${dn}, ${JSON.stringify(ldapChanges)}`
+          `Changes that failed: ${dn}, ${JSON.stringify(maskSecretChanges(ldapChanges))}`
         );
         throw ldapModifyError(dn, error);
       }

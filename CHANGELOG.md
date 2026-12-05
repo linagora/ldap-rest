@@ -4,11 +4,12 @@
 
 ### Security
 
-- Flat-entity creation no longer logs the submitted entry with its
-  cleartext password. Credential attributes are masked in the `add` log
-  lines, so a new account's initial password stays out of the logs — both
-  the per-entry dump written on every creation at `--log-level debug` and
-  the entry logged when a server-side add fails
+- A write no longer logs its cleartext password. Credential attributes are
+  masked in every line that records a write: the per-entry dump on each
+  creation at `--log-level debug`, the entry logged when an add fails, and
+  the changes logged when a modify (`PUT`, a password reset, an organization
+  or Twake update) is refused. A failed add logs the error's message, not the
+  error object with its stack and the directory's own fields
   ([GHSA-6wcq-3p3f-jq5r](https://github.com/linagora/ldap-rest/security/advisories/GHSA-6wcq-3p3f-jq5r)).
 
 ## v2.8.0 (2026-12-03)
