@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Security
+
+- SCIM: a base supplied through `--scim-user-base-header` /
+  `--scim-group-base-header` no longer overrides the per-tenant map, wildcard
+  or template. The header is now ranked below them, so it only replaces the
+  static/fallback base and a tenant can no longer point it at another
+  tenant's branch under the shared root. The header remains intended for a
+  single trusted caller; its mode and precedence are now documented
+  ([GHSA-gpg9-qp2f-6gf3](https://github.com/linagora/ldap-rest/security/advisories/GHSA-gpg9-qp2f-6gf3))
+
 ## v2.8.0 (2026-12-03)
 
 ### Added

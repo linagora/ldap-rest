@@ -139,8 +139,25 @@ export class BaseResolver {
       if (kind === 'user' && entry.userBase) return entry.userBase;
       if (kind === 'group' && entry.groupBase) return entry.groupBase;
     }
-    // 2. Request header — only when an explicit root is configured, the value
-    //    is at/under it, and it carries no control characters.
+    // 2. Wildcard map entry
+    if (this.map && this.map['*']) {
+      const entry = this.map['*'];
+      if (kind === 'user' && entry.userBase)
+        return this.applyTemplate(entry.userBase, user);
+      if (kind === 'group' && entry.groupBase)
+        return this.applyTemplate(entry.groupBase, user);
+    }
+    // 3. Template
+    const template = kind === 'user' ? this.userTemplate : this.groupTemplate;
+    if (template) return this.applyTemplate(template, user);
+    // 4. Request header. Ranked below the per-tenant map, wildcard and
+    //    template, so it can only replace the static/fallback base, never
+    //    pull a caller out of its own subtree. The header is read from
+    //    whoever calls and nothing establishes that this caller may choose
+    //    its base (CWE-639); it was built for a single trusted B2B token
+    //    with no template, so it must not outrank the per-tenant modes.
+    //    Honoured only when an explicit root is configured, the value is
+    //    at/under it, and it carries no control characters.
     const headerName =
       kind === 'user' ? this.userBaseHeader : this.groupBaseHeader;
     if (headerName && this.headerRoot) {
@@ -159,18 +176,7 @@ export class BaseResolver {
       }
       // No root, outside the root, or unsafe value: ignore, fall through.
     }
-    // 3. Wildcard map entry
-    if (this.map && this.map['*']) {
-      const entry = this.map['*'];
-      if (kind === 'user' && entry.userBase)
-        return this.applyTemplate(entry.userBase, user);
-      if (kind === 'group' && entry.groupBase)
-        return this.applyTemplate(entry.groupBase, user);
-    }
-    // 3. Template
-    const template = kind === 'user' ? this.userTemplate : this.groupTemplate;
-    if (template) return this.applyTemplate(template, user);
-    // 4. Static / 5. Fallback
+    // 5. Static / 6. Fallback
     return kind === 'user' ? this.defaultUserBase : this.defaultGroupBase;
   }
 
