@@ -11,6 +11,7 @@ import {
   maskSecretAttributes,
   maskSecretChanges,
   redactSecretValues,
+  registerSecretAttributes,
   secretValuesOf,
   secretValuesOfChanges,
 } from '../../src/lib/secretAttributes';
@@ -127,6 +128,22 @@ describe('secretValuesOf / secretValuesOfChanges', () => {
         { modification: { type: 'cn', values: ['Jane'] } },
       ])
     ).to.deep.equal(['p1']);
+  });
+});
+
+describe('registerSecretAttributes', () => {
+  it('extends the mask to a registered deployment attribute', () => {
+    expect(isSecretAttribute('customCredAttr')).to.equal(false);
+    registerSecretAttributes(['customCredAttr']);
+    expect(isSecretAttribute('customCredAttr')).to.equal(true);
+    expect(isSecretAttribute('customCredAttr;binary')).to.equal(true);
+    const masked = maskSecretChanges([
+      {
+        operation: 'replace',
+        modification: { type: 'customCredAttr', values: ['x'] },
+      },
+    ]);
+    expect(masked[0].modification.values).to.equal('***');
   });
 });
 

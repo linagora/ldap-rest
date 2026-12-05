@@ -45,9 +45,22 @@ const canonicalName = (name: string): string =>
     .trim()
     .replace(/^\{(.+)\}$/, '$1');
 
+// Names registered at runtime, beyond the built-in list: a plugin that knows
+// an attribute holds a secret the standard spellings do not name (a SCIM
+// `writeOnly` mapping to a deployment's own attribute, say) adds it here so the
+// log mask covers it too. Append-only and canonicalised; a mask only ever
+// grows, so order of plugin loading does not matter and a stale name is harmless.
+const registeredSecrets = new Set<string>();
+
+/** Treat these attribute names as credential material, besides the built-in list. */
+export function registerSecretAttributes(names: Iterable<string>): void {
+  for (const name of names) registeredSecrets.add(canonicalName(name));
+}
+
 /** Whether an attribute name holds credential material. */
 export function isSecretAttribute(name: string): boolean {
-  return SECRET_SET.has(canonicalName(name));
+  const canonical = canonicalName(name);
+  return SECRET_SET.has(canonical) || registeredSecrets.has(canonical);
 }
 
 /**
