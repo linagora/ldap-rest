@@ -4,6 +4,17 @@
 
 ### Security
 
+- A write no longer logs its cleartext password. The known credential
+  attributes are masked where a write is recorded: the per-entry dump on each
+  creation at `--log-level debug`, the entry logged when an add fails, and
+  the changes logged when a modify (`PUT`, a password reset, an organization
+  or Twake update) is refused. A failed add logs the error's message, not the
+  error object with its stack and the directory's own fields, and a submitted
+  credential a directory echoes in its diagnostic is masked out of the error
+  before it is logged or returned. A SCIM mapping's `writeOnly` attributes are
+  added to this mask, so a credential a deployment holds under its own
+  attribute name is kept out of the logs, not only out of the API responses
+  ([GHSA-6wcq-3p3f-jq5r](https://github.com/linagora/ldap-rest/security/advisories/GHSA-6wcq-3p3f-jq5r)).
 - SCIM: a base supplied through `--scim-user-base-header` /
   `--scim-group-base-header` no longer overrides the per-tenant map, wildcard
   or template. The header is now ranked below them, so it only replaces the

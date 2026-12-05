@@ -858,6 +858,8 @@ The system will:
 
 The `notice` level is ideal for production as it shows web access logs without flooding with general info messages.
 
+Credential attributes (passwords and the like) are masked in the log lines that would otherwise carry a submitted entry, so raising the level to `debug` does not write them out.
+
 ## Logger _(`--logger`)_
 
 | Logger    | Output                                                                                               |

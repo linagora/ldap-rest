@@ -65,7 +65,10 @@ import {
 import { extractLdapCode } from '../lib/ldapCodes.js';
 import type { FlatHookBus } from '../lib/hookBus.js';
 import { loadSchemaFile } from '../lib/schemaFile.js';
-import { SECRET_ATTRIBUTES } from '../lib/secretAttributes.js';
+import {
+  SECRET_ATTRIBUTES,
+  maskSecretAttributes,
+} from '../lib/secretAttributes.js';
 
 import DmPlugin, { defineRoute } from './plugin.js';
 
@@ -1533,17 +1536,14 @@ export default abstract class LdapFlat extends DmPlugin {
 
     [dn, entry] = await this.ownHooks.chain('add', [dn, entry]);
 
-    // Debug log entry before sending to LDAP
+    // The password and other credential material are masked before any log
+    // line: an entry carries them as the client sent them, and the logs
+    // have wider access than the directory.
+    const loggable = maskSecretAttributes(entry);
     this.logger.debug('Adding LDAP entry:', {
       dn,
-      entry: JSON.stringify(entry, null, 2),
+      entry: JSON.stringify(loggable, null, 2),
     });
-
-    // Log each attribute to see exact values
-    this.logger.debug('Entry attributes breakdown:');
-    for (const [key, value] of Object.entries(entry)) {
-      this.logger.debug(`  ${key}: ${typeof value} = ${JSON.stringify(value)}`);
-    }
 
     let res;
     try {
@@ -1554,10 +1554,13 @@ export default abstract class LdapFlat extends DmPlugin {
       // already used" into an opaque 500. A refusal is also an ordinary
       // outcome, not an incident, so it is not logged as one.
       const refusal = err instanceof HttpError && err.statusCode < 500;
+      // The error is logged as its message, not the object: a directory error
+      // carries response controls and a stack, and the mask only covers what
+      // the entry key holds. `loggable` is the masked entry from above, reused.
       this.logger[refusal ? 'debug' : 'error']('LDAP add failed:', {
         dn,
-        entry: JSON.stringify(entry, null, 2),
-        error: err,
+        entry: JSON.stringify(loggable, null, 2),
+        error: err instanceof Error ? err.message : String(err),
       });
       // `ldapActions.add` already turned entryAlreadyExists into a
       // `ConflictError`, for every creation route at once, so a duplicate

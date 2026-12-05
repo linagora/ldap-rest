@@ -26,6 +26,7 @@ import {
   rdnValue,
   validateDnValue,
 } from '../../lib/utils.js';
+import { registerSecretAttributes } from '../../lib/secretAttributes.js';
 
 import { BaseResolver } from './baseResolver.js';
 import {
@@ -49,6 +50,7 @@ import {
   attributeKey,
   attributeValue,
   setAttribute,
+  writeOnlyLdapAttributes,
   type MappingContext,
 } from './mapping.js';
 import { scimFilterToLdap } from './filter.js';
@@ -145,6 +147,9 @@ export class ScimGroups {
       ),
       this.options.scim_group_external_id_attribute
     );
+    // A writeOnly mapping attribute holds a secret this deployment names its
+    // own way; keep it out of the logs as well as out of the API responses.
+    registerSecretAttributes(writeOnlyLdapAttributes(this.mapping));
     this.attributes = requiredLdapAttributes(this.mapping, [
       this.rdnAttribute,
       'member',

@@ -20,6 +20,7 @@ import {
   isChildOf,
   validateDnValue,
 } from '../../lib/utils.js';
+import { registerSecretAttributes } from '../../lib/secretAttributes.js';
 
 import { BaseResolver } from './baseResolver.js';
 import type { ScimOptions } from './scim.options.js';
@@ -42,6 +43,7 @@ import {
   requiredLdapAttributes,
   resolveLockConfig,
   isLocked,
+  writeOnlyLdapAttributes,
   type MappingContext,
 } from './mapping.js';
 import { scimFilterToLdap } from './filter.js';
@@ -131,6 +133,9 @@ export class ScimUsers {
       DEFAULT_USER_MAPPING,
       override ? loadMappingFile(override) : undefined
     );
+    // A writeOnly mapping attribute holds a secret this deployment names its
+    // own way; keep it out of the logs as well as out of the API responses.
+    registerSecretAttributes(writeOnlyLdapAttributes(this.mapping));
   }
 
   private ctx(req?: DmRequest): MappingContext {
