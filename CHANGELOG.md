@@ -4,6 +4,14 @@
 
 ### Security
 
+- A SCIM Bulk operation is now authorized on its own method and path. A Bulk
+  envelope reaches the server as a single `POST /Bulk`, so `authzPerRoute`
+  matched it once and let every operation it carried through; a caller allowed
+  to post bulk envelopes could thus make changes its route rules forbade it
+  directly, such as deleting a user. Each inner operation is now judged as a
+  direct request would be, and one the rules refuse answers `403` in its slot
+  of the Bulk response
+  ([GHSA-ffxx-684f-mg6q](https://github.com/linagora/ldap-rest/security/advisories/GHSA-ffxx-684f-mg6q)).
 - A storage read that fails is no longer answered as "absent": the backends
   raise it, and Back-Channel Logout refuses a session it cannot check. An
   ended OIDC session was otherwise served again while the store errored —
