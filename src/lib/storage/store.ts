@@ -136,6 +136,10 @@ export default abstract class Store {
    * absent, whatever the sweeper has or has not done. Consumers rely on this
    * — a Back-Channel Logout mark that outlives its session would keep out a
    * person who has since logged in again.
+   *
+   * `null` means "nothing is kept under this key", not "could not read": a
+   * backend that cannot answer rejects, so a security read fails closed
+   * rather than mistaking an outage for an absent record.
    */
   async get(namespace: string, key: string): Promise<string | null> {
     const scoped = Store.scoped(namespace, key);
