@@ -4,6 +4,13 @@
 
 ### Security
 
+- A SCIM single-resource route (`GET`/`PUT`/`PATCH`/`DELETE` on `/Users/:id`
+  or `/Groups/:id`) now acts only on an entry of the resource's object class.
+  An entry of another kind that sat at the resolved DN, or carried the id
+  attribute, could otherwise be read, altered or deleted through the wrong
+  route — `DELETE /Groups/<cn>` reaching a non-group leaf, say — which
+  affected deployments leaving the SCIM bases at `--ldap-base`
+  ([GHSA-ppjv-f9pw-7pj5](https://github.com/linagora/ldap-rest/security/advisories/GHSA-ppjv-f9pw-7pj5)).
 - `lsc-plugin`: the LSC connector now sends the whole destination DN, escaped,
   for update, delete, rename and group-member calls, instead of the bare RDN
   value. The bare value let a source naming attribute (a `uid` or `cn`) that
