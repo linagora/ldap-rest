@@ -6,7 +6,10 @@
  * @author Generated with Claude Code
  */
 
+import { pathToFileURL } from 'url';
+
 import { DM } from '../dist/bin/index.js';
+import { encodePathSegment } from '../dist/abstract/twakePlugin.js';
 
 // Parse command line arguments
 const args = process.argv.slice(2);
@@ -84,6 +87,26 @@ function getAliases(value) {
     .filter(a => a.length > 0);
 }
 
+/**
+ * Build a WebAdmin URL from a base and path segments, each percent-encoded as
+ * one segment. A `mail` or alias value holding `/`, `?`, `#`, `%`, `.` or
+ * `..` can no longer redirect the call to another James user: the WHATWG URL
+ * parser `fetch` uses would otherwise resolve `..` and start the query at
+ * `?`. The server-side sync encodes the same way (TwakePlugin.webadminPath).
+ * @param {string} base the WebAdmin base URL
+ * @param {...string} segments the path segments, unencoded
+ * @returns {string}
+ * @throws {Error} when a segment cannot be kept literal (empty, `.`, `..`)
+ */
+export function webadminUrlFor(base, ...segments) {
+  let root = base;
+  // The option value is stripped of trailing slashes one at a time: a regex
+  // anchored to the end of a client-influenced string is a polynomial-regex
+  // finding.
+  while (root.endsWith('/')) root = root.slice(0, -1);
+  return `${root}/${segments.map(encodePathSegment).join('/')}`;
+}
+
 async function syncJames() {
   const dm = new DM();
   await dm.ready;
@@ -128,7 +151,14 @@ async function syncJames() {
   async function syncQuota(dn, mail, ldapQuota) {
     if (isNaN(ldapQuota)) return;
 
-    const url = `${jamesUrl}/quota/users/${mail}/size`;
+    let url;
+    try {
+      url = webadminUrlFor(jamesUrl, 'quota', 'users', mail, 'size');
+    } catch (err) {
+      dm.logger.error(`Skipping quota for ${dn}: ${errorMessage(err)}`);
+      stats.errors++;
+      return;
+    }
     const getRes = await fetch(url, { method: 'GET', headers });
 
     if (!getRes.ok) {
@@ -189,7 +219,14 @@ async function syncJames() {
    * @returns {Promise<string[]|null>} list of source addresses, or null on error
    */
   async function fetchJamesAliases(mail) {
-    const res = await fetch(`${jamesUrl}/address/aliases/${mail}`, {
+    let url;
+    try {
+      url = webadminUrlFor(jamesUrl, 'address', 'aliases', mail);
+    } catch (err) {
+      dm.logger.error(`Skipping aliases for ${mail}: ${errorMessage(err)}`);
+      return null;
+    }
+    const res = await fetch(url, {
       method: 'GET',
       headers,
     });
@@ -252,10 +289,24 @@ async function syncJames() {
         stats.aliasesAdded++;
         continue;
       }
-      const res = await fetch(
-        `${jamesUrl}/address/aliases/${mail}/sources/${alias}`,
-        { method: 'PUT', headers }
-      );
+      let url;
+      try {
+        url = webadminUrlFor(
+          jamesUrl,
+          'address',
+          'aliases',
+          mail,
+          'sources',
+          alias
+        );
+      } catch (err) {
+        dm.logger.error(
+          `Skipping alias ${alias} for ${mail}: ${errorMessage(err)}`
+        );
+        stats.errors++;
+        continue;
+      }
+      const res = await fetch(url, { method: 'PUT', headers });
       // 409 = alias already exists, treat as success (mirrors plugin behaviour)
       if (res.ok || res.status === 409) {
         if (!quiet) {
@@ -277,10 +328,24 @@ async function syncJames() {
         stats.aliasesDeleted++;
         continue;
       }
-      const res = await fetch(
-        `${jamesUrl}/address/aliases/${mail}/sources/${alias}`,
-        { method: 'DELETE', headers }
-      );
+      let url;
+      try {
+        url = webadminUrlFor(
+          jamesUrl,
+          'address',
+          'aliases',
+          mail,
+          'sources',
+          alias
+        );
+      } catch (err) {
+        dm.logger.error(
+          `Skipping stale alias ${alias} for ${mail}: ${errorMessage(err)}`
+        );
+        stats.errors++;
+        continue;
+      }
+      const res = await fetch(url, { method: 'DELETE', headers });
       if (res.ok) {
         if (!quiet) {
           dm.logger.info(`  Deleted alias ${alias}`);
@@ -374,8 +439,14 @@ async function syncJames() {
   }
 }
 
-// Run the sync
-syncJames().catch(err => {
-  console.error('Fatal error:', err);
-  process.exit(1);
-});
+// Run the sync when invoked as a program, not when a test imports the module
+// for its helpers.
+if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(process.argv[1]).href
+) {
+  syncJames().catch(err => {
+    console.error('Fatal error:', err);
+    process.exit(1);
+  });
+}

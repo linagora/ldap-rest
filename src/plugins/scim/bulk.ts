@@ -132,7 +132,16 @@ export class ScimBulk {
       const pathParts = op.path.replace(/^\//, '').split('/');
       const resource = pathParts[0];
       const maybeId = pathParts[1];
-      if (resource !== 'Users' && resource !== 'Groups') {
+      // A single-resource path is `/Users`, `/Users/:id`, `/Groups` or
+      // `/Groups/:id` — nothing deeper. A path with further segments is
+      // dispatched on its id alone while the rest is dropped, so the operation
+      // the route check is shown would not be the one that ran: refuse it, as
+      // a direct request to such a path is refused.
+      if (
+        (resource !== 'Users' && resource !== 'Groups') ||
+        pathParts.length > 2 ||
+        (pathParts.length === 2 && !maybeId)
+      ) {
         throw scimInvalidValue(`Unsupported bulk path '${op.path}'`);
       }
       const isUser = resource === 'Users';
@@ -145,6 +154,17 @@ export class ScimBulk {
         if (!ref) throw scimInvalidValue(`Unknown bulkId reference '${m[1]}'`);
         targetId = ref.id;
       }
+
+      // Judge the inner operation as its own request: the envelope passed the
+      // route check once, for its own method and path, so without this a
+      // caller allowed to POST /Bulk could carry operations it may not make
+      // directly. Subscribers refuse by throwing, caught below as this
+      // operation's error.
+      await this.hookBus.chain('scimbulkoperation', [
+        op.method,
+        `${this.scimPrefix}/${resource}${targetId ? `/${targetId}` : ''}`,
+        req,
+      ]);
 
       switch (op.method) {
         case 'POST': {

@@ -33,12 +33,18 @@ export type ChainedHook<T> = (arg: T) => MaybePromise<T>;
  * keeps in its cookie. `/logout` ends a session by it: a provider that sends
  * no `sid` leaves nothing else naming that one session, and a mark on the
  * `sub` would end every session of that person.
+ *
+ * `iat` is the issued-at of the carrier, in epoch seconds: the id token for a
+ * session, the logout token for a `sub` mark. It is what lets a "log out
+ * everywhere" end the sessions that existed when it was issued without ending
+ * the ones a later login creates.
  */
 export interface OidcSessionClaims {
   iss: string;
   sid?: string;
   sub?: string;
   session?: string;
+  iat?: number;
 }
 export type OidcLogoutToken = OidcSessionClaims;
 
@@ -300,6 +306,16 @@ export interface Hooks {
   scimgroupdelete?: ChainedHook<[string, Request?]>;
   scimgroupdeletedone?: VoidHook<[string]>;
   scimbulkdone?: VoidHook<[BulkResponse]>;
+  /**
+   * Raised by Bulk before it dispatches each inner operation, with that
+   * operation's HTTP method and full path, the scim prefix included, and the
+   * request that carries the envelope. A route-authorization plugin
+   * subscribes to judge the inner operation as it would a direct request, so
+   * a Bulk envelope cannot smuggle through an operation its caller is not
+   * allowed to make on its own; a subscriber throws to refuse, and Bulk
+   * reports that operation's own error. `[method, path, request]`.
+   */
+  scimbulkoperation?: ChainedHook<[string, string, Request?]>;
 
   /**
    * A delete asked of an entry that is already a tombstone. Fired

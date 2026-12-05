@@ -6,22 +6,23 @@
  *
  * Resolution order (user → group identical):
  *   1. Explicit map entry for req.user   (scim_base_map → { "<user>": { userBase, groupBase } })
- *   2. Request header                    (scim_user_base_header / scim_group_base_header)
- *   3. Wildcard map entry "*"            (scim_base_map → { "*": { ... } })
- *   4. Template substitution             (scim_user_base_template / scim_group_base_template)
+ *   2. Wildcard map entry "*"            (scim_base_map → { "*": { ... } })
+ *   3. Template substitution             (scim_user_base_template / scim_group_base_template)
+ *   4. Request header                    (scim_user_base_header / scim_group_base_header)
  *   5. Static config value               (scim_user_base / scim_group_base)
  *   6. Global fallback                   (ldap_base)
  *
  * The `{user}` placeholder in templates is substituted with req.user after
  * `escapeDnValue()` sanitization, to prevent DN-injection.
  *
- * A header-supplied base is only honored when `scim_base_header_root` is
- * explicitly configured AND the value sits at or under that root AND contains
- * no control characters AND is spelled as the directory reads a DN (a value
- * starting with `#` is refused, a literal `#` is written `\#`), so a header
- * cannot redirect operations to an arbitrary DN, inject into the DN, or name
- * a DN the directory refuses. An explicit per-user map entry still wins over
- * the header, so identity-based pinning is never silently overridden.
+ * The request header ranks below every per-tenant mode (map, wildcard and
+ * template), so it can only replace the static or fallback base: it cannot
+ * pull a caller out of the subtree its identity resolves to. It is honored
+ * only when `scim_base_header_root` is explicitly configured AND the value
+ * sits at or under that root AND contains no control characters AND is spelled
+ * as the directory reads a DN (a value starting with `#` is refused, a literal
+ * `#` is written `\#`). See the SCIM page for the precedence and the single
+ * trusted-caller deployment the header was built for.
  */
 import fs from 'fs';
 
@@ -139,8 +140,22 @@ export class BaseResolver {
       if (kind === 'user' && entry.userBase) return entry.userBase;
       if (kind === 'group' && entry.groupBase) return entry.groupBase;
     }
-    // 2. Request header — only when an explicit root is configured, the value
-    //    is at/under it, and it carries no control characters.
+    // 2. Wildcard map entry
+    if (this.map && this.map['*']) {
+      const entry = this.map['*'];
+      if (kind === 'user' && entry.userBase)
+        return this.applyTemplate(entry.userBase, user);
+      if (kind === 'group' && entry.groupBase)
+        return this.applyTemplate(entry.groupBase, user);
+    }
+    // 3. Template
+    const template = kind === 'user' ? this.userTemplate : this.groupTemplate;
+    if (template) return this.applyTemplate(template, user);
+    // 4. Request header, ranked below the per-tenant map, wildcard and
+    //    template so it can only replace the static/fallback base. Honoured
+    //    only when an explicit root is configured, the value is at/under it,
+    //    and it carries no control characters. See the SCIM page for why it
+    //    must not outrank the per-tenant modes.
     const headerName =
       kind === 'user' ? this.userBaseHeader : this.groupBaseHeader;
     if (headerName && this.headerRoot) {
@@ -159,18 +174,7 @@ export class BaseResolver {
       }
       // No root, outside the root, or unsafe value: ignore, fall through.
     }
-    // 3. Wildcard map entry
-    if (this.map && this.map['*']) {
-      const entry = this.map['*'];
-      if (kind === 'user' && entry.userBase)
-        return this.applyTemplate(entry.userBase, user);
-      if (kind === 'group' && entry.groupBase)
-        return this.applyTemplate(entry.groupBase, user);
-    }
-    // 3. Template
-    const template = kind === 'user' ? this.userTemplate : this.groupTemplate;
-    if (template) return this.applyTemplate(template, user);
-    // 4. Static / 5. Fallback
+    // 5. Static / 6. Fallback
     return kind === 'user' ? this.defaultUserBase : this.defaultGroupBase;
   }
 

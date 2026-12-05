@@ -61,6 +61,11 @@ covers every spelling of the paths it names. The request itself is routed as
 it was sent. The handler matches non-ASCII characters percent-encoded, with
 upper-case digits: write `équipe` as `%C3%A9quipe` in a key.
 
+A request whose path holds a `.` or `..` segment, in any percent-encoded
+spelling (`%2e`, `%2E`), is refused with `400`: the handler resolves such a
+segment away before matching the rules, while the router keeps it as a route
+parameter, so the two would otherwise disagree on which rule applies.
+
 Write the location keys in lower case, `^/scim/v2/users` rather than
 `^/scim/v2/Users`, or start them with `(?i)`. The plugin refuses a key that
 may need a capital letter outside a part that ignores case, whether written

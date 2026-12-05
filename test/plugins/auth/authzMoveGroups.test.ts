@@ -75,11 +75,12 @@ describe('Authorization for Group Move', function () {
           },
         },
         testuser3: {
-          // Has read/write access to both orgs
+          // Full access to both orgs: delete on the source is what a move
+          // out of it now asks for (GHSA-xjxg-wxc4-9729)
           [getOrg1Dn()]: {
             read: true,
             write: true,
-            delete: false,
+            delete: true,
           },
           [getOrg2Dn()]: {
             read: true,
@@ -174,7 +175,9 @@ describe('Authorization for Group Move', function () {
     }
   });
 
-  it('should allow move when user has read access to source and write access to destination', async () => {
+  it('should reject move when user has only read (not delete) on source', async () => {
+    // Taking the group out of org1 asks for delete there; read is not enough
+    // (GHSA-xjxg-wxc4-9729).
     const res = await request
       .post('/api/v1/ldap/groups/testgroup/move')
       .set('X-Test-User', 'testuser1')
@@ -183,17 +186,17 @@ describe('Authorization for Group Move', function () {
         targetOrgDn: getOrg2Dn(),
       });
 
-    expect(res.status).to.equal(200);
-    expect(res.body).to.deep.equal({ success: true });
+    expect(res.status).to.equal(403);
+    expect(res.body.error).to.equal('Permission denied on this branch');
 
-    // Verify group was moved
+    // The group stayed where it was
     const group = await server.ldap.search(
       { paged: false, scope: 'base' },
       getGroupDn()
     );
     expect(
       (group as SearchResult).searchEntries[0].twakeDepartmentLink
-    ).to.equal(getOrg2Dn());
+    ).to.equal(getOrg1Dn());
   });
 
   it('should reject move when user lacks read access to source', async () => {

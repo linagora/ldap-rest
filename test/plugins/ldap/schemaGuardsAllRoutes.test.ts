@@ -25,6 +25,7 @@ import {
   schemaAttribute,
   type Schema,
 } from '../../../src/config/schema';
+import { SECRET_ATTRIBUTES } from '../../../src/lib/secretAttributes';
 import {
   skipIfMissingEnvVars,
   LDAP_ENV_VARS_WITH_ORG,
@@ -122,15 +123,26 @@ describe('Schema guards on every route', function () {
         loadedPlugins: { users: {} },
       } as unknown as DM;
       const plugin = new Probe(late);
-      const entry = { dn: 'uid=a', uid: 'a', userPassword: 'x' };
-      expect(plugin.hide(entry)).to.deep.equal(entry);
+      const entry = {
+        dn: 'uid=a',
+        uid: 'a',
+        userPassword: 'x',
+        secretNote: 'n',
+      };
+      // A credential attribute is hidden with no schema loaded yet; a
+      // schema-only `neverReturn` attribute is not, until the schema arrives.
+      expect(plugin.hide(entry)).to.deep.equal({
+        dn: 'uid=a',
+        uid: 'a',
+        secretNote: 'n',
+      });
       const users = late.loadedPlugins as unknown as Record<
         string,
         { schema?: Schema }
       >;
       users.users.schema = {
         strict: false,
-        attributes: { userPassword: { type: 'string', neverReturn: true } },
+        attributes: { secretNote: { type: 'string', neverReturn: true } },
       };
       expect(plugin.hide(entry)).to.deep.equal({ dn: 'uid=a', uid: 'a' });
     });
@@ -148,21 +160,30 @@ describe('Schema guards on every route', function () {
       ).hiddenAttributes();
     const users: Schema = {
       strict: false,
-      attributes: { userPassword: { type: 'string', neverReturn: true } },
+      attributes: { secretNote: { type: 'string', neverReturn: true } },
     };
 
     it('builds the set once, and keeps it', () => {
       const plugin = flat(users);
       const hidden = hiddenOf(plugin);
-      expect([...hidden]).to.deep.equal(['userpassword']);
+      // The schema's `neverReturn` attribute, and every credential attribute,
+      // which are hidden whatever the schema says.
+      expect(hidden.has('secretnote')).to.equal(true);
+      for (const secret of SECRET_ATTRIBUTES)
+        expect(hidden.has(secret)).to.be.true;
       expect(hiddenOf(plugin)).to.equal(hidden);
     });
 
     it('reads the schema the plugin holds now', () => {
       const plugin = flat();
-      expect(hiddenOf(plugin).size).to.equal(0);
+      // With no schema, the credential attributes are hidden and nothing else.
+      const before = hiddenOf(plugin);
+      expect(before.has('userpassword')).to.equal(true);
+      expect(before.has('secretnote')).to.equal(false);
       Object.assign(plugin, { schema: users });
-      expect([...hiddenOf(plugin)]).to.deep.equal(['userpassword']);
+      const after = hiddenOf(plugin);
+      expect(after.has('secretnote')).to.equal(true);
+      expect(after.has('userpassword')).to.equal(true);
     });
   });
 

@@ -104,7 +104,9 @@ evicted early reopens the session it closed. Use an instance with
 write — reported to the identity provider — rather than a silent loss.
 
 A connection lost while running is retried in the background; meanwhile, reads
-answer "absent" with a warning and writes fail at once instead of waiting.
+and writes fail at once with a warning instead of waiting. A read that could
+not be answered is raised, not mistaken for an absent record, so a security
+check — a Back-Channel Logout mark — fails closed.
 
 At startup, before the plugins using the store are loaded, `postgres` and
 `valkey` connect, waiting at most their 10 s connection timeout, and `file`

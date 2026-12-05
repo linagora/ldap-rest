@@ -238,12 +238,17 @@ export default abstract class AuthzBase extends DmPlugin {
   }
 
   /**
-   * What taking an entry out of a branch, by a move or a rename, asks of
-   * the caller there: read, by default, the destination being judged on
-   * write.
+   * What taking an entry out of a branch, by a move or a rename, asks of the
+   * caller there. Removing an entry from a branch is as much a write to that
+   * branch as deleting it, and the destination is judged on `write`; so the
+   * source asks for `delete`, not the `read` every administrator may hold by
+   * default. Otherwise read on a branch would be enough to move its entries
+   * (or a whole subtree) into a branch the caller writes, and take them over
+   * under the destination's rules. A model that means read to be enough
+   * overrides this.
    */
   protected sourcePermission(_branch: string): keyof BranchPermissions {
-    return 'read';
+    return 'delete';
   }
 
   /**
@@ -417,8 +422,46 @@ export default abstract class AuthzBase extends DmPlugin {
     link: string | undefined,
     key: string | undefined = this.transitKey()
   ): boolean {
-    if (link === undefined) return true;
+    // No link counts as in transit only where a transit branch is
+    // configured. Without one, such an entry is judged on its parent, not
+    // claimable by any administrator with write on the destination alone.
+    if (link === undefined) return key !== undefined;
     return key !== undefined && normalizeDn(link) === key;
+  }
+
+  /**
+   * Whether the stored entry at `dn` is an organization of the tree: under
+   * `--ldap-top-organization` and carrying one of `--ldap-organization-class`.
+   *
+   * An organization carries no link and is judged by the branch it sits in.
+   * Without this, {@link inTransit} reads its missing link as "in transit",
+   * and the modify hook would let any administrator relink it with write on
+   * the destination alone, then name themselves its administrator. Read as
+   * the server; under the top organization but unreadable, judged as an
+   * organization, so the write falls back to its branch rather than transit.
+   */
+  protected async isStoredOrganization(dn: string): Promise<boolean> {
+    const top = this.config.ldap_top_organization;
+    if (!top || !isDnInBranch(dn, top)) return false;
+    const organizationClasses = (this.config.ldap_organization_class ?? [])
+      .filter(name => name.toLowerCase() !== 'top')
+      .map(name => name.toLowerCase());
+    if (organizationClasses.length === 0) return true;
+    try {
+      // As the server: the judgement's own read, before the write is judged
+      const res = (await this.server.ldap.system.search(
+        { paged: false, scope: 'base', attributes: ['objectClass'] },
+        dn
+      )) as SearchResult;
+      const entry = res.searchEntries[0];
+      if (!entry) return true;
+      const classes = ([] as unknown[])
+        .concat(entry.objectClass ?? [])
+        .map(name => String(name).toLowerCase());
+      return organizationClasses.some(name => classes.includes(name));
+    } catch {
+      return true;
+    }
   }
 
   /**
@@ -587,11 +630,13 @@ export default abstract class AuthzBase extends DmPlugin {
   abstract ruleBranches(user: string): Promise<string[]>;
 
   /**
-   * The branches that name `dn` one of their administrators.
+   * The branches `dn` administers.
    *
    * Taking over an administrator account grants everything it administers,
-   * so it is not an ordinary entry of the branch it is attached to. Empty
-   * for a model that does not name administrators in the directory.
+   * so it is not an ordinary entry of the branch it is attached to. How an
+   * administrator is named is the model's: a directory attribute
+   * (`authzLinid1`) or a key of the configuration (`authzPerBranch`). Empty
+   * for a model that names none.
    *
    * @param _dn the entry about to be written
    * @returns the branches it administers
@@ -1045,10 +1090,20 @@ export default abstract class AuthzBase extends DmPlugin {
             ...AuthzBase.valuesOf(changes.add, linkAttr),
           ])
         : [];
-      if (linkAttr && newLinks.length > 0) {
+      // An organization is judged by the branch it sits in, never claimed
+      // from transit: it carries no link, so the transit shortcut below would
+      // otherwise let any administrator relink it with write on the
+      // destination alone, then name themselves its administrator. A link set
+      // on an organization is an ordinary write, judged on its branch.
+      if (
+        linkAttr &&
+        newLinks.length > 0 &&
+        !(await this.isStoredOrganization(judged))
+      ) {
         // For move operations, we need to check:
-        // 1. Read permission on the source (current location)
-        // 2. Write permission on the destination (new location)
+        // 1. `delete` on the source (current location) — `write` when the
+        //    destination is a transit branch
+        // 2. `write` on the destination (new location)
         //
         // Judging by attachment, the transit branch changes both ends: an
         // entry in transit is claimed with write on the destination alone,
@@ -1058,11 +1113,11 @@ export default abstract class AuthzBase extends DmPlugin {
         // The source: the organization the entry is linked to, or its parent
         // branch when that cannot be read.
         //
-        // Only the search is inside the `try`. The refusal used to be too, so
-        // its own `catch` — meant for a search that failed — swallowed it and
-        // judged the parent branch instead: a caller who could read the
-        // entry's parent but not the organization it was linked to could
-        // move it out, and nothing was logged.
+        // Only the search is inside the `try`, not the refusal below: a
+        // `catch` reaching the refusal would turn a read that failed into a
+        // judgement of the parent branch, letting a caller who can read the
+        // entry's parent but not the organization it is linked to move it out,
+        // unlogged.
         let sourceBranch = this.extractBranchDn(judged);
         // Whether the stored entry was read: one that could not be is not
         // the same as one attached to nothing, and is not in transit.
@@ -1140,7 +1195,8 @@ export default abstract class AuthzBase extends DmPlugin {
             );
         }
       } else {
-        // For other modifications, check write permission on the entry's current branch
+        // Any other modification, and an organization's own link, are judged
+        // by write permission on the entry's current branch.
         const branchToCheck = await this.effectiveBranch(judged);
         const permissions = await this.getUserPermissions(user, branchToCheck);
 
@@ -1600,8 +1656,9 @@ export default abstract class AuthzBase extends DmPlugin {
       }
 
       // For rename/move operations, we need to check:
-      // 1. Read permission on the source (current location)
-      // 2. Write permission on the destination (new location)
+      // 1. `delete` on the source (current location), or what else
+      //    `sourcePermission` asks
+      // 2. `write` on the destination (new location)
 
       // Extract source and destination branches, as the directory names
       // them
@@ -1612,7 +1669,7 @@ export default abstract class AuthzBase extends DmPlugin {
       const sourceBranch = this.extractBranchDn(from);
       const destBranch = this.extractBranchDn(to);
 
-      // Check read permission on source, or what else it asks
+      // Check the source permission (`delete`, or what else it asks)
       const sourcePermissions = await this.getUserPermissions(
         user,
         sourceBranch
