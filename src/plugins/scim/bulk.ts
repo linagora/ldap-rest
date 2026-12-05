@@ -146,6 +146,17 @@ export class ScimBulk {
         targetId = ref.id;
       }
 
+      // Judge the inner operation as its own request: the envelope passed the
+      // route check once, for its own method and path, so without this a
+      // caller allowed to POST /Bulk could carry operations it may not make
+      // directly. Subscribers refuse by throwing, caught below as this
+      // operation's error.
+      await this.hookBus.chain('scimbulkoperation', [
+        op.method,
+        `${this.scimPrefix}/${resource}${targetId ? `/${targetId}` : ''}`,
+        req,
+      ]);
+
       switch (op.method) {
         case 'POST': {
           if (targetId) throw scimInvalidValue('POST must not include an id');

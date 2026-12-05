@@ -300,6 +300,16 @@ export interface Hooks {
   scimgroupdelete?: ChainedHook<[string, Request?]>;
   scimgroupdeletedone?: VoidHook<[string]>;
   scimbulkdone?: VoidHook<[BulkResponse]>;
+  /**
+   * Raised by Bulk before it dispatches each inner operation, with that
+   * operation's HTTP method and full path, the scim prefix included, and the
+   * request that carries the envelope. A route-authorization plugin
+   * subscribes to judge the inner operation as it would a direct request, so
+   * a Bulk envelope cannot smuggle through an operation its caller is not
+   * allowed to make on its own; a subscriber throws to refuse, and Bulk
+   * reports that operation's own error. `[method, path, request]`.
+   */
+  scimbulkoperation?: ChainedHook<[string, string, Request?]>;
 
   /**
    * A delete asked of an entry that is already a tombstone. Fired
