@@ -9,3 +9,7 @@ skipTests: true
 verifyCommands:
   - npm run check:ts
 assignee: guimard
+# The advisories this repository accepts, read from the allowlist its own
+# audit gate (npm run audit:prod) uses: the bot leaves them alone, and an
+# entry past its `until` day counts again.
+ignoreAdvisoriesFile: .github/audit-allowlist.json
