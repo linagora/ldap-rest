@@ -34,6 +34,12 @@ import LdapPool from './ldap/pool.js';
 import SearchCache, { digestKey, membersNamed } from './ldap/searchCache.js';
 import DirectorySchema from './ldap/schema.js';
 import CallerView from './ldap/callerView.js';
+import {
+  maskSecretChanges,
+  redactSecretValues,
+  secretValuesOf,
+  secretValuesOfChanges,
+} from './secretAttributes.js';
 import { BadRequestError, ConflictError, NotFoundError } from './errors.js';
 import {
   extractLdapCode,
@@ -244,7 +250,8 @@ async function* dropSelectorsPaged(
  * LDAP code for callers that map it themselves.
  *
  * The client is told the directory's diagnostic, which names the attribute
- * at fault ("mailQuota: attribute type undefined"), not the value sent.
+ * at fault ("mailQuota: attribute type undefined"). A directory that echoes a
+ * submitted value in it has that value masked first (see `redactError`).
  */
 function ldapRefusal(what: string, code: number, error: unknown): Error {
   return withCode(new BadRequestError(`${what}: ${String(error)}`), code);
@@ -330,7 +337,33 @@ function ldapSearchError(base: string, error: unknown): Error {
  * read it to recognise a duplicate (SCIM's uniqueness mapping, the
  * idempotent applicative-account creation) keep working unchanged.
  */
-function ldapAddError(dn: string, error: unknown): Error {
+/**
+ * Mask any submitted credential out of a driver error before it is wrapped,
+ * keeping the LDAP code. Some directories echo the refused value in their
+ * diagnostic (a ppolicy message, say); the wrapped error's message is logged
+ * and returned, so the value is redacted here, at the source, once. The code
+ * is preserved so `extractLdapCode` and the mapping below still work; it
+ * reads `code` before it falls back to the message, which redaction leaves
+ * untouched for the patterns it matches.
+ */
+function redactError(error: unknown, secrets: readonly string[]): unknown {
+  if (secrets.length === 0) return error;
+  const message = redactSecretValues(String(error), secrets);
+  const code = extractLdapCode(error);
+  const redacted: { message: string; toString(): string; code?: number } = {
+    message,
+    toString: () => message,
+  };
+  if (code !== undefined) redacted.code = code;
+  return redacted;
+}
+
+function ldapAddError(
+  dn: string,
+  error: unknown,
+  secrets: readonly string[] = []
+): Error {
+  error = redactError(error, secrets);
   const code = extractLdapCode(error);
   if (code === 68)
     return withCode(new ConflictError(`Entry ${dn} already exists`), code);
@@ -360,7 +393,12 @@ function ldapAddError(dn: string, error: unknown): Error {
  * entry (32) or value to delete (16) is a 404. The code is carried over for
  * callers that map it themselves.
  */
-function ldapModifyError(dn: string, error: unknown): Error {
+function ldapModifyError(
+  dn: string,
+  error: unknown,
+  secrets: readonly string[] = []
+): Error {
+  error = redactError(error, secrets);
   const code = extractLdapCode(error);
   if (code === 32)
     return withCode(new NotFoundError(`Entry ${dn} not found`), code);
@@ -965,7 +1003,7 @@ class ldapActions {
       for (const member of members) this.cache.invalidate(member);
       this.parent.hookBus.notify('ldapadddone', dn, entry, changeContext(req));
     } catch (error) {
-      throw ldapAddError(dn, error);
+      throw ldapAddError(dn, error, secretValuesOf(entry));
     } finally {
       this.pool.release(pooled);
     }
@@ -1149,10 +1187,12 @@ class ldapActions {
         );
         return true;
       } catch (error) {
+        // Credential values are masked: a refused change carries the password
+        // the client sent, and the logs have wider access than the directory.
         this.logger.warn(
-          `Changes that failed: ${dn}, ${JSON.stringify(ldapChanges)}`
+          `Changes that failed: ${dn}, ${JSON.stringify(maskSecretChanges(ldapChanges))}`
         );
-        throw ldapModifyError(dn, error);
+        throw ldapModifyError(dn, error, secretValuesOfChanges(ldapChanges));
       }
     } else {
       // Two different things end up here, and only one of them is routine.

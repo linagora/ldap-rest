@@ -119,6 +119,7 @@ await server.hookBus.settled();
 - **scimgroupdelete**: chained before a SCIM group is deleted, with `[id, request]`
 - **scimgroupdeletedone**: notified once a SCIM group is deleted, with its id
 - **scimbulkdone**: notified once a SCIM bulk request is answered
+- **scimbulkoperation**: chained before a SCIM bulk request dispatches each inner operation, with `[method, path, request]`; a subscriber throws to refuse that operation
 - **twakedeletionreplay**: notified with the DN, the entry and the context, one by one when a delete asks of an entry that is already a tombstone
 
 <!-- /hooks -->

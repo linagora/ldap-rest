@@ -99,7 +99,7 @@ the registration rules.
   nowhere to record what died would leave every session outliving the logout
   that closed it, so the plugin refuses to start
 - **Provides Hooks**: None
-- **Consumes Hooks**: `oidclogouttoken`, `oidclogin`, `oidcsessionvalid`
+- **Consumes Hooks**: `oidclogouttoken`, `oidcsessionvalid`
 - **Notes**: Back-Channel Logout. Records only the sessions a provider
   declared dead; needs `core/auth/openidconnect` to raise those hooks
 

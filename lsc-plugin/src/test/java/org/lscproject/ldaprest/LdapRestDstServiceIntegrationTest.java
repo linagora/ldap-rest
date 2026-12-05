@@ -104,7 +104,7 @@ class LdapRestDstServiceIntegrationTest {
 
     @Test
     void updateUserPutsItem() throws Exception {
-        server.stubFor(put(urlEqualTo("/api/v1/ldap/users/alice"))
+        server.stubFor(put(urlEqualTo("/api/v1/ldap/users/uid%3Dalice%2Cou%3Dusers%2Cdc%3Dex%2Cdc%3Dorg"))
                 .willReturn(aResponse().withStatus(200).withBody("{}")));
         LscModifications m = lm(LscModificationType.UPDATE_OBJECT, "uid=alice,ou=users,dc=ex,dc=org");
         m.setLscAttributeModifications(Arrays.asList(
@@ -112,23 +112,23 @@ class LdapRestDstServiceIntegrationTest {
                 add("mail", "a@x.fr"),
                 del("description")));
         assertTrue(usersService().apply(m));
-        server.verify(putRequestedFor(urlEqualTo("/api/v1/ldap/users/alice"))
+        server.verify(putRequestedFor(urlEqualTo("/api/v1/ldap/users/uid%3Dalice%2Cou%3Dusers%2Cdc%3Dex%2Cdc%3Dorg"))
                 .withRequestBody(equalToJson(
                         "{\"replace\":{\"sn\":[\"NewName\"]},\"add\":{\"mail\":[\"a@x.fr\"]},\"delete\":[\"description\"]}")));
     }
 
     @Test
     void deleteUser() throws Exception {
-        server.stubFor(delete(urlEqualTo("/api/v1/ldap/users/alice"))
+        server.stubFor(delete(urlEqualTo("/api/v1/ldap/users/uid%3Dalice%2Cou%3Dusers%2Cdc%3Dex%2Cdc%3Dorg"))
                 .willReturn(aResponse().withStatus(200)));
         LscModifications m = lm(LscModificationType.DELETE_OBJECT, "uid=alice,ou=users,dc=ex,dc=org");
         assertTrue(usersService().apply(m));
-        server.verify(deleteRequestedFor(urlEqualTo("/api/v1/ldap/users/alice")));
+        server.verify(deleteRequestedFor(urlEqualTo("/api/v1/ldap/users/uid%3Dalice%2Cou%3Dusers%2Cdc%3Dex%2Cdc%3Dorg")));
     }
 
     @Test
     void deleteUser404IsTreatedAsSuccess() throws Exception {
-        server.stubFor(delete(urlEqualTo("/api/v1/ldap/users/ghost"))
+        server.stubFor(delete(urlEqualTo("/api/v1/ldap/users/uid%3Dghost%2Cou%3Dusers%2Cdc%3Dex%2Cdc%3Dorg"))
                 .willReturn(aResponse().withStatus(404).withBody("{\"error\":\"not found\"}")));
         LscModifications m = lm(LscModificationType.DELETE_OBJECT, "uid=ghost,ou=users,dc=ex,dc=org");
         assertTrue(usersService().apply(m));
@@ -136,12 +136,12 @@ class LdapRestDstServiceIntegrationTest {
 
     @Test
     void modrdnUserCallsMove() throws Exception {
-        server.stubFor(post(urlEqualTo("/api/v1/ldap/users/alice/move"))
+        server.stubFor(post(urlEqualTo("/api/v1/ldap/users/uid%3Dalice%2Cou%3Dusers%2Cdc%3Dex%2Cdc%3Dorg/move"))
                 .willReturn(aResponse().withStatus(200)));
         LscModifications m = lm(LscModificationType.CHANGE_ID, "uid=alice,ou=users,dc=ex,dc=org");
         m.setNewMainIdentifier("uid=alice,ou=admins,dc=ex,dc=org");
         assertTrue(usersService().apply(m));
-        server.verify(postRequestedFor(urlEqualTo("/api/v1/ldap/users/alice/move"))
+        server.verify(postRequestedFor(urlEqualTo("/api/v1/ldap/users/uid%3Dalice%2Cou%3Dusers%2Cdc%3Dex%2Cdc%3Dorg/move"))
                 .withRequestBody(equalToJson("{\"targetOrgDn\":\"ou=admins,dc=ex,dc=org\"}")));
     }
 
@@ -162,20 +162,20 @@ class LdapRestDstServiceIntegrationTest {
 
     @Test
     void updateGroupAddMemberUsesMembersEndpoint() throws Exception {
-        server.stubFor(post(urlEqualTo("/api/v1/ldap/groups/admins/members"))
+        server.stubFor(post(urlEqualTo("/api/v1/ldap/groups/cn%3Dadmins%2Cou%3Dgroups%2Cdc%3Dex%2Cdc%3Dorg/members"))
                 .willReturn(aResponse().withStatus(200)));
         LscModifications m = lm(LscModificationType.UPDATE_OBJECT, "cn=admins,ou=groups,dc=ex,dc=org");
         m.setLscAttributeModifications(Collections.singletonList(
                 add("member", "uid=alice,ou=users,dc=ex,dc=org")));
         assertTrue(groupsService().apply(m));
-        server.verify(postRequestedFor(urlEqualTo("/api/v1/ldap/groups/admins/members"))
+        server.verify(postRequestedFor(urlEqualTo("/api/v1/ldap/groups/cn%3Dadmins%2Cou%3Dgroups%2Cdc%3Dex%2Cdc%3Dorg/members"))
                 .withRequestBody(equalToJson(
                         "{\"member\":\"uid=alice,ou=users,dc=ex,dc=org\"}")));
     }
 
     @Test
     void updateGroupDeleteMemberUsesMembersEndpoint() throws Exception {
-        server.stubFor(delete(urlEqualTo("/api/v1/ldap/groups/admins/members/uid%3Dalice%2Cou%3Dusers%2Cdc%3Dex%2Cdc%3Dorg"))
+        server.stubFor(delete(urlEqualTo("/api/v1/ldap/groups/cn%3Dadmins%2Cou%3Dgroups%2Cdc%3Dex%2Cdc%3Dorg/members/uid%3Dalice%2Cou%3Dusers%2Cdc%3Dex%2Cdc%3Dorg"))
                 .willReturn(aResponse().withStatus(200)));
         LscModifications m = lm(LscModificationType.UPDATE_OBJECT, "cn=admins,ou=groups,dc=ex,dc=org");
         m.setLscAttributeModifications(Collections.singletonList(
@@ -186,14 +186,14 @@ class LdapRestDstServiceIntegrationTest {
     @Test
     void updateGroupAttributeWideDeleteOnMemberFetchesAndRemovesAll() throws Exception {
         // Reconcile: GET the group, parse "member" array, fire one DELETE per member.
-        server.stubFor(get(urlEqualTo("/api/v1/ldap/groups/admins"))
+        server.stubFor(get(urlEqualTo("/api/v1/ldap/groups/cn%3Dadmins%2Cou%3Dgroups%2Cdc%3Dex%2Cdc%3Dorg"))
                 .willReturn(aResponse().withStatus(200).withBody(
                         "{\"cn\":\"admins\",\"member\":["
                         + "\"uid=alice,ou=users,dc=ex,dc=org\","
                         + "\"uid=bob,ou=users,dc=ex,dc=org\"]}")));
-        server.stubFor(delete(urlEqualTo("/api/v1/ldap/groups/admins/members/uid%3Dalice%2Cou%3Dusers%2Cdc%3Dex%2Cdc%3Dorg"))
+        server.stubFor(delete(urlEqualTo("/api/v1/ldap/groups/cn%3Dadmins%2Cou%3Dgroups%2Cdc%3Dex%2Cdc%3Dorg/members/uid%3Dalice%2Cou%3Dusers%2Cdc%3Dex%2Cdc%3Dorg"))
                 .willReturn(aResponse().withStatus(200)));
-        server.stubFor(delete(urlEqualTo("/api/v1/ldap/groups/admins/members/uid%3Dbob%2Cou%3Dusers%2Cdc%3Dex%2Cdc%3Dorg"))
+        server.stubFor(delete(urlEqualTo("/api/v1/ldap/groups/cn%3Dadmins%2Cou%3Dgroups%2Cdc%3Dex%2Cdc%3Dorg/members/uid%3Dbob%2Cou%3Dusers%2Cdc%3Dex%2Cdc%3Dorg"))
                 .willReturn(aResponse().withStatus(200)));
 
         LscModifications m = lm(LscModificationType.UPDATE_OBJECT, "cn=admins,ou=groups,dc=ex,dc=org");
@@ -204,27 +204,27 @@ class LdapRestDstServiceIntegrationTest {
         assertTrue(groupsService().apply(m));
 
         server.verify(deleteRequestedFor(urlEqualTo(
-                "/api/v1/ldap/groups/admins/members/uid%3Dalice%2Cou%3Dusers%2Cdc%3Dex%2Cdc%3Dorg")));
+                "/api/v1/ldap/groups/cn%3Dadmins%2Cou%3Dgroups%2Cdc%3Dex%2Cdc%3Dorg/members/uid%3Dalice%2Cou%3Dusers%2Cdc%3Dex%2Cdc%3Dorg")));
         server.verify(deleteRequestedFor(urlEqualTo(
-                "/api/v1/ldap/groups/admins/members/uid%3Dbob%2Cou%3Dusers%2Cdc%3Dex%2Cdc%3Dorg")));
+                "/api/v1/ldap/groups/cn%3Dadmins%2Cou%3Dgroups%2Cdc%3Dex%2Cdc%3Dorg/members/uid%3Dbob%2Cou%3Dusers%2Cdc%3Dex%2Cdc%3Dorg")));
     }
 
     @Test
     void updateGroupNonMemberAttributeUsesPut() throws Exception {
-        server.stubFor(put(urlEqualTo("/api/v1/ldap/groups/admins"))
+        server.stubFor(put(urlEqualTo("/api/v1/ldap/groups/cn%3Dadmins%2Cou%3Dgroups%2Cdc%3Dex%2Cdc%3Dorg"))
                 .willReturn(aResponse().withStatus(200)));
         LscModifications m = lm(LscModificationType.UPDATE_OBJECT, "cn=admins,ou=groups,dc=ex,dc=org");
         m.setLscAttributeModifications(Collections.singletonList(
                 rep("description", "New Description")));
         assertTrue(groupsService().apply(m));
-        server.verify(putRequestedFor(urlEqualTo("/api/v1/ldap/groups/admins"))
+        server.verify(putRequestedFor(urlEqualTo("/api/v1/ldap/groups/cn%3Dadmins%2Cou%3Dgroups%2Cdc%3Dex%2Cdc%3Dorg"))
                 .withRequestBody(equalToJson(
                         "{\"replace\":{\"description\":[\"New Description\"]}}")));
     }
 
     @Test
     void deleteGroup() throws Exception {
-        server.stubFor(delete(urlEqualTo("/api/v1/ldap/groups/admins"))
+        server.stubFor(delete(urlEqualTo("/api/v1/ldap/groups/cn%3Dadmins%2Cou%3Dgroups%2Cdc%3Dex%2Cdc%3Dorg"))
                 .willReturn(aResponse().withStatus(200)));
         LscModifications m = lm(LscModificationType.DELETE_OBJECT, "cn=admins,ou=groups,dc=ex,dc=org");
         assertTrue(groupsService().apply(m));
@@ -232,12 +232,12 @@ class LdapRestDstServiceIntegrationTest {
 
     @Test
     void renameGroupUsesRenameEndpoint() throws Exception {
-        server.stubFor(post(urlEqualTo("/api/v1/ldap/groups/oldcn/rename"))
+        server.stubFor(post(urlEqualTo("/api/v1/ldap/groups/cn%3Doldcn%2Cou%3Dgroups%2Cdc%3Dex%2Cdc%3Dorg/rename"))
                 .willReturn(aResponse().withStatus(200)));
         LscModifications m = lm(LscModificationType.CHANGE_ID, "cn=oldcn,ou=groups,dc=ex,dc=org");
         m.setNewMainIdentifier("cn=newcn,ou=groups,dc=ex,dc=org");
         assertTrue(groupsService().apply(m));
-        server.verify(postRequestedFor(urlEqualTo("/api/v1/ldap/groups/oldcn/rename"))
+        server.verify(postRequestedFor(urlEqualTo("/api/v1/ldap/groups/cn%3Doldcn%2Cou%3Dgroups%2Cdc%3Dex%2Cdc%3Dorg/rename"))
                 .withRequestBody(equalToJson("{\"newCn\":\"newcn\"}")));
     }
 

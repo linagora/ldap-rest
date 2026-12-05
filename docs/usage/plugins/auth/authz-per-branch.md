@@ -145,6 +145,13 @@ A move is judged on the mover's own rules. The rules of other users and
 groups name the branch by its DN: once a caller allowed to move it has done
 so, they no longer apply to it, and need rewriting for the new DN.
 
+Writing an entry this configuration grants rules to — a group named in
+`groups`, or an account whose identity is a key of `users` — is held, on top
+of its own branch, to every branch those rules write or delete. Taking such
+a group or account over would hand its holder those branches, so a caller
+who does not already write them all cannot create, modify, move, rename or
+delete it. An entry that grants no rules is judged on its branch alone.
+
 ## How It Works
 
 ### LDAP Search Hook

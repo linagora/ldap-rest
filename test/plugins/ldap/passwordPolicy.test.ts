@@ -1215,3 +1215,54 @@ describe('PasswordPolicy: the locked accounts it lists', () => {
     expect(account.lockedAt).to.equal(undefined);
   });
 });
+
+// The per-user routes take `:id` as the client sends it, and a value holding
+// `=` was passed straight through as a DN. A principal granted these routes
+// could then read or unlock any entry — an administrator account outside the
+// users base included (GHSA-j8v9-9cfr-3j8x).
+describe('PasswordPolicy: user DN confinement', function () {
+  before(function () {
+    skipIfMissingEnvVars(this, [...LDAP_ENV_VARS]);
+  });
+
+  let dm: DM;
+  let container: string;
+  let outsideDn: string;
+
+  beforeEach(async () => {
+    dm = new DM();
+    await dm.ready;
+    const base = process.env.DM_LDAP_BASE as string;
+    // Two levels below the base, so it is never a direct child of the users
+    // base (which defaults to the base here): the entry exists, yet the
+    // confinement must still refuse it.
+    container = `ou=j8v9ppguard,${base}`;
+    outsideDn = `cn=j8v9ppguard,${container}`;
+    await dm.ldap.delete(outsideDn).catch(() => undefined);
+    await dm.ldap.delete(container).catch(() => undefined);
+    await dm.ldap.add(container, {
+      objectClass: ['top', 'organizationalUnit'],
+      ou: 'j8v9ppguard',
+    });
+    await dm.ldap.add(outsideDn, {
+      objectClass: ['top', 'organizationalRole'],
+      cn: 'j8v9ppguard',
+    });
+  });
+
+  afterEach(async () => {
+    if (!dm) return;
+    await dm.ldap.delete(outsideDn).catch(() => undefined);
+    await dm.ldap.delete(container).catch(() => undefined);
+    dm.stop();
+  });
+
+  it('does not report the status of an entry outside the users base', async () => {
+    const plugin = new PasswordPolicy(dm);
+    await dm.registerPlugin('passwordPolicy', plugin);
+    const res = await supertest(dm.app)
+      .get(`/api/v1/users/${encodeURIComponent(outsideDn)}/password-status`)
+      .set('Accept', 'application/json');
+    expect(res.status).to.equal(404);
+  });
+});

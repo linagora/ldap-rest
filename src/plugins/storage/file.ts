@@ -86,13 +86,12 @@ export default class FileStore extends Store {
     try {
       return FileStore.decode(await fs.readFile(this.path(key), 'utf8'));
     } catch (err) {
-      // Absent is the ordinary outcome. Anything else means the store could
-      // not be consulted, which is a different answer wearing the same face.
-      if ((err as { code?: string })?.code !== 'ENOENT')
-        this.logger.warn(
-          `${this.name}: cannot read a record, the answer is a guess: ${errorText(err)}`
-        );
-      return null;
+      // ENOENT is the ordinary "absent" outcome. Anything else means the
+      // store could not be consulted, a different answer wearing the same
+      // face: rethrow, so a security read fails closed.
+      if ((err as { code?: string })?.code === 'ENOENT') return null;
+      this.logger.warn(`${this.name}: cannot read a record: ${errorText(err)}`);
+      throw err;
     }
   }
 

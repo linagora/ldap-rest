@@ -16,6 +16,30 @@ Moving or renaming an entry out of a branch now requires `delete` on the source
 branch, where `read` was enough before. An administrator who could move an
 entry out on `read` alone is answered `403`; grant them `delete` on that branch
 to allow the move again.
+### The SCIM base header no longer outranks a template or map
+
+**Who is affected:** a deployment setting `--scim-user-base-header` or
+`--scim-group-base-header` together with `--scim-user-base-template`,
+`--scim-group-base-template`, or a templated `"*"` entry in `--scim-base-map`.
+
+The request header now ranks below the per-tenant map, wildcard and template;
+before, it outranked them. For such callers the template (or map entry) now
+wins and the header is ignored. To keep routing a caller by its header, move
+that caller to an explicit `--scim-base-map` entry.
+
+### A roll-back past the back-channel-logout fix re-opens it
+
+**Who is affected:** a deployment loading `core/auth/openidconnect` together
+with `core/bcl`, that rolls back to a release before this one while logout
+marks are still held in the shared store.
+
+A "log out everywhere" now leaves its `sub` mark in place and weighs each
+session's age against it. The earlier releases instead cleared that mark at the
+next login. Roll back, and the old code meets the marks this release wrote and
+clears them again on login, so a logout issued before the roll-back stops
+ending the older sessions it was meant to — the fixed behaviour is lost at
+once. Nothing needs to be done to upgrade; a roll-back, if it is necessary,
+should be weighed against this. No configuration changes.
 
 ## From 2.5.0
 
