@@ -28,6 +28,7 @@ import {
   type OptionSet,
 } from '../config/options.js';
 import configArgs from '../config/args.js';
+import { SECRET_ATTRIBUTES } from '../lib/secretAttributes.js';
 
 const parsedOptionKeys = new Set(
   configArgs.map(entry => entry[0].replace(/^--?/, '').replace(/-/g, '_'))
@@ -261,7 +262,8 @@ export default abstract class DmPlugin {
 
   /**
    * Leave out of data about to be sent every attribute a loaded schema marks
-   * `neverReturn`.
+   * `neverReturn`, and every credential attribute, which are hidden whatever
+   * the schema says.
    *
    * A flat entity hides its own attributes, but an organization's subnodes are
    * users, groups, positions…, each described by another plugin's schema: an
@@ -290,10 +292,12 @@ export default abstract class DmPlugin {
 
   /**
    * The attributes the schemas of the loaded plugins mark `neverReturn`,
-   * rebuilt only when one of those schemas is not the one read last time.
+   * together with the credential attributes, rebuilt only when one of those
+   * schemas is not the one read last time.
    *
    * The list of schemas is read on each answer, as a host may register a
-   * plugin after the server started serving.
+   * plugin after the server started serving. The credential attributes are
+   * added whatever the schemas say, so a listing never serves a password.
    *
    * @returns lowercased attribute names
    */
@@ -318,7 +322,13 @@ export default abstract class DmPlugin {
       schemas.every((schema, i) => schema === cached.schemas[i])
     )
       return cached.hidden;
-    const hidden = neverReturnAttributes(schemas);
+    // Credential attributes are never served, as the raw API and SCIM
+    // already hold: a listing asked for `pwdHistory` would otherwise hand
+    // out previous password hashes.
+    const hidden = new Set([
+      ...neverReturnAttributes(schemas),
+      ...SECRET_ATTRIBUTES,
+    ]);
     this.hiddenFromSchemas = { schemas, hidden };
     return hidden;
   }

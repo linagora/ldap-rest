@@ -176,7 +176,7 @@ describe('Keyed storage, in PostgreSQL, when it cannot be reached', function () 
     expect(raised).to.be.instanceOf(UnusableBackend);
   });
 
-  it('should answer a read with a warning and raise a write', async function () {
+  it('raises a read as well as a write when it cannot be reached', async function () {
     this.timeout(20000);
     // Port 1 is refused at once, which keeps this test fast.
     const store = new PostgresStore(
@@ -186,7 +186,15 @@ describe('Keyed storage, in PostgreSQL, when it cannot be reached', function () 
     );
     warnings.length = 0;
     try {
-      expect(await store.get('bcl', 'k')).to.equal(null);
+      // A read that failed is not an absent record: it raises, so a security
+      // read fails closed rather than mistaking the outage for "nothing kept".
+      let readRaised: unknown;
+      try {
+        await store.get('bcl', 'k');
+      } catch (err) {
+        readRaised = err;
+      }
+      expect(readRaised).to.be.an('error');
       expect(warnings.join('\n')).to.match(/cannot read a record/);
       let raised: unknown;
       try {
