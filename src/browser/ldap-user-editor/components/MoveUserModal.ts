@@ -4,6 +4,7 @@
  */
 
 import type { UserApiClient } from '../api/UserApiClient.js';
+import { escapeHtml } from '../../shared/utils/dom.js';
 
 export class MoveUserModal {
   private modal: HTMLElement | null = null;
@@ -27,19 +28,6 @@ export class MoveUserModal {
   /**
    * Escape HTML special characters to prevent XSS attacks
    */
-  private static escapeHtml(text: unknown): string {
-    if (text == null) return '';
-    const map: Record<string, string> = {
-      '&': '&amp;',
-      '<': '&lt;',
-      '>': '&gt;',
-      '"': '&quot;',
-      "'": '&#x27;',
-      '/': '&#x2F;',
-    };
-    return String(text).replace(/[&<>"'/]/g, m => map[m]);
-  }
-
   async show(): Promise<void> {
     // Create modal container
     this.modal = document.createElement('div');
@@ -144,7 +132,7 @@ export class MoveUserModal {
       container.innerHTML = `
         <div class="alert alert-error">
           <span class="material-icons">error</span>
-          <div>Failed to load organizations: ${MoveUserModal.escapeHtml((error as Error).message)}</div>
+          <div>Failed to load organizations: ${escapeHtml((error as Error).message)}</div>
         </div>
       `;
     }
@@ -174,7 +162,7 @@ export class MoveUserModal {
       container.innerHTML = `
         <div class="alert alert-error">
           <span class="material-icons">error</span>
-          <div>Error rendering tree: ${MoveUserModal.escapeHtml((error as Error).message)}</div>
+          <div>Error rendering tree: ${escapeHtml((error as Error).message)}</div>
         </div>
       `;
     }
@@ -212,7 +200,7 @@ export class MoveUserModal {
     let html = `
       <div
         class="org-node ${isCurrentOrg ? 'org-current' : ''} ${isSelected ? 'org-selected' : ''}"
-        data-org-dn="${MoveUserModal.escapeHtml(dn)}"
+        data-org-dn="${escapeHtml(dn)}"
         style="
           padding: 0.5rem;
           padding-left: ${indent + 8}px;
@@ -225,14 +213,14 @@ export class MoveUserModal {
           border-left: 2px solid ${isSelected ? '#2196f3' : 'transparent'};
         "
       >
-        <span class="material-icons tree-toggle" data-dn="${MoveUserModal.escapeHtml(dn)}" style="cursor: pointer; font-size: 1.2rem;">
+        <span class="material-icons tree-toggle" data-dn="${escapeHtml(dn)}" style="cursor: pointer; font-size: 1.2rem;">
           ${isExpanded ? 'expand_more' : 'chevron_right'}
         </span>
         <span class="material-icons" style="font-size: 1.2rem; color: ${isCurrentOrg ? '#999' : '#2196f3'};">
           ${isCurrentOrg ? 'business' : 'folder'}
         </span>
         <span style="flex: 1; font-weight: ${isSelected ? '600' : '500'};">
-          ${MoveUserModal.escapeHtml(displayName)}
+          ${escapeHtml(displayName)}
           ${isCurrentOrg ? '<span style="font-size: 0.85rem; color: #666; margin-left: 0.5rem;">(current)</span>' : ''}
         </span>
         ${isSelected ? '<span class="material-icons" style="color: #2196f3;">check_circle</span>' : ''}
@@ -329,7 +317,7 @@ export class MoveUserModal {
         alertContainer.innerHTML = `
           <div class="alert alert-error" style="margin-bottom: 1rem;">
             <span class="material-icons">error</span>
-            <div>Move failed: ${MoveUserModal.escapeHtml((error as Error).message)}</div>
+            <div>Move failed: ${escapeHtml((error as Error).message)}</div>
           </div>
         `;
       }
