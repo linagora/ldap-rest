@@ -219,9 +219,10 @@ describe('Browser: a single escapeHtml implementation', () => {
   // The escaping helper must have one definition. A render test cannot tell a
   // shared call from an identical copy, so guard it structurally: every file
   // under src/browser that mentions escapeHtml imports it from shared/utils/dom
-  // and none declares its own. Checked by the import, not by the shape of a
-  // definition, so a copy in any spelling is caught. Verified non-vacuous: on
-  // the tree before the dedup this lists every private copy.
+  // and none declares its own. A declaration is matched by the name at the
+  // start of a line, after any modifiers, where a call never sits, so a copy
+  // in any syntax — a function, a class member, an arrow — is caught. Verified
+  // non-vacuous: on the tree before the dedup this lists every private copy.
   const browserDir = path.join(__dirname, '../../src/browser');
   const shared = path.resolve(browserDir, 'shared/utils/dom.ts');
 
@@ -247,9 +248,11 @@ describe('Browser: a single escapeHtml implementation', () => {
   }
 
   function declaresOwn(src: string): boolean {
-    return /^\s*(export\s+)?(async\s+)?(function|const|let|var|class)\s+escapeHtml\b/m.test(
-      src
-    );
+    const modifiers = String.raw`(?:(?:export|declare|static|async|public|private|protected|readonly|abstract|get|set|function|const|let|var|class)\s+)*`;
+    return new RegExp(
+      String.raw`^\s*${modifiers}escapeHtml\s*(?:[(=:<]|\?:)`,
+      'm'
+    ).test(src);
   }
 
   it('is imported from shared/utils/dom everywhere, and defined nowhere else', () => {
