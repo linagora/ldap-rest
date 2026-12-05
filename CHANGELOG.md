@@ -1,144 +1,88 @@
 # Changelog
 
-## Unreleased
+## v2.9.0 (2026-12-06)
 
 ### Security
 
 - `ldap-user-editor` browser component: organization names, entry DNs and
-  pointer-target labels are HTML-escaped before being written to the page.
-  A value a delegated administrator or a provisioning feed can store (for
-  instance an organization `ou` or a user's `dn`) no longer runs as
-  script in another administrator's browser
-  ([GHSA-7fwr-7fcq-6x3q](https://github.com/linagora/ldap-rest/security/advisories/GHSA-7fwr-7fcq-6x3q))
-- `core/ldap/bulkImport`: the upload now caps the number and size of text
-  fields and parts, not only the file size. An authenticated caller could
-  otherwise send thousands of ~1 MiB text parts and grow the request body
-  past the heap, taking the whole API down, before the per-row authorization
-  ran. The documented request (the `file` and the boolean flags) is
-  unaffected; an upload beyond the bounds answers `400`, or `413` for an
-  oversized file
+  pointer-target labels are HTML-escaped, so a stored value no longer runs as
+  script in an administrator's browser
+  ([GHSA-7fwr-7fcq-6x3q](https://github.com/linagora/ldap-rest/security/advisories/GHSA-7fwr-7fcq-6x3q)).
+- `core/ldap/bulkImport`: the upload caps the number and size of text fields
+  and parts, not only the file size, closing a pre-authorization memory
+  exhaustion. The documented request is unaffected; an over-bound upload
+  answers `400`, an oversized file `413`
   ([GHSA-3gm6-h6rg-w6qx](https://github.com/linagora/ldap-rest/security/advisories/GHSA-3gm6-h6rg-w6qx),
-  [GHSA-g42p-84vw-x8rc](https://github.com/linagora/ldap-rest/security/advisories/GHSA-g42p-84vw-x8rc))
-- `sync-james` no longer lets a `mail` or alias value stored in the directory
-  redirect its James WebAdmin calls — made with the operator's global token —
-  to another user. A tenant administrator could otherwise embed `/`, `?`, `#`,
-  `%` or `..` in an address; such a value is now skipped and logged, and counted
-  in the summary's errors
-  ([GHSA-qrh5-4p4r-gwcr](https://github.com/linagora/ldap-rest/security/advisories/GHSA-qrh5-4p4r-gwcr))
-- `authzPerBranch` and `authzDynamic`: moving an entry (or an organization
-  subtree) out of a branch now requires `delete` on the source branch, not
-  the `read` the default config grants on every branch. Read on a branch was
-  enough to move its entries into one the caller writes and take them over
-  ([GHSA-xjxg-wxc4-9729](https://github.com/linagora/ldap-rest/security/advisories/GHSA-xjxg-wxc4-9729)).
-  Administrators who relied on read-only source branches for moves must grant
-  `delete` on those branches
-  ([docs](docs/usage/plugins/auth/authz-per-branch.md#example-5-move-operations-authorization)).
-- A write no longer logs its cleartext password. The known credential
-  attributes are masked where a write is recorded: the per-entry dump on each
-  creation at `--log-level debug`, the entry logged when an add fails, and
-  the changes logged when a modify (`PUT`, a password reset, an organization
-  or Twake update) is refused. A failed add logs the error's message, not the
-  error object with its stack and the directory's own fields, and a submitted
-  credential a directory echoes in its diagnostic is masked out of the error
-  before it is logged or returned. A SCIM mapping's `writeOnly` attributes are
-  added to this mask, so a credential a deployment holds under its own
-  attribute name is kept out of the logs, not only out of the API responses
+  [GHSA-g42p-84vw-x8rc](https://github.com/linagora/ldap-rest/security/advisories/GHSA-g42p-84vw-x8rc)).
+- `sync-james`: a `mail` or alias value stored in the directory can no longer
+  redirect James WebAdmin calls to another user; an address containing `/`,
+  `?`, `#`, `%` or `..` is skipped, logged and counted as an error
+  ([GHSA-qrh5-4p4r-gwcr](https://github.com/linagora/ldap-rest/security/advisories/GHSA-qrh5-4p4r-gwcr)).
+- `authzPerBranch` and `authzDynamic`: moving an entry out of a branch now
+  requires `delete` on the source branch, not `read`. Administrators who
+  relied on read-only source branches for moves must grant `delete`
+  ([GHSA-xjxg-wxc4-9729](https://github.com/linagora/ldap-rest/security/advisories/GHSA-xjxg-wxc4-9729),
+  [upgrade note](docs/usage/upgrading.md#moving-an-entry-out-of-a-branch-requires-delete-on-that-branch)).
+- A write no longer logs its cleartext password: the known credential
+  attributes, and a SCIM mapping's `writeOnly` attributes, are masked in the
+  debug entry dump and in what is logged when a write is refused
   ([GHSA-6wcq-3p3f-jq5r](https://github.com/linagora/ldap-rest/security/advisories/GHSA-6wcq-3p3f-jq5r)).
-- SCIM: a base supplied through `--scim-user-base-header` /
-  `--scim-group-base-header` no longer overrides the per-tenant map, wildcard
-  or template. The header is now ranked below them, so it only replaces the
-  static/fallback base and a tenant can no longer point it at another
-  tenant's branch under the shared root. The header remains intended for a
-  single trusted caller; its mode and precedence are now documented
-  ([GHSA-gpg9-qp2f-6gf3](https://github.com/linagora/ldap-rest/security/advisories/GHSA-gpg9-qp2f-6gf3))
-- `core/bcl`: a "log out everywhere" now ends only the sessions that existed
-  when it was issued. The mark it leaves was cleared by the next login, so a
-  login — the provider's own, logging back in on its own — revived every
-  session that logout had ended, a copy of an older cookie included. The mark
-  now keeps the logout's issued-at and is weighed against each session's own,
-  so a later login survives while the older sessions stay ended
-  ([GHSA-w8rx-j8m4-v8h6](https://github.com/linagora/ldap-rest/security/advisories/GHSA-w8rx-j8m4-v8h6)).
-  See [back-channel logout](docs/usage/plugins/auth/back-channel-logout.md#a-log-out-everywhere-weighs-a-sessions-age);
-  a roll-back past this release needs [a note](docs/usage/upgrading.md#a-roll-back-past-the-back-channel-logout-fix-re-opens-it).
-- A flat entity's `POST …/:id/move` no longer tells a caller whether a DN
-  exists outside the branches they can read. The move is authorized before
-  its target is read, so an unreadable target is refused with `403` whether
-  or not it exists, where an absent one used to answer `404`
+- SCIM: a base from `--scim-user-base-header` / `--scim-group-base-header` no
+  longer overrides the per-tenant map, wildcard or template; it is ranked
+  below them and only replaces the static/fallback base
+  ([GHSA-gpg9-qp2f-6gf3](https://github.com/linagora/ldap-rest/security/advisories/GHSA-gpg9-qp2f-6gf3)).
+- `core/bcl`: a "log out everywhere" ends only the sessions that existed when
+  it was issued, and a later login survives instead of reviving the ended ones
+  ([GHSA-w8rx-j8m4-v8h6](https://github.com/linagora/ldap-rest/security/advisories/GHSA-w8rx-j8m4-v8h6);
+  a roll-back past this release needs an
+  [upgrade note](docs/usage/upgrading.md#a-roll-back-past-the-back-channel-logout-fix-re-opens-it)).
+- A flat entity's `POST …/:id/move` authorizes before reading the target, so
+  an unreadable target is refused `403` whether or not it exists, with no
+  `404` existence oracle
   ([GHSA-6f4c-hfvh-h5vg](https://github.com/linagora/ldap-rest/security/advisories/GHSA-6f4c-hfvh-h5vg)).
-- A SCIM single-resource route (`GET`/`PUT`/`PATCH`/`DELETE` on `/Users/:id`
-  or `/Groups/:id`) now acts only on an entry of the resource's object class.
-  An entry of another kind that sat at the resolved DN, or carried the id
-  attribute, could otherwise be read, altered or deleted through the wrong
-  route — `DELETE /Groups/<cn>` reaching a non-group leaf, say — which
-  affected deployments leaving the SCIM bases at `--ldap-base`
+- SCIM single-resource routes (`/Users/:id`, `/Groups/:id`) act only on an
+  entry of the resource's object class, not on another kind of entry at the
+  same DN
   ([GHSA-ppjv-f9pw-7pj5](https://github.com/linagora/ldap-rest/security/advisories/GHSA-ppjv-f9pw-7pj5)).
-- `lsc-plugin`: the LSC connector now sends the whole destination DN, escaped,
-  for update, delete, rename and group-member calls, instead of the bare RDN
-  value. The bare value let a source naming attribute (a `uid` or `cn`) that
-  was itself a DN be re-read by the server as a DN and redirect the call to
-  another entry, since both server routes accept a name or a DN. A
-  multi-valued RDN is now refused rather than resolved on an arbitrary one of
-  its values
+- `lsc-plugin`: the connector sends the whole escaped destination DN, not the
+  bare RDN value, so a naming attribute that is itself a DN can no longer
+  redirect a call; a multi-valued RDN is refused
   ([GHSA-72rf-jqhc-qr5x](https://github.com/linagora/ldap-rest/security/advisories/GHSA-72rf-jqhc-qr5x)).
-- A SCIM Bulk operation is now authorized on its own method and path. A Bulk
-  envelope reaches the server as a single `POST /Bulk`, so `authzPerRoute`
-  matched it once and let every operation it carried through; a caller allowed
-  to post bulk envelopes could thus make changes its route rules forbade it
-  directly, such as deleting a user. Each inner operation is now judged as a
-  direct request would be, and one the rules refuse answers `403` in its slot
-  of the Bulk response
+- SCIM Bulk: each inner operation is authorized on its own method and path; one
+  the rules refuse answers `403` in its slot of the Bulk response
   ([GHSA-ffxx-684f-mg6q](https://github.com/linagora/ldap-rest/security/advisories/GHSA-ffxx-684f-mg6q)).
-- A storage read that fails is no longer answered as "absent": the backends
-  raise it, and Back-Channel Logout refuses a session it cannot check. An
-  ended OIDC session was otherwise served again while the store errored —
-  through an outage or load on the pool — the fail-open the feature exists
-  to prevent
+- A failed storage read is raised, not treated as "absent", so Back-Channel
+  Logout no longer serves an ended session during a store outage; the
+  dependent OIDC sessions are refused instead
   ([GHSA-vxfp-4x22-82h6](https://github.com/linagora/ldap-rest/security/advisories/GHSA-vxfp-4x22-82h6)).
-  During a store outage, OIDC sessions that depend on it are refused.
 - The flat entity and group listing routes no longer serve credential
-  attributes when a client names them (`?attributes=pwdHistory`): the
-  password, previous password hashes, `sambaNTPassword` and the directory's
-  other credential attributes are dropped from every projected answer, as
-  the raw API and SCIM already hold
+  attributes when a client names them (`?attributes=pwdHistory`), as the raw
+  API and SCIM already held
   ([GHSA-x7jg-66x8-f335](https://github.com/linagora/ldap-rest/security/advisories/GHSA-x7jg-66x8-f335)).
-- `authzPerBranch`: writing an entry that carries authorization rules — a
-  group named in `authz_per_branch_config.groups`, or an account whose
-  identity is a key of `users` — now requires holding, with write, every
-  branch those rules grant. A delegated administrator could otherwise claim
-  such an entry into their own branch, join it or reset its password, and
-  take over whatever it administers, up to the whole directory
+- `authzPerBranch`: writing an entry that carries authorization rules now
+  requires holding, with write, every branch those rules grant, so it cannot
+  be claimed and taken over
   ([GHSA-wcjr-ww3x-r3vf](https://github.com/linagora/ldap-rest/security/advisories/GHSA-wcjr-ww3x-r3vf)).
-- With `--authz-filter-attached-entries` and no `--authz-transit-branch`, an
-  entry carrying no organization link is judged on its parent branch again,
-  not claimable by any administrator with write on a destination alone. Set
-  a transit branch to hand such entries over deliberately.
-- `twake/cozyProvision` (deprecated): a SCIM delete destroys the Cozy
-  instance only when no other directory entry still carries the same
-  userName, and a `409` on create is no longer treated as success when
-  another entry holds it. Under a multi-tenant SCIM base two tenants' users
-  share one instance name, so without this one tenant's delete could wipe
-  another tenant's instance
-  ([GHSA-jxmm-wrpx-2fm7](https://github.com/linagora/ldap-rest/security/advisories/GHSA-jxmm-wrpx-2fm7))
-- The organization modify, delete and move routes act only on an
-  organizational unit under `--ldap-top-organization`, and the per-user
-  password-policy routes (`/users/:id/password-status`, `/unlock`,
-  `/password-policy`) only on a user directly under `--ldap-users-base`. Any
-  other DN is refused. Previously a principal authorized for these routes
-  alone could read, modify, move or delete an arbitrary entry, including an
-  administrator account
-  ([GHSA-j8v9-9cfr-3j8x](https://github.com/linagora/ldap-rest/security/advisories/GHSA-j8v9-9cfr-3j8x))
-- `core/auth/authzLinid1`: an organization entry can no longer be relinked to
-  another organization by an administrator who does not write the branch it
-  sits in. An unlinked organization was wrongly treated as "in transit" and
-  claimable with write on the destination alone, which allowed a tenant
-  takeover (GHSA-2xqj-m37x-p844)
-  ([transit](docs/usage/plugins/auth/authz-linid1.md#transit-handing-an-entry-over))
+  With `--authz-filter-attached-entries` and no `--authz-transit-branch`, an
+  entry with no organization link is judged on its parent branch again; set a
+  transit branch to hand such entries over deliberately.
+- `twake/cozyProvision` (deprecated): a SCIM delete destroys the Cozy instance
+  only when no other entry carries the same userName, and a `409` on create is
+  no longer treated as success, so one tenant can no longer wipe another's
+  instance under a shared SCIM base
+  ([GHSA-jxmm-wrpx-2fm7](https://github.com/linagora/ldap-rest/security/advisories/GHSA-jxmm-wrpx-2fm7)).
+- The organization modify/delete/move routes act only on an organizational
+  unit under `--ldap-top-organization`, and the per-user password-policy
+  routes only on a user under `--ldap-users-base`; any other DN is refused
+  ([GHSA-j8v9-9cfr-3j8x](https://github.com/linagora/ldap-rest/security/advisories/GHSA-j8v9-9cfr-3j8x)).
+- `core/auth/authzLinid1`: an unlinked organization can no longer be relinked
+  by an administrator who does not write the branch it sits in
+  (GHSA-2xqj-m37x-p844,
+  [transit](docs/usage/plugins/auth/authz-linid1.md#transit-handing-an-entry-over)).
 - `core/auth/llng`: a request whose path holds a `.` or `..` segment (in any
-  percent-encoded spelling) is refused with `400`. `lemonldap-ng-handler`
-  resolved such a segment away before matching the location rules, while
-  Express kept it as a route parameter, so a route a rule refused could run
-  under a parent rule (GHSA-9fh2-4jcw-gm6h)
-  ([location rules](docs/usage/plugins/auth/llng.md#location-rules-and-letter-case))
+  encoding) is refused `400`, so a route a location rule refused can no longer
+  run under a parent rule (GHSA-9fh2-4jcw-gm6h,
+  [location rules](docs/usage/plugins/auth/llng.md#location-rules-and-letter-case)).
 
 ## v2.8.0 (2026-12-03)
 
