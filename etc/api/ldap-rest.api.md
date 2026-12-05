@@ -1249,6 +1249,8 @@ type OidcLogoutToken = OidcSessionClaims;
 // @public
 interface OidcSessionClaims {
     // (undocumented)
+    iat?: number;
+    // (undocumented)
     iss: string;
     // (undocumented)
     session?: string;

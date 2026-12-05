@@ -899,6 +899,8 @@ export type OidcLogoutToken = OidcSessionClaims;
 // @public
 export interface OidcSessionClaims {
     // (undocumented)
+    iat?: number;
+    // (undocumented)
     iss: string;
     // (undocumented)
     session?: string;
