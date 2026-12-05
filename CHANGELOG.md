@@ -4,6 +4,12 @@
 
 ### Security
 
+- `sync-james` no longer lets a `mail` or alias value stored in the directory
+  redirect its James WebAdmin calls — made with the operator's global token —
+  to another user. A tenant administrator could otherwise embed `/`, `?`, `#`,
+  `%` or `..` in an address; such a value is now skipped and logged, and counted
+  in the summary's errors
+  ([GHSA-qrh5-4p4r-gwcr](https://github.com/linagora/ldap-rest/security/advisories/GHSA-qrh5-4p4r-gwcr))
 - `authzPerBranch` and `authzDynamic`: moving an entry (or an organization
   subtree) out of a branch now requires `delete` on the source branch, not
   the `read` the default config grants on every branch. Read on a branch was
