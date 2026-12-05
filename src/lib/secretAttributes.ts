@@ -84,3 +84,45 @@ export function maskSecretChanges(
     },
   }));
 }
+
+const collectSecretValues = (
+  pairs: Iterable<[string, unknown]>,
+  out: string[]
+): string[] => {
+  for (const [key, value] of pairs)
+    if (isSecretAttribute(key))
+      for (const v of Array.isArray(value) ? value : [value])
+        if (typeof v === 'string' && v.length > 0) out.push(v);
+  return out;
+};
+
+/** Every credential value an entry carries, for redaction. */
+export function secretValuesOf(entry: Record<string, unknown>): string[] {
+  return collectSecretValues(Object.entries(entry), []);
+}
+
+/** Every credential value a modification list carries, for redaction. */
+export function secretValuesOfChanges(
+  changes: readonly { modification: { type: string; values?: unknown } }[]
+): string[] {
+  return collectSecretValues(
+    changes.map(({ modification }) => [modification.type, modification.values]),
+    []
+  );
+}
+
+/**
+ * Replace every occurrence of a known credential value with a mask. Covers the
+ * case a directory echoes a submitted value back in its diagnostic message: it
+ * is masked before that message reaches a log or an HTTP answer. A no-op when
+ * no secret was submitted.
+ */
+export function redactSecretValues(
+  text: string,
+  secrets: readonly string[]
+): string {
+  let out = text;
+  for (const secret of secrets)
+    if (secret.length > 0) out = out.split(secret).join('***');
+  return out;
+}

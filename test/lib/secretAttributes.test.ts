@@ -10,6 +10,9 @@ import {
   isSecretAttribute,
   maskSecretAttributes,
   maskSecretChanges,
+  redactSecretValues,
+  secretValuesOf,
+  secretValuesOfChanges,
 } from '../../src/lib/secretAttributes';
 
 describe('maskSecretAttributes', () => {
@@ -101,5 +104,39 @@ describe('maskSecretChanges', () => {
       },
     ]);
     expect(masked[0].modification.values).to.equal('***');
+  });
+});
+
+describe('secretValuesOf / secretValuesOfChanges', () => {
+  it('collects the credential values of an entry, arrays included', () => {
+    expect(
+      secretValuesOf({
+        uid: 'jdoe',
+        userPassword: 'p1',
+        pwdHistory: ['h1', 'h2'],
+      }).sort()
+    ).to.deep.equal(['h1', 'h2', 'p1']);
+  });
+
+  it('collects the credential values of a modification list', () => {
+    expect(
+      secretValuesOfChanges([
+        { modification: { type: 'userPassword', values: ['p1'] } },
+        { modification: { type: 'cn', values: ['Jane'] } },
+      ])
+    ).to.deep.equal(['p1']);
+  });
+});
+
+describe('redactSecretValues', () => {
+  it('masks every occurrence of a known secret and is a no-op without one', () => {
+    expect(
+      redactSecretValues(
+        "constraint violation: 'cleartext-secret' is too short",
+        ['cleartext-secret']
+      )
+    ).to.not.include('cleartext-secret');
+    const untouched = 'entry already exists';
+    expect(redactSecretValues(untouched, [])).to.equal(untouched);
   });
 });

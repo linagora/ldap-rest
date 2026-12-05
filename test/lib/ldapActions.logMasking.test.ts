@@ -66,4 +66,35 @@ describe('Credential masking in the refused-write log', function () {
     expect(failed).to.not.include('cleartext-secret');
     expect(failed).to.include('***');
   });
+
+  it('masks a password a directory echoes back in its error', async () => {
+    // The suite's OpenLDAP does not echo submitted values; some directories do
+    // (a ppolicy diagnostic, say). The refused write's error is what the error
+    // middleware logs and the handler returns, so the value must be masked out
+    // of it at the source. Make the connection raise such an error.
+    const pool = (
+      server.ldap as unknown as { pool: { withConnection: unknown } }
+    ).pool;
+    const original = pool.withConnection;
+    pool.withConnection = (): Promise<never> =>
+      Promise.reject(
+        new Error("constraintViolation: value 'cleartext-secret' is too weak")
+      );
+    let message = '';
+    try {
+      await server.ldap.modify(`uid=someone,ou=users,${base}`, {
+        replace: { userPassword: 'cleartext-secret' },
+      });
+    } catch (err) {
+      message = err instanceof Error ? err.message : String(err);
+    } finally {
+      pool.withConnection = original;
+    }
+    expect(message, 'the write is refused').to.not.equal('');
+    expect(
+      message,
+      'the echoed password is masked in the thrown error'
+    ).to.not.include('cleartext-secret');
+    expect(message).to.include('***');
+  });
 });
