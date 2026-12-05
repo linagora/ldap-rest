@@ -4,10 +4,11 @@
 
 ### Security
 
-- A failed flat-entity creation no longer logs the submitted entry with its
-  cleartext password: credential attributes are masked in the `add` log
-  lines, so a server-side add failure (or `--log-level debug`) does not
-  write new accounts' initial passwords to the logs
+- Flat-entity creation no longer logs the submitted entry with its
+  cleartext password. Credential attributes are masked in the `add` log
+  lines, so a new account's initial password stays out of the logs — both
+  the per-entry dump written on every creation at `--log-level debug` and
+  the entry logged when a server-side add fails
   ([GHSA-6wcq-3p3f-jq5r](https://github.com/linagora/ldap-rest/security/advisories/GHSA-6wcq-3p3f-jq5r)).
 
 ## v2.8.0 (2026-12-03)

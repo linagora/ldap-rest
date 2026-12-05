@@ -1526,10 +1526,9 @@ export default abstract class LdapFlat extends DmPlugin {
 
     [dn, entry] = await this.ownHooks.chain('add', [dn, entry]);
 
-    // Debug log entry before sending to LDAP. The password and other
-    // credential material are masked: an entry carries them as the client
-    // sent them, and the logs have wider access than the directory
-    // (GHSA-6wcq-3p3f-jq5r).
+    // The password and other credential material are masked before any log
+    // line: an entry carries them as the client sent them, and the logs
+    // have wider access than the directory.
     const loggable = maskSecretAttributes(entry);
     this.logger.debug('Adding LDAP entry:', {
       dn,
