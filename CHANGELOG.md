@@ -4,6 +4,12 @@
 
 ### Security
 
+- The flat entity and group listing routes no longer serve credential
+  attributes when a client names them (`?attributes=pwdHistory`): the
+  password, previous password hashes, `sambaNTPassword` and the directory's
+  other credential attributes are dropped from every projected answer, as
+  the raw API and SCIM already hold
+  ([GHSA-x7jg-66x8-f335](https://github.com/linagora/ldap-rest/security/advisories/GHSA-x7jg-66x8-f335)).
 - `authzPerBranch`: writing an entry that carries authorization rules — a
   group named in `authz_per_branch_config.groups`, or an account whose
   identity is a key of `users` — now requires holding, with write, every
