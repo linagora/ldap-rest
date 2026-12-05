@@ -65,6 +65,8 @@ describe('isSecretAttribute', () => {
     expect(isSecretAttribute('{2.16.840.1.113730.3.1.24}')).to.equal(true);
     // With an attribute option (a subtype): still the same attribute.
     expect(isSecretAttribute('userPassword;binary')).to.equal(true);
+    // Surrounding whitespace does not hide it.
+    expect(isSecretAttribute(' userPassword ')).to.equal(true);
     expect(isSecretAttribute('cn')).to.equal(false);
   });
 });
