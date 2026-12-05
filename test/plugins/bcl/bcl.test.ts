@@ -2,7 +2,7 @@
  * Back-Channel Logout over the shared store.
  *
  * The policy is what lives here now: which keys a token kills, how long a
- * mark is kept, and what a login forgets. Where the marks go is
+ * mark is kept, and which sessions a `sub` logout outlives. Where the marks go is
  * `core/storage`'s business, and this suite uses the file backend so it needs
  * no directory server.
  *
@@ -211,5 +211,40 @@ describe('Back-Channel Logout, over the shared store', function () {
     await record({ iss: ISS, sid: 'S6' });
     await record({ iss: ISS, sid: 'S6' });
     expect(await alive({ iss: ISS, sid: 'S6' })).to.equal(false);
+  });
+
+  it('should let a session issued in the same second as the logout survive', async () => {
+    // "at or after" is the line: a session whose issued-at equals the logout
+    // time is not undone by it. Sub-second collisions fall on the safe side.
+    await record({ iss: ISS, sub: 'dave', iat: 1000 });
+    expect(
+      await alive({ iss: ISS, sub: 'dave', iat: 1000 }),
+      'issued-at equal to the logout time stands'
+    ).to.equal(true);
+  });
+
+  it('should honour a legacy sub mark written as the constant "1"', async () => {
+    // A version before this one stored "1" for every mark. A `sub` one left
+    // in the shared store across an upgrade must still end the sessions it
+    // recorded, not read as a logout at epoch second 1 that every session
+    // outlives.
+    await storage.store.set(
+      'bcl',
+      `${ISS}|sub|legacy`,
+      '1',
+      Date.now() + 3600_000
+    );
+    expect(
+      await alive({ iss: ISS, sub: 'legacy', iat: 2_000_000_000 }),
+      'a legacy "1" sub mark still ends a session'
+    ).to.equal(false);
+  });
+
+  it('no longer subscribes to oidclogin', async () => {
+    // The fix weighs a session's age instead of clearing the mark at login,
+    // so the plugin reacts to no login event.
+    expect((bcl.hooks as Record<string, unknown>).oidclogin).to.equal(
+      undefined
+    );
   });
 });

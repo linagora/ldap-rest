@@ -11,6 +11,8 @@
   now keeps the logout's issued-at and is weighed against each session's own,
   so a later login survives while the older sessions stay ended
   ([GHSA-w8rx-j8m4-v8h6](https://github.com/linagora/ldap-rest/security/advisories/GHSA-w8rx-j8m4-v8h6)).
+  See [back-channel logout](docs/usage/plugins/auth/back-channel-logout.md#a-log-out-everywhere-weighs-a-sessions-age);
+  a roll-back past this release needs [a note](docs/usage/upgrading.md#from-280).
 
 ## v2.8.0 (2026-12-03)
 

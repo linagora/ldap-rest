@@ -159,10 +159,13 @@ export default class Bcl extends DmPlugin {
         if (kind !== 'sub') return [claims, false];
         // A `sub` mark ends every session of that person that existed when
         // the logout was issued. A session issued at or after it survives, so
-        // a later login is not undone; one issued before it, or one that
-        // carries no issued-at to compare, is ended. Weighing the age rather
-        // than clearing the mark at login is what keeps a "log out everywhere"
-        // from being forgotten — a stolen cookie included.
+        // a later login stands; one issued before it, or one that carries no
+        // issued-at to compare, is ended.
+        //
+        // An upgrade can meet a `sub` mark a prior version wrote as the
+        // constant `'1'` rather than a time: read it as older than any
+        // session, so the logout it recorded still holds until it expires.
+        if (mark === '1') return [claims, false];
         const since = Number(mark);
         if (
           !Number.isFinite(since) ||

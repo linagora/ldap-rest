@@ -106,6 +106,19 @@ ended. A session that carries no issued-at to compare is ended, not let
 through. The mark is left in place for the whole retention — a later login
 does not clear it — so the logout keeps ending the sessions it was meant to.
 
+Two consequences follow from weighing the issued-at:
+
+- A session stays live only while it holds an id token issued at or after the
+  logout. A genuine sign-in mints a fresh id token, so the user returns at
+  once; a session that is only replayed — the same cookie, no new
+  authentication — keeps its old id token and stays ended until the mark
+  expires. That is the point: reviving it on a bare login is the very hole this
+  closes.
+- The comparison is to the second. A logout token that carries no `iat` (Dex
+  sends none) is timed at reception instead, and two events in the same second
+  fall on the safe side, the session surviving. Providers that stamp `iat` on
+  the logout token, or a sub-second clock, remove the ambiguity.
+
 ## Failures Are Not Swallowed
 
 If the store cannot record a tombstone, the provider is answered `400` rather
