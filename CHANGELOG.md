@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Security
+
+- `sync-james`: `mail` and alias values read from the directory are now
+  percent-encoded as single WebAdmin URL segments, and a value that cannot be
+  (`.`, `..`, empty) is skipped. A tenant administrator could otherwise embed
+  `/`, `?`, `#`, `%` or `..` in an address and redirect the catch-up job's
+  WebAdmin calls — made with the operator's global token — to another James
+  user (GHSA-qrh5-4p4r-gwcr)
+
 ## v2.8.0 (2026-12-03)
 
 ### Added
