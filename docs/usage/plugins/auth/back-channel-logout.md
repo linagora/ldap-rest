@@ -92,15 +92,19 @@ naming only `core/bcl` loads the store anyway; and `core/storage` is in the
 priority list, so one that names both gets a single instance whichever comes
 first.
 
-## What a Login Forgets
+## A Log-Out-Everywhere Weighs a Session's Age
 
-A mark on the `sub` kills every session of that person. Left in place it
-would also kill the sessions created _after_ it, for the whole retention —
-so a successful login clears the marks matching its own claims.
+A mark on the `sub` kills every session of that person. It must not kill the
+sessions created _after_ it, or a login would never take while the mark stood;
+and it must keep killing the ones created _before_ it, or a copy of an older
+cookie — a stolen one included — would work again.
 
-This has a consequence worth knowing, which the SDK's own default shares: a
-login also revives sessions that a "log out everywhere" token killed without
-naming a `sid`.
+So the `sub` mark keeps the time the logout was issued (the logout token's
+`iat`), and a session is weighed against it by the issued-at of its own id
+token: one issued at or after the logout survives, one issued before it is
+ended. A session that carries no issued-at to compare is ended, not let
+through. The mark is left in place for the whole retention — a later login
+does not clear it — so the logout keeps ending the sessions it was meant to.
 
 ## Failures Are Not Swallowed
 

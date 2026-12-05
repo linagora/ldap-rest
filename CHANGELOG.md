@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Security
+
+- `core/bcl`: a "log out everywhere" now ends only the sessions that existed
+  when it was issued. The mark it leaves was cleared by the next login, so a
+  login — the provider's own, logging back in on its own — revived every
+  session that logout had ended, a copy of an older cookie included. The mark
+  now keeps the logout's issued-at and is weighed against each session's own,
+  so a later login survives while the older sessions stay ended
+  ([GHSA-w8rx-j8m4-v8h6](https://github.com/linagora/ldap-rest/security/advisories/GHSA-w8rx-j8m4-v8h6)).
+
 ## v2.8.0 (2026-12-03)
 
 ### Added

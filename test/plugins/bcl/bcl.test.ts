@@ -32,8 +32,6 @@ describe('Back-Channel Logout, over the shared store', function () {
     (bcl.hooks.oidclogouttoken as (c: OidcSessionClaims) => Promise<void>)(
       claims
     );
-  const login = async (claims: OidcSessionClaims): Promise<void> =>
-    (bcl.hooks.oidclogin as (c: OidcSessionClaims) => Promise<void>)(claims);
   const alive = async (claims: OidcSessionClaims): Promise<boolean> => {
     const [, valid] = await (
       bcl.hooks.oidcsessionvalid as (
@@ -158,21 +156,29 @@ describe('Back-Channel Logout, over the shared store', function () {
     ).to.equal(false);
   });
 
-  it('should forget what would kill a session just established', async () => {
-    await record({ iss: ISS, sid: 'S3', sub: 'bob' });
-    expect(
-      await alive({ iss: ISS, sid: 'S4', sub: 'bob' }),
-      'a new session is dead while the sub mark stands'
-    ).to.equal(false);
+  it('should end the sessions a log-out-everywhere predates, not the later ones', async () => {
+    // A `sub` mark ends every session of that person issued before the logout,
+    // and only those: a login after it is not revived by it, and a copy of an
+    // older cookie — a stolen one included — stays dead. The session the
+    // logout actually named by its own `sid` is ended outright, whatever its
+    // age. The mark keeps the logout's issued-at; sessions carry the id token's.
+    await record({ iss: ISS, sid: 'S3', sub: 'bob', iat: 1000 });
 
-    await login({ iss: ISS, sid: 'S4', sub: 'bob' });
     expect(
-      await alive({ iss: ISS, sid: 'S4', sub: 'bob' }),
-      'and alive once login has cleared it'
+      await alive({ iss: ISS, sid: 'S4', sub: 'bob', iat: 500 }),
+      'a session issued before the logout is ended'
+    ).to.equal(false);
+    expect(
+      await alive({ iss: ISS, sid: 'S4', sub: 'bob', iat: 2000 }),
+      'a session issued after it is not'
     ).to.equal(true);
     expect(
-      await alive({ iss: ISS, sid: 'S3', sub: 'bob' }),
-      'while the session actually logged out stays dead'
+      await alive({ iss: ISS, sid: 'S3', sub: 'bob', iat: 2000 }),
+      'and the session the logout named by sid stays dead whatever its age'
+    ).to.equal(false);
+    expect(
+      await alive({ iss: ISS, sub: 'bob' }),
+      'a session with no issued-at to weigh is ended, not let through'
     ).to.equal(false);
   });
 
