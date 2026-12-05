@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+### Security
+
+- `authzPerBranch`: writing an entry that carries authorization rules — a
+  group named in `authz_per_branch_config.groups`, or an account whose
+  identity is a key of `users` — now requires holding, with write, every
+  branch those rules grant. A delegated administrator could otherwise claim
+  such an entry into their own branch, join it or reset its password, and
+  take over whatever it administers, up to the whole directory
+  ([GHSA-wcjr-ww3x-r3vf](https://github.com/linagora/ldap-rest/security/advisories/GHSA-wcjr-ww3x-r3vf)).
+- With `--authz-filter-attached-entries` and no `--authz-transit-branch`, an
+  entry carrying no organization link is judged on its parent branch again,
+  not claimable by any administrator with write on a destination alone. Set
+  a transit branch to hand such entries over deliberately.
+
 ## v2.8.0 (2026-12-03)
 
 ### Added

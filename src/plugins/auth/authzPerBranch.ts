@@ -13,7 +13,7 @@ import type { AuthConfig, BranchPermissions } from '../../config/args.js';
 import type { DmRequest } from '../../lib/auth/base.js';
 import AuthzBase, { mostSpecificBranchRule } from '../../lib/authz/base.js';
 import { AmbiguousIdentityError } from '../../lib/errors.js';
-import { escapeLdapFilter, normalizeDn } from '../../lib/utils.js';
+import { escapeLdapFilter, getRdn, normalizeDn } from '../../lib/utils.js';
 import { warnUnmatchedRuleKeys } from '../../lib/auth/base.js';
 
 interface CachedGroups {
@@ -232,6 +232,34 @@ export default class AuthzPerBranch extends AuthzBase {
     for (const groupDn of await this.getUserGroups(uid))
       branches.push(...Object.keys(this.groupRules(groupDn) ?? {}));
     return [...new Set(branches)];
+  }
+
+  /**
+   * The branches a write on `dn` hands its rules out for, so that taking
+   * the entry over is held to them. Here rights come from the config, not a
+   * directory attribute: a group named in `groups`, an account whose
+   * identity is a key of `users`, or an account in a configured group all
+   * carry the branches their rules write or delete (GHSA-wcjr-ww3x-r3vf).
+   */
+  protected async administeredBranches(dn: string): Promise<string[]> {
+    if (!this.authConfig) return [];
+    const branches = new Set<string>();
+    const add = (rules?: GroupRules): void => {
+      for (const [branch, perms] of Object.entries(rules ?? {}))
+        if (perms?.write || perms?.delete) branches.add(branch);
+    };
+    add(this.groupRules(dn));
+    const [attr, ...rest] = getRdn(dn).split('=');
+    const value = rest.join('=').trim();
+    const mainAttr = (
+      this.config.ldap_user_main_attribute ?? 'uid'
+    ).toLowerCase();
+    if (value && attr?.toLowerCase() === mainAttr) {
+      add(this.authConfig.users?.[value]);
+      for (const groupDn of await this.getUserGroups(value))
+        add(this.groupRules(groupDn));
+    }
+    return [...branches];
   }
 
   /**
