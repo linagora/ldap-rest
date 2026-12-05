@@ -98,7 +98,7 @@ function getAliases(value) {
  * @returns {string}
  * @throws {Error} when a segment cannot be kept literal (empty, `.`, `..`)
  */
-export function webadminUrl(base, ...segments) {
+export function webadminUrlFor(base, ...segments) {
   let root = base;
   // The option value is stripped of trailing slashes one at a time: a regex
   // anchored to the end of a client-influenced string is a polynomial-regex
@@ -153,7 +153,7 @@ async function syncJames() {
 
     let url;
     try {
-      url = webadminUrl(jamesUrl, 'quota', 'users', mail, 'size');
+      url = webadminUrlFor(jamesUrl, 'quota', 'users', mail, 'size');
     } catch (err) {
       dm.logger.error(`Skipping quota for ${dn}: ${errorMessage(err)}`);
       stats.errors++;
@@ -221,7 +221,7 @@ async function syncJames() {
   async function fetchJamesAliases(mail) {
     let url;
     try {
-      url = webadminUrl(jamesUrl, 'address', 'aliases', mail);
+      url = webadminUrlFor(jamesUrl, 'address', 'aliases', mail);
     } catch (err) {
       dm.logger.error(`Skipping aliases for ${mail}: ${errorMessage(err)}`);
       return null;
@@ -291,7 +291,7 @@ async function syncJames() {
       }
       let url;
       try {
-        url = webadminUrl(
+        url = webadminUrlFor(
           jamesUrl,
           'address',
           'aliases',
@@ -330,7 +330,7 @@ async function syncJames() {
       }
       let url;
       try {
-        url = webadminUrl(
+        url = webadminUrlFor(
           jamesUrl,
           'address',
           'aliases',

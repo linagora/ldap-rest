@@ -4,12 +4,12 @@
 
 ### Security
 
-- `sync-james`: `mail` and alias values read from the directory are now
-  percent-encoded as single WebAdmin URL segments, and a value that cannot be
-  (`.`, `..`, empty) is skipped. A tenant administrator could otherwise embed
-  `/`, `?`, `#`, `%` or `..` in an address and redirect the catch-up job's
-  WebAdmin calls — made with the operator's global token — to another James
-  user (GHSA-qrh5-4p4r-gwcr)
+- `sync-james` no longer lets a `mail` or alias value stored in the directory
+  redirect its James WebAdmin calls — made with the operator's global token —
+  to another user. A tenant administrator could otherwise embed `/`, `?`, `#`,
+  `%` or `..` in an address; such a value is now skipped and logged, and counted
+  in the summary's errors
+  ([GHSA-qrh5-4p4r-gwcr](https://github.com/linagora/ldap-rest/security/advisories/GHSA-qrh5-4p4r-gwcr))
 
 ## v2.8.0 (2026-12-03)
 

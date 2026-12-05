@@ -8,7 +8,7 @@
 import { expect } from 'chai';
 
 // @ts-expect-error — the script is plain .mjs with no types
-import { webadminUrl } from '../../bin/sync-james.mjs';
+import { webadminUrlFor } from '../../bin/sync-james.mjs';
 
 describe('sync-james WebAdmin URLs built from directory values', () => {
   const base = 'http://james.url.test:8000';
@@ -24,21 +24,28 @@ describe('sync-james WebAdmin URLs built from directory values', () => {
 
   for (const [mail, segment] of cases) {
     it(`keeps ${mail} as one quota-URL segment`, () => {
-      expect(webadminUrl(base, 'quota', 'users', mail, 'size')).to.equal(
+      expect(webadminUrlFor(base, 'quota', 'users', mail, 'size')).to.equal(
         `${base}/quota/users/${segment}/size`
       );
     });
 
     it(`keeps ${mail} as one alias-URL segment`, () => {
       expect(
-        webadminUrl(base, 'address', 'aliases', mail, 'sources', 'a@test.org')
+        webadminUrlFor(
+          base,
+          'address',
+          'aliases',
+          mail,
+          'sources',
+          'a@test.org'
+        )
       ).to.equal(`${base}/address/aliases/${segment}/sources/a@test.org`);
     });
   }
 
   it('refuses a dot segment instead of sending the call elsewhere', () => {
     expect(() =>
-      webadminUrl(
+      webadminUrlFor(
         base,
         'address',
         'aliases',
@@ -50,13 +57,13 @@ describe('sync-james WebAdmin URLs built from directory values', () => {
   });
 
   it('refuses an empty segment', () => {
-    expect(() => webadminUrl(base, 'quota', 'users', '', 'size')).to.throw(
+    expect(() => webadminUrlFor(base, 'quota', 'users', '', 'size')).to.throw(
       'empty segment'
     );
   });
 
   it('does not double the separator when the base ends with a slash', () => {
-    expect(webadminUrl(`${base}/`, 'quota', 'users', 'a@test.org')).to.equal(
+    expect(webadminUrlFor(`${base}/`, 'quota', 'users', 'a@test.org')).to.equal(
       `${base}/quota/users/a@test.org`
     );
   });
