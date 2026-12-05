@@ -180,6 +180,18 @@ describe('LDAP Bulk Import Plugin', function () {
   });
 
   describe('Bulk Import', () => {
+    it('rejects an upload with too many text fields before parsing them', async function () {
+      // multer caps the fields and parts so a caller cannot buffer an
+      // unbounded body in memory (GHSA-3gm6-h6rg-w6qx, GHSA-g42p-84vw-x8rc).
+      const csvContent = 'uid,cn,sn,givenName,mail\n';
+      let req = request
+        .post('/api/v1/ldap/bulk-import/testusers')
+        .attach('file', Buffer.from(csvContent), 'test.csv');
+      for (let i = 0; i < 20; i++) req = req.field(`pad${i}`, 'x');
+      const res = await req;
+      expect(res.status).to.equal(400);
+    });
+
     it('should import users from valid CSV file', async function () {
       this.timeout(10000);
 

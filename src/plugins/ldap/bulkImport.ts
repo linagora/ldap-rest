@@ -4,7 +4,13 @@
  * @author LDAP-Rest Team
  */
 
-import type { Express, Request, Response } from 'express';
+import type {
+  Express,
+  NextFunction,
+  Request,
+  RequestHandler,
+  Response,
+} from 'express';
 import type { SearchResult } from 'ldapts';
 import multer from 'multer';
 import { parse as csvParse } from 'csv-parse/sync';
@@ -272,7 +278,20 @@ export default class LdapBulkImport extends DmPlugin {
 
     this.upload = multer({
       storage: multer.memoryStorage(),
-      limits: { fileSize: maxFileSize },
+      // Without these, busboy keeps `fields` and `parts` at Infinity and
+      // every text part is buffered in memory until the request ends: an
+      // authenticated caller could grow `req.body` past the heap with
+      // thousands of ~1 MiB text parts, before the per-row authorization in
+      // the handler runs. The handler reads one file and three flags.
+      limits: {
+        fileSize: maxFileSize,
+        files: 1,
+        fields: 10,
+        fieldSize: 1024,
+        fieldNameSize: 100,
+        parts: 12,
+        headerPairs: 20,
+      },
       fileFilter: (
         req: Express.Request,
         file: Express.Multer.File,
@@ -439,10 +458,30 @@ export default class LdapBulkImport extends DmPlugin {
       defineRoute(app, {
         method: 'post',
         path: `${this.config.api_prefix}/v1/ldap/bulk-import/${resourceName}`,
-        middleware: this.upload.single('file'),
+        middleware: this.uploadSingle(),
         handler: async ({ req, res }) => this.bulkImport(req, res, resource),
       });
     }
+  }
+
+  /**
+   * The upload middleware, with multer's limit errors answered as the client
+   * errors they are rather than reaching the server-error handler as 500: a
+   * too-large file is `413`, a field, part or name over the limit is `400`.
+   */
+  private uploadSingle(): RequestHandler {
+    const single = this.upload.single('file');
+    return (req: Request, res: Response, next: NextFunction): void => {
+      single(req, res, (err: unknown) => {
+        if (err instanceof multer.MulterError) {
+          const status = err.code === 'LIMIT_FILE_SIZE' ? 413 : 400;
+          res.status(status).json({ error: `Upload rejected: ${err.code}` });
+          return;
+        }
+        if (err) return next(err);
+        next();
+      });
+    };
   }
 
   /**
