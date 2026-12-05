@@ -1,3 +1,6 @@
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+
 import { expect } from 'chai';
 import express from 'express';
 import type { Express, RequestHandler } from 'express';
@@ -205,6 +208,45 @@ describe('LemonLDAP::NG location rules and the letter case of the path', () => {
         path: '/API/V1/LDAP/USERS/CaRoL',
         id: 'CaRoL',
       });
+    });
+
+    // Sent raw: a client parsing the URL with WHATWG `URL` resolves the dot
+    // segments before sending, so the request would never reach the server.
+    it('does not let a dot segment move a request to another location rule', async () => {
+      const server = app.listen(0, '127.0.0.1');
+      await new Promise(resolve => server.once('listening', resolve));
+      const { port } = server.address() as AddressInfo;
+      const raw = (path: string): Promise<number> =>
+        new Promise((resolve, reject) => {
+          http
+            .get(
+              {
+                host: '127.0.0.1',
+                port,
+                path,
+                headers: { Host: llngVhost, Cookie: bob },
+              },
+              res => {
+                res.resume();
+                resolve(res.statusCode ?? 0);
+              }
+            )
+            .on('error', reject);
+        });
+      try {
+        // bob is `staff`, so `^/api/v1/ldap/users` (reserved to `hr`) refuses
+        // him the plain path. Each dot spelling must not reach that route
+        // under another rule.
+        for (const path of [
+          '/api/v1/ldap/users/..',
+          '/api/v1/ldap/users/%2e%2e',
+          '/api/v1/ldap/users/%2E%2E',
+          '/api/v1/ldap/users/.',
+        ])
+          expect(await raw(path), path).to.equal(400);
+      } finally {
+        server.close();
+      }
     });
   });
 });
