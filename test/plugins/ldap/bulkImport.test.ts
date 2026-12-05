@@ -730,8 +730,9 @@ describe('LDAP Bulk Import Plugin', function () {
 
       authedServer = new DM();
       await authedServer.ready;
-      // The token authenticator registers first, so the dispatcher that runs
-      // it is mounted ahead of bulkImport's route: the ordering under test.
+      // registerPlugin mounts the auth dispatcher before any plugin route, so
+      // authentication runs ahead of bulkImport's upload parser whatever order
+      // these two register in: the ordering under test.
       await authedServer.registerPlugin(
         'authToken',
         new AuthToken(authedServer)
@@ -755,10 +756,11 @@ describe('LDAP Bulk Import Plugin', function () {
     const oversizedFile = () => Buffer.alloc(1024 + 1, 0x61);
 
     it('refuses an oversized upload with 401 before the body is parsed', async function () {
-      // No credentials: the dispatcher answers 401. Were the upload parser to
-      // run first, the oversized file would answer 413, so 401 proves auth
-      // precedes parsing and an unauthenticated caller spends no memory on the
-      // body.
+      // No credentials: the dispatcher answers 401 before uploadSingle runs, so
+      // no body parser reads the upload. Were the parser to run first, the
+      // oversized file would answer 413 instead, so 401, not 413, is the
+      // discriminator. (The socket bytes are still read; what this pins down is
+      // that parsing waits for authentication.)
       const res = await authedRequest
         .post('/api/v1/ldap/bulk-import/testusers')
         .attach('file', oversizedFile(), 'big.csv');
