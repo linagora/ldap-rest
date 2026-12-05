@@ -256,7 +256,10 @@ returns nothing either. Credential attributes (`userPassword`, `pwdHistory`,
 and gMSA passwords…, the list `core/ldap/raw` hides) are
 write-only whatever the file says, so a mapping such as
 `{ "scim": "password", "ldap": "userPassword" }` lets clients set passwords
-without ever reading the stored hash back.
+without ever reading the stored hash back. An attribute a mapping marks
+`writeOnly` is also added to the credential mask that keeps secrets out of the
+server's write logs, so a credential a deployment holds under its own attribute
+name is not logged in cleartext when a write is recorded or fails.
 
 `converter` turns the directory's text into the JSON type SCIM carries, and
 back, on write, on read and in filters (`eq`, `ne`, `gt`, `ge`, `lt`, `le`;

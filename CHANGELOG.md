@@ -11,7 +11,9 @@
   or Twake update) is refused. A failed add logs the error's message, not the
   error object with its stack and the directory's own fields, and a submitted
   credential a directory echoes in its diagnostic is masked out of the error
-  before it is logged or returned
+  before it is logged or returned. A SCIM mapping's `writeOnly` attributes are
+  added to this mask, so a credential a deployment holds under its own
+  attribute name is kept out of the logs, not only out of the API responses
   ([GHSA-6wcq-3p3f-jq5r](https://github.com/linagora/ldap-rest/security/advisories/GHSA-6wcq-3p3f-jq5r)).
 - A SCIM Bulk operation is now authorized on its own method and path. A Bulk
   envelope reaches the server as a single `POST /Bulk`, so `authzPerRoute`
