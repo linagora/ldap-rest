@@ -6,6 +6,7 @@
 import type { LdapUser, Schema, Config } from '../types.js';
 import type { UserApiClient } from '../api/UserApiClient.js';
 import { hasRole } from '../../shared/utils/schema.js';
+import { escapeHtml } from '../../shared/utils/dom.js';
 
 export class UserList {
   private container: HTMLElement;
@@ -195,14 +196,14 @@ export class UserList {
         return `
       <div
         class="tree-node"
-        data-dn="${user.dn}"
+        data-dn="${escapeHtml(user.dn)}"
       >
         <span class="material-icons">person</span>
         <div class="tree-node-content">
           <div class="tree-node-name">
-            ${name}
+            ${escapeHtml(name)}
           </div>
-          ${email ? `<div class="tree-node-email">${email}</div>` : ''}
+          ${email ? `<div class="tree-node-email">${escapeHtml(email)}</div>` : ''}
         </div>
       </div>
     `;
