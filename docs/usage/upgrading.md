@@ -4,6 +4,19 @@ What to check before deploying, newest first. Only releases that need a
 decision or a configuration change appear here; see the
 [CHANGELOG](../../CHANGELOG.md) for everything else.
 
+## From 2.8.0
+
+### Moving an entry out of a branch requires `delete` on that branch
+
+**Who is affected:** a deployment using `core/auth/authzPerBranch`,
+`authzLinid1` or `authzDynamic` whose administrators move or rename an entry
+out of a branch they hold with `read` but not `delete`.
+
+Moving or renaming an entry out of a branch now requires `delete` on the source
+branch, where `read` was enough before. An administrator who could move an
+entry out on `read` alone is answered `403`; grant them `delete` on that branch
+to allow the move again.
+
 ## From 2.5.0
 
 ### A console on another origin must be trusted for changes
