@@ -122,6 +122,68 @@ describe('SCIM converters', () => {
       );
     });
 
+    // #856: `new Date(value)` dropped the leading zeros of a fraction of
+    // ten digits or more
+    it('keeps the leading zeros of a long fraction', () => {
+      expect(
+        toLdap('0099-01-29T10:59:25.022242255555555+14:00', 'date', 'hireDate')
+      ).to.equal('00990128205925.022Z');
+      expect(
+        toLdap('0099-01-01T02:59:25.022242255555555+14:00', 'date', 'hireDate')
+      ).to.equal('00981231125925.022Z');
+      expect(toLdap('2024-01-31T12:00:00.0009999Z', 'date', 'a')).to.equal(
+        '20240131120000Z'
+      );
+      expect(toLdap('2024-01-31T12:00:00.9999Z', 'date', 'a')).to.equal(
+        '20240131120000.999Z'
+      );
+      expect(toLdap('2024-01-31T12:00:00.05-01:30', 'date', 'a')).to.equal(
+        '20240131133000.05Z'
+      );
+    });
+
+    // #858: Date.UTC read year 0 as 1900, which has no February 29
+    it('accepts February 29 of year 0000', () => {
+      expect(toLdap('0000-02-29T12:00:00Z', 'date', 'hireDate')).to.equal(
+        '00000229120000Z'
+      );
+      expect(toLdap('0000-02-29T00:00:00.5+14:00', 'date', 'a')).to.equal(
+        '00000228100000.5Z'
+      );
+      const read = fromLdap('0000022920.0', 'date');
+      expect(read).to.equal('0000-02-29T20:00:00Z');
+      expect(toLdap(read, 'date', 'hireDate')).to.equal('00000229200000Z');
+      refusal(
+        () => toLdap('0001-02-29T12:00:00Z', 'date', 'a'),
+        'invalidValue'
+      );
+      refusal(
+        () => toLdap('0100-02-29T12:00:00Z', 'date', 'a'),
+        'invalidValue'
+      );
+    });
+
+    // #859: GeneralizedTime has a four-digit year (RFC 4517 §3.3.13)
+    it('refuses an instant outside the years 0000-9999', () => {
+      for (const v of [
+        '9999-12-31T23:30:00-01:00',
+        '0000-01-01T00:30:00+01:00',
+      ])
+        refusal(() => toLdap(v, 'date', 'hireDate'), 'invalidValue');
+      expect(toLdap('9999-12-31T23:30:00+01:00', 'date', 'a')).to.equal(
+        '99991231223000Z'
+      );
+      expect(toLdap('9999-12-31T23:59:59.999Z', 'date', 'a')).to.equal(
+        '99991231235959.999Z'
+      );
+      expect(toLdap('0000-01-01T00:30:00-01:00', 'date', 'a')).to.equal(
+        '00000101013000Z'
+      );
+      expect(toLdap('0000-01-01T00:00:00Z', 'date', 'a')).to.equal(
+        '00000101000000Z'
+      );
+    });
+
     it('reads them back as JSON', () => {
       expect(fromLdap('TRUE', 'boolean')).to.equal(true);
       expect(fromLdap('FALSE', 'boolean')).to.equal(false);
@@ -138,6 +200,20 @@ describe('SCIM converters', () => {
       expect(fromLdap('maybe', 'boolean')).to.equal('maybe');
       expect(fromLdap('n/a', 'number')).to.equal('n/a');
       expect(fromLdap('soon', 'date')).to.equal('soon');
+    });
+
+    // #857: toISOString() writes such a year in expanded form
+    // (`-000001-…`, `+200499-…`), which is no xsd:dateTime
+    it('answers a directory time outside years 0000-9999 as stored', () => {
+      for (const v of ['0000010100+0530', '200499', '99991231235959-0100']) {
+        const read = fromLdap(v, 'date');
+        expect(read).to.equal(v);
+      }
+      for (const v of ['0000010100-0530', '99991231225959-0100']) {
+        const read = fromLdap(v, 'date');
+        expect(read).to.match(/^\d{4}-/);
+        expect(() => toLdap(read, 'date', 'hireDate')).not.to.throw();
+      }
     });
 
     it('answers an integer a JSON number would round as its text', () => {
@@ -272,6 +348,14 @@ describe('SCIM converters', () => {
 
     it('answers invalidFilter for a value of the wrong type', () => {
       refusal(() => scimFilterToLdap('level eq "x"', mapping), 'invalidFilter');
+      refusal(
+        () =>
+          scimFilterToLdap(
+            'validUntil eq "9999-12-31T23:30:00-01:00"',
+            mapping
+          ),
+        'invalidFilter'
+      );
     });
   });
 });
