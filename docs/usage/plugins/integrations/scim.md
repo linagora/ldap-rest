@@ -279,10 +279,16 @@ substring operators match the text as given):
 JSON number would round. `date` takes a full `xsd:dateTime` with its zone: a
 bare date (`2024-01-31`), a time without seconds or a date that does not
 exist (`2024-02-30`, `T24:00:00`) is refused, and a fraction is kept down to
-the millisecond (`…12:00:00.750Z` is stored `…120000.75Z`).
+the millisecond, truncated (`…12:00:00.750Z` is stored `…120000.75Z`,
+`…12:00:00.0229Z` is stored `…120000.022Z`). The instant, once its offset is
+applied, must fall within years 0000 to 9999 in UTC, the four-digit year of a
+GeneralizedTime (`0000-02-29` is a valid date: year 0 is a leap year of the
+proleptic Gregorian calendar); `9999-12-31T23:30:00-01:00` is refused.
 
 A value of the wrong type answers `400 invalidValue` (`invalidFilter` in a
-filter). A directory value the converter cannot read is answered as stored.
+filter). A directory value the converter cannot read is answered as stored,
+and so is a directory time outside years 0000 to 9999 in UTC, which no
+`xsd:dateTime` can express.
 An unknown `converter` stops the server at startup.
 
 ### Merging

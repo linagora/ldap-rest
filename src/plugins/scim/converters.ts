@@ -72,29 +72,48 @@ function generalizedTime(d: Date): string {
 const ISO_DATE_TIME =
   /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(\.\d+)?(Z|[+-](\d{2}):(\d{2}))$/;
 
+/** The years a GeneralizedTime can write: four digits (RFC 4517 §3.3.13) */
+const inGeneralizedTimeRange = (d: Date): boolean =>
+  d.getUTCFullYear() >= 0 && d.getUTCFullYear() <= 9999;
+
 /**
- * An `xsd:dateTime` read as a Date, when its fields name a real instant:
- * `2024-02-30` or `T24:00:00` would otherwise roll over to another day.
+ * An `xsd:dateTime` read as a Date, when its fields name a real instant
+ * a GeneralizedTime can hold: `2024-02-30` or `T24:00:00` would otherwise
+ * roll over to another day, and an offset moving the instant before year
+ * 0000 or after 9999 would write a five-digit or negative year.
+ *
+ * The instant is computed from the fields, never by `new Date(value)`: V8
+ * drops the leading zeros of a fraction longer than nine digits
+ * (`.0222…` read as `.222`).
  */
 function parseDateTime(value: string): Date | undefined {
   const m = ISO_DATE_TIME.exec(value);
   if (!m) return undefined;
   const [y, mo, d, h, mi, sec] = m.slice(1, 7).map(Number);
-  const wall = new Date(Date.UTC(y, mo - 1, d, h, mi, sec));
-  wall.setUTCFullYear(y); // Date.UTC reads years 0 to 99 as 1900 to 1999
+  // Year, month and day are set together: Date.UTC reads years 0 to 99 as
+  // 1900 to 1999, and 1900 has no February 29 where year 0 has one
+  const wall = new Date(0);
+  wall.setUTCFullYear(y, mo - 1, d);
   if (
     wall.getUTCFullYear() !== y ||
     wall.getUTCMonth() !== mo - 1 ||
     wall.getUTCDate() !== d ||
-    wall.getUTCHours() !== h ||
-    wall.getUTCMinutes() !== mi ||
-    wall.getUTCSeconds() !== sec
+    h > 23 ||
+    mi > 59 ||
+    sec > 59
   )
     return undefined;
   if (m[9] !== undefined && (Number(m[9]) > 23 || Number(m[10]) > 59))
     return undefined;
-  const instant = new Date(value);
-  return Number.isNaN(instant.getTime()) ? undefined : instant;
+  // The fraction is truncated to the millisecond generalizedTime() writes
+  const ms = m[7] === undefined ? 0 : Number(m[7].slice(1, 4).padEnd(3, '0'));
+  wall.setUTCHours(h, mi, sec, ms);
+  const offset =
+    m[9] === undefined
+      ? 0
+      : (m[8][0] === '-' ? -1 : 1) * (Number(m[9]) * 60 + Number(m[10]));
+  const instant = new Date(wall.getTime() - offset * 60000);
+  return inGeneralizedTimeRange(instant) ? instant : undefined;
 }
 
 /** An integer as decimal text, without prefix, fraction nor exponent */
@@ -132,7 +151,7 @@ export function toLdap(
       const d = typeof value === 'string' ? parseDateTime(value) : undefined;
       if (d) return generalizedTime(d);
       throw error(
-        `${attribute} must be an xsd:dateTime (2024-01-31T12:00:00Z), got ${String(value)}`
+        `${attribute} must be an xsd:dateTime (2024-01-31T12:00:00Z) between years 0000 and 9999 in UTC, got ${String(value)}`
       );
     }
   }
@@ -182,8 +201,13 @@ export function fromLdap(
       return Number.isSafeInteger(n) ? n : value;
     }
     case 'date': {
+      // Outside years 0000-9999, toISOString() writes an expanded year
+      // (`+010000-…`, `-000001-…`) that is no xsd:dateTime and that toLdap
+      // refuses: the value is answered as stored, as an unreadable one is
       const d = parseDirectoryDate(value);
-      return d ? d.toISOString().replace(/\.000Z$/, 'Z') : value;
+      return d && inGeneralizedTimeRange(d)
+        ? d.toISOString().replace(/\.000Z$/, 'Z')
+        : value;
     }
   }
 }
