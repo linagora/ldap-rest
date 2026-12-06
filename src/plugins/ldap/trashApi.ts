@@ -37,7 +37,11 @@ import {
   decodeSnapshot,
   parseTrashMetadata,
 } from '../../lib/trashSnapshot.js';
-import { escapeLdapFilter, normalizeDn } from '../../lib/utils.js';
+import {
+  escapeLdapFilter,
+  isDnInBranch,
+  normalizeDn,
+} from '../../lib/utils.js';
 import type Storage from '../storage.js';
 
 import { trashOptionsOf } from './ldap.options.js';
@@ -291,16 +295,27 @@ export default class TrashApi extends DmPlugin {
     let truncated = false;
     for (const entry of result.searchEntries ?? []) {
       const trashDn = String(entry.dn);
-      const snapshot = await this.snapshotOf(trashDn);
-      const originalDn = this.originalDnOf(entry, snapshot);
-      if (!originalDn) continue;
-      if (
-        wanted &&
-        (!snapshot?.organization ||
-          normalizeDn(snapshot.organization) !== wanted)
-      )
+      let originalDn: string | undefined;
+      let snapshot: TrashSnapshot | undefined;
+      try {
+        snapshot = await this.snapshotOf(trashDn);
+        originalDn = this.originalDnOf(entry, snapshot);
+        if (!originalDn) continue;
+        if (
+          wanted &&
+          (!snapshot?.organization ||
+            normalizeDn(snapshot.organization) !== wanted)
+        )
+          continue;
+        if (!(await this.mayManage(originalDn, entry, req))) continue;
+      } catch (error) {
+        // One unreadable entry must not fail the whole listing: skip it, and
+        // keep it out rather than in — a management view fails closed.
+        this.logger.warn(
+          `Trash: skipping ${trashDn} in listing: ${String(error)}`
+        );
         continue;
-      if (!(await this.mayManage(originalDn, entry, req))) continue;
+      }
       if (entries.length >= max) {
         truncated = true;
         break;
@@ -340,7 +355,7 @@ export default class TrashApi extends DmPlugin {
     if (!(await this.mayManage(originalDn, entry, req)))
       throw new NotFoundError(`No trashed entry ${id}`);
 
-    await this.assertFree(originalDn, entry, trashDn);
+    await this.assertFree(originalDn, entry);
 
     // Restore is privileged and already judged above; the move, the link and
     // the memberships are the server's, like the strip that trashing did.
@@ -376,8 +391,7 @@ export default class TrashApi extends DmPlugin {
    */
   private async assertFree(
     originalDn: string,
-    entry: AttributesList,
-    trashDn: string
+    entry: AttributesList
   ): Promise<void> {
     try {
       const existing = (await this.server.ldap.system.search(
@@ -398,7 +412,6 @@ export default class TrashApi extends DmPlugin {
     const base = this.config.ldap_base;
     if (!base || mails === undefined || mails === null) return;
     const values = (Array.isArray(mails) ? mails : [mails]).map(String);
-    const trashKey = normalizeDn(trashDn);
     for (const mail of values) {
       if (!mail) continue;
       const found = (await this.server.ldap.system.search(
@@ -410,8 +423,11 @@ export default class TrashApi extends DmPlugin {
         },
         base
       )) as SearchResult;
+      // A live entry holds the mail: the trash does not count — the entry
+      // being restored, and any other trashed entry, keep the address they
+      // carried.
       const clash = (found.searchEntries ?? []).some(
-        other => normalizeDn(String(other.dn)) !== trashKey
+        other => !isDnInBranch(String(other.dn), this.trashBase)
       );
       if (clash)
         throw new ConflictError(
