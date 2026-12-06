@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- `core/auth/trustedProxy`, `core/auth/rateLimit`, `core/auth/crowdsec`,
+  `weblogs`: the client address is used in its canonical text, whatever the
+  spelling Node or a proxy gives it: IPv4 and IPv4-mapped IPv6 addresses as
+  dotted IPv4 (`::ffff:203.0.113.7` → `203.0.113.7`), any other IPv6 address
+  in RFC 5952 form, without zone index, brackets or port. One client has one
+  rate-limit counter and one CrowdSec decision, and access logs, counters
+  and CrowdSec queries show that text.
+
 ## v2.9.0 (2026-12-06)
 
 ### Security

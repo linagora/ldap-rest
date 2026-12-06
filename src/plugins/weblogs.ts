@@ -2,6 +2,7 @@ import type { Express, Request, Response } from 'express';
 
 import DmPlugin, { type Role } from '../abstract/plugin.js';
 import { DmRequest } from '../lib/auth/base.js';
+import { requestClientIp } from '../lib/ipAddress.js';
 import { requestId } from '../lib/changeContext.js';
 import { runWithLogContext } from '../lib/requestContext.js';
 
@@ -82,7 +83,7 @@ export default class WebLogs extends DmPlugin {
 
   private getClientIp(req: Request): string {
     // `trustedProxy` reads the chain and publishes the client it trusts;
-    // without it the peer is the client.
-    return req.clientIp || req.socket.remoteAddress || 'unknown';
+    // without it the peer is the client, in the same canonical text.
+    return requestClientIp(req);
   }
 }

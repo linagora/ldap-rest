@@ -17,7 +17,7 @@ export interface ParsedIP {
 }
 
 /** Parse an IPv4 address into a bigint. */
-export function parseIPv4(ip: string): bigint {
+function parseIPv4(ip: string): bigint {
   if (isIP(ip) !== 4) {
     throw new Error(`Invalid IPv4 address: ${ip}`);
   }
@@ -28,7 +28,7 @@ export function parseIPv4(ip: string): bigint {
 }
 
 /** Parse an IPv6 address (no zone index) into a bigint. */
-export function parseIPv6(ip: string): bigint {
+function parseIPv6(ip: string): bigint {
   if (isIP(ip) !== 6) {
     throw new Error(`Invalid IPv6 address: ${ip}`);
   }
@@ -177,4 +177,18 @@ export function canonicalIp(text: string): string | undefined {
   if (!parsed.isIPv6) return formatIPv4(parsed.ip);
   const carried = mappedIPv4(parsed.ip);
   return carried === undefined ? formatIPv6(parsed.ip) : formatIPv4(carried);
+}
+
+/**
+ * The client address a request is keyed and logged under: the one
+ * `trustedProxy` publishes, else the TCP peer, in its canonical text, or
+ * `unknown` when the peer has no address.
+ */
+export function requestClientIp(req: {
+  clientIp?: string;
+  socket: { remoteAddress?: string };
+}): string {
+  const ip = req.clientIp || req.socket.remoteAddress;
+  if (!ip) return 'unknown';
+  return canonicalIp(ip) ?? ip;
 }

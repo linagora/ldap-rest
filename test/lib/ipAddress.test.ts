@@ -1,6 +1,10 @@
 import { expect } from 'chai';
 
-import { bareAddress, canonicalIp } from '../../src/lib/ipAddress';
+import {
+  bareAddress,
+  canonicalIp,
+  requestClientIp,
+} from '../../src/lib/ipAddress';
 
 describe('canonicalIp', () => {
   const cases: Array<[string, string[]]> = [
@@ -49,6 +53,9 @@ describe('canonicalIp', () => {
         '[fe80::1]',
         'fe80::1%eth0',
         'fe80::1%1',
+        // Unbracketed, a port cannot be told from the zone index, which is
+        // dropped with it: the address is still the one written
+        'fe80::1%eth0:443',
       ],
     ],
     ['2001:db8::1:0:0:1', ['2001:db8::1:0:0:1%1', '2001:db8::1:0:0:1%eth0']],
@@ -120,5 +127,32 @@ describe('bareAddress', () => {
     expect(bareAddress('::ffff:203.0.113.7')).to.equal('::ffff:203.0.113.7');
     expect(bareAddress('fe80::1%eth0')).to.equal('fe80::1%eth0');
     expect(bareAddress('unknown')).to.equal(undefined);
+  });
+});
+
+describe('requestClientIp', () => {
+  const req = (
+    clientIp: string | undefined,
+    remoteAddress?: string
+  ): { clientIp?: string; socket: { remoteAddress?: string } } => ({
+    clientIp,
+    socket: { remoteAddress },
+  });
+
+  it('prefers the address trustedProxy published, canonical', () => {
+    expect(requestClientIp(req('2001:DB8::BAD%1', '::ffff:10.0.0.1'))).to.equal(
+      '2001:db8::bad'
+    );
+  });
+
+  it('falls back to the TCP peer, canonical', () => {
+    expect(requestClientIp(req(undefined, '::ffff:203.0.113.7'))).to.equal(
+      '203.0.113.7'
+    );
+  });
+
+  it('answers unknown without an address, and keeps a text it cannot read', () => {
+    expect(requestClientIp(req(undefined))).to.equal('unknown');
+    expect(requestClientIp(req('unknown'))).to.equal('unknown');
   });
 });
