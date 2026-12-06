@@ -370,13 +370,34 @@ class TrashPlugin extends DmPlugin {
         TRASH_SNAPSHOT_NAMESPACE,
         normalizeDn(trashDn),
         encodeSnapshot(snapshot),
-        Date.now() + this.retentionMs
+        this.snapshotDeadline()
       );
     } catch (error) {
       this.logger.warn(
         `Trash: could not record a restore snapshot for ${originalDn}: ${String(error)}`
       );
     }
+  }
+
+  /**
+   * When a restore snapshot must stop being kept. A snapshot has to outlive
+   * the entry it describes, or a restore of a still-present entry would lose
+   * its memberships. The entry is removed by the purge, not by the snapshot's
+   * own deadline — so the deadline trails the purge: when the purge is off the
+   * entry lives until an explicit delete (which drops the snapshot), and the
+   * snapshot must not expire on its own meanwhile; when it is on, the entry is
+   * removed around the retention, plus up to one purge interval, and the purge
+   * drops the snapshot with it.
+   */
+  private snapshotDeadline(): number {
+    if (this.purgeIntervalSeconds <= 0)
+      return Date.now() + 100 * 365 * 86400_000;
+    return (
+      Date.now() +
+      this.retentionMs +
+      this.purgeIntervalSeconds * 1000 +
+      86400_000
+    );
   }
 
   /** Start the periodic purge of entries past the retention. */

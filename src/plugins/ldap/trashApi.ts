@@ -39,8 +39,10 @@ import {
 } from '../../lib/trashSnapshot.js';
 import {
   escapeLdapFilter,
+  getRdn,
   isDnInBranch,
   normalizeDn,
+  parseDn,
 } from '../../lib/utils.js';
 import type Storage from '../storage.js';
 
@@ -195,7 +197,10 @@ export default class TrashApi extends DmPlugin {
 
   /** The trash DN an id names, or a 400 when the id is not a single RDN. */
   private trashDnOf(id: string): string {
-    if (id.includes(','))
+    // parseDn honours escaping, so an RDN holding an escaped comma
+    // (cn=Doe\, John) is one part, while uid=x,ou=y is two and refused: the
+    // id cannot step out of the trash branch.
+    if (parseDn(id).length !== 1)
       throw new BadRequestError(
         `Trash id ${id} is not a single RDN, e.g. uid=jdoe`
       );
@@ -335,7 +340,8 @@ export default class TrashApi extends DmPlugin {
 
   /** The id (RDN) a trash DN carries. */
   private idOf(trashDn: string): string {
-    return trashDn.split(',')[0];
+    // getRdn honours escaping, so an RDN holding an escaped comma keeps it
+    return getRdn(trashDn);
   }
 
   private async restore(
@@ -348,23 +354,25 @@ export default class TrashApi extends DmPlugin {
     if (!entry) throw new NotFoundError(`No trashed entry ${id}`);
     const snapshot = await this.snapshotOf(trashDn);
     const originalDn = this.originalDnOf(entry, snapshot);
-    if (!originalDn)
-      throw new ConflictError(
-        `Cannot restore ${id}: its original location is not recorded`
-      );
-    if (!(await this.mayManage(originalDn, entry, req)))
+    // An entry whose original location is unknown cannot be judged, so it is
+    // answered as absent rather than with a 409 that would reveal it exists
+    // to a caller who may not manage it.
+    if (!originalDn || !(await this.mayManage(originalDn, entry, req)))
       throw new NotFoundError(`No trashed entry ${id}`);
 
     await this.assertFree(originalDn, entry);
 
-    // Restore is privileged and already judged above; the move, the link and
-    // the memberships are the server's, like the strip that trashing did.
+    // Restore is privileged and already judged above; the move and the
+    // memberships are the server's, like the strip that trashing did.
     // eslint-disable-next-line no-restricted-syntax
     await this.server.ldap.system.move(trashDn, originalDn);
 
     const linkAttr = this.config.ldap_organization_link_attribute;
     if (organization && linkAttr)
-      await this.server.ldap.system
+      // As the caller: attaching the entry to another organization is a write
+      // the caller must be allowed, not one the restore grants on its behalf
+      await this.server.ldap
+        .forRequest(req)
         .modify(originalDn, { replace: { [linkAttr]: organization } })
         .catch(error =>
           this.logger.warn(
