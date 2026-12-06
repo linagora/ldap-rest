@@ -24,7 +24,11 @@ DM_CROWDSEC_API_KEY="your-api-key"
 
 ## How It Works
 
-1. Extracts client IP from request (respects trusted proxy)
+1. Extracts client IP from request (respects trusted proxy), in its canonical
+   text: IPv4 and IPv4-mapped IPv6 addresses as dotted IPv4, any other IPv6
+   address in RFC 5952 form without zone index. Decisions are cached and
+   queried under that text, so every spelling of an address shares one
+   decision
 2. Queries CrowdSec API for IP reputation
 3. Blocks requests from banned IPs with `403 Forbidden`
 4. Allows legitimate requests to proceed
