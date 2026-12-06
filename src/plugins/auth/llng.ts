@@ -209,19 +209,60 @@ function requiredCapital(source: string): string | undefined {
  * path decoded until it is stable: `%C3%A9quipe` reaches it as `équipe`, and
  * a key written `%C3%A9quipe` matches nothing, so the paths it names fall to
  * `default`. Only `%3F` stays encoded in that path (a decoded `?` would read
- * as the query). The query string is left as sent, so what follows a literal
- * `?` in the key is not examined.
+ * as the query). The query string is left as sent, so what follows a
+ * literal `?` in a branch of the key (written `\?`, `[?]`, `\x3F`, `\77`…)
+ * is not examined; an alternative (`|`) starts over from the state its group
+ * started in, and a group's end restores it.
  *
  * @param source the key as RE2 compiled it
  */
 function encodedCharacter(source: string): string | undefined {
+  const groups: boolean[] = [];
+  let inQuery = false;
+  /** The first `%XX` other than `%3F` in a literal run, before any `?` */
+  const scan = (text: string): string | undefined => {
+    for (let j = 0; j < text.length && !inQuery; j++) {
+      if (text[j] === '?') inQuery = true;
+      const encoded = /^%[0-9a-fA-F]{2}/.exec(text.slice(j));
+      if (encoded && encoded[0].toUpperCase() !== '%3F') return encoded[0];
+    }
+    return undefined;
+  };
   for (let i = 0; i < source.length; i++) {
     const rest = source.slice(i);
-    if (/^(?:\\\?|\[\?\])/.test(rest)) return undefined;
-    if (rest[0] === '\\') {
-      i++;
+    if (rest[0] === '(') {
+      groups.push(inQuery);
+      i += (/^\(\?(?:P?<[^>]*>|[imsU-]*:?)/.exec(rest)?.[0].length ?? 1) - 1;
       continue;
     }
+    if (rest[0] === ')') {
+      inQuery = groups.pop() ?? false;
+      continue;
+    }
+    if (rest[0] === '|') {
+      inQuery = groups.length ? groups[groups.length - 1] : false;
+      continue;
+    }
+    if (rest[0] === '[') {
+      const klass = /^\[(?:\\.|[^\]\\])+\]/.exec(rest);
+      if (!klass) break;
+      // A class matching only a `?` is one
+      if (/^\[(?:\?|\\\?|\\x3[fF]|\\x\{3[fF]\}|\\77)\]$/.test(klass[0]))
+        inQuery = true;
+      i += klass[0].length - 1;
+      continue;
+    }
+    if (rest[0] === '\\') {
+      const escape = ESCAPE.exec(rest);
+      if (!escape) break;
+      i += escape[0].length - 1;
+      if (escape[0][1] === 'Q') {
+        const found = scan(escape[0].slice(2).replace(/\\E$/, ''));
+        if (found) return found;
+      } else if (escaped(escape[0]) === '?') inQuery = true;
+      continue;
+    }
+    if (inQuery) continue;
     const encoded = /^%[0-9a-fA-F]{2}/.exec(rest);
     if (encoded && encoded[0].toUpperCase() !== '%3F') return encoded[0];
   }

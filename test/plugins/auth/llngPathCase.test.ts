@@ -92,6 +92,10 @@ describe('LemonLDAP::NG location rules and the letter case of the path', () => {
       '^\\/x\\/%c3%a9quipe',
       '^\\/x\\/%41',
       '^\\/x\\/a%2Fb',
+      // Another branch of the key does not inherit the query of the first
+      '^\\/a\\?q=1|^\\/b%41',
+      '^\\/x(?:\\?q=1|\\/y%41)',
+      '^\\/x\\Q/y%41\\E',
     ];
     for (const key of encoded)
       it(`refuses at startup the encoded key ${key}`, async () => {
@@ -115,6 +119,11 @@ describe('LemonLDAP::NG location rules and the letter case of the path', () => {
       '^\\/x\\/a%3Fb',
       '^\\/x\\?y=%41',
       '^\\/x[?]y=%C3%A9',
+      '^\\/x\\x3Fy=%41',
+      '^\\/x\\x{3f}y=%41',
+      '^\\/x\\77y=%41',
+      '^\\/x\\Q?y=%41\\E',
+      '^\\/x(?:\\?y=%41|\\/z)',
       '^\\/x\\/[À-ÿ]',
       '^\\/scim\\/v2\\/(?P<kind>schemas)',
     ];
@@ -161,6 +170,7 @@ describe('LemonLDAP::NG location rules and the letter case of the path', () => {
     let app: Express;
     let bob: string;
     let carol: string;
+    let guest: string;
 
     before(async function () {
       llng = await loadLlng();
@@ -169,10 +179,15 @@ describe('LemonLDAP::NG location rules and the letter case of the path', () => {
         '^/api/v1/ldap/users': '/\\bhr\\b/.test($groups)',
         '^/api/v1/ldap/groups/admins': '/\\badmins\\b/.test($groups)',
         '^/api/v1/ldap/groups/équipe': '/\\badmins\\b/.test($groups)',
-        default: 'accept',
+        // Refuses only guests, so that a refusal by `default` is covered too
+        default: '!/\\bguests\\b/.test($groups)',
       });
       bob = fixture.session('bob-session', { uid: 'bob', groups: 'staff' });
       carol = fixture.session('carol-session', { uid: 'carol', groups: 'hr' });
+      guest = fixture.session('guest-session', {
+        uid: 'gus',
+        groups: 'guests',
+      });
 
       const dm = new DM();
       await dm.ready;
@@ -218,6 +233,14 @@ describe('LemonLDAP::NG location rules and the letter case of the path', () => {
       await get('/api/v1/ldap/groups/%C3%A9quipe', carol).expect(403);
       await get('/api/v1/ldap/groups/%c3%a9quipe', carol).expect(403);
       await get('/api/v1/ldap/groups/%C3%89QUIPE', carol).expect(403);
+    });
+
+    // lemonldap-ng-handler before 0.10.2 rejected a refusal by `default`,
+    // and answered 503 (#855)
+    it('answers 403 to a user the default rule refuses', async () => {
+      await get('/api/v1/ldap/organizations', guest).expect(403);
+      await get('/api/v1/ldap/organizations', bob).expect(200);
+      await get('/api/v1/ldap/users', guest).expect(403);
     });
 
     it('routes the request as it was sent', async () => {
