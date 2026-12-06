@@ -4,6 +4,22 @@ What to check before deploying, newest first. Only releases that need a
 decision or a configuration change appear here; see the
 [CHANGELOG](../../CHANGELOG.md) for everything else.
 
+## From 2.9.0
+
+### LemonLDAP::NG location keys are written decoded
+
+**Who is affected:** a deployment that loads `core/auth/llng` and writes a
+character percent-encoded in a location key, such as
+`^/api/v1/ldap/groups/%C3%A9quipe`.
+
+`lemonldap-ng-handler` 0.10.1 and later, which LDAP-Rest now requires, match
+the location keys against the request path decoded. A key holding a
+percent-encoded character matches nothing, and the paths it names fall to the
+`default` rule. LDAP-Rest 2.9.0 installed from npm may already run such a
+handler. LDAP-Rest now stops at startup on such a key: write the character
+itself (`^/api/v1/ldap/groups/équipe`). `%3F` is the exception, and stays
+encoded ([details](plugins/auth/llng.md#location-rules-and-letter-case)).
+
 ## From 2.8.0
 
 ### Moving an entry out of a branch requires `delete` on that branch

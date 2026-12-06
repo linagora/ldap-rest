@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+### Security
+
+- `core/auth/llng`: `lemonldap-ng-handler` 0.10.2 is required. A location key
+  holding a percent-encoded character, which the handler (0.10.1 and later)
+  matches against the decoded path and so never applies, stops the server at
+  startup instead of leaving the paths it names to the `default` rule; write
+  the character itself
+  ([upgrade note](docs/usage/upgrading.md#lemonldapng-location-keys-are-written-decoded)).
+
+### Fixed
+
+- `core/auth/llng`: a user refused by the `default` location rule is answered
+  `403`, not `503` (#855).
+
 ## v2.9.0 (2026-12-06)
 
 ### Security
