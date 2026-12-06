@@ -299,7 +299,8 @@ describe('AuthzLinid1 group delegation', function () {
           .set(as(SOPHIE));
         expect(res.status, JSON.stringify(res.body)).to.equal(200);
         expect(res.body).not.to.have.property('owner');
-        expect(membersOf(res.body)).to.have.members([dnOf(ALICE)]);
+        // Several values trimmed to one stay an array
+        expect(res.body.member).to.deep.equal([dnOf(ALICE)]);
 
         const list = await request.get('/api/v1/ldap/groups').set(as(SOPHIE));
         expect(list.status).to.equal(200);
@@ -328,7 +329,8 @@ describe('AuthzLinid1 group delegation', function () {
           .set(as(SOPHIE));
         expect(res.status, JSON.stringify(res.body)).to.equal(200);
         expect(res.body).not.to.have.property('member');
-        expect(valuesOf(res.body, 'owner')).to.deep.equal([dnOf(ALICE)]);
+        // A single value kept stays a single value, as the directory gave it
+        expect(res.body.owner).to.equal(dnOf(ALICE));
       } finally {
         await server.ldap.delete(dn).catch(() => undefined);
       }
