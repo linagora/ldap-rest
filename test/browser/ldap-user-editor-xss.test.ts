@@ -9,6 +9,7 @@ import fs from 'fs';
 import path from 'path';
 
 import { expect } from 'chai';
+import * as ts from 'typescript';
 
 import { UserList } from '../../src/browser/ldap-user-editor/components/UserList';
 import { UserTree } from '../../src/browser/ldap-user-editor/components/UserTree';
@@ -219,10 +220,10 @@ describe('Browser: a single escapeHtml implementation', () => {
   // The escaping helper must have one definition. A render test cannot tell a
   // shared call from an identical copy, so guard it structurally: every file
   // under src/browser that mentions escapeHtml imports it from shared/utils/dom
-  // and none declares its own. A declaration is matched by the name at the
-  // start of a line, after any modifiers, where a call never sits, so a copy
-  // in any syntax — a function, a class member, an arrow — is caught. Verified
-  // non-vacuous: on the tree before the dedup this lists every private copy.
+  // and none declares its own. Declarations are read from the TypeScript
+  // syntax tree, so a copy in any syntax is caught and a call never is.
+  // Verified non-vacuous: on the tree before the dedup this lists every
+  // private copy.
   const browserDir = path.join(__dirname, '../../src/browser');
   const shared = path.resolve(browserDir, 'shared/utils/dom.ts');
 
@@ -247,12 +248,44 @@ describe('Browser: a single escapeHtml implementation', () => {
     );
   }
 
-  function declaresOwn(src: string): boolean {
-    const modifiers = String.raw`(?:(?:export|declare|static|async|public|private|protected|readonly|abstract|get|set|function|const|let|var|class)\s+)*`;
-    return new RegExp(
-      String.raw`^\s*${modifiers}escapeHtml\s*(?:[(=:<]|\?:)`,
-      'm'
-    ).test(src);
+  // A declaration bound to the name escapeHtml, read from the syntax tree so
+  // that a call or a reference (`wrap(\n  escapeHtml(v))`,
+  // `{ escapeHtml: escapeHtml }`) is never one, whatever its layout, and every
+  // form of definition is: a function (default export included), a method or
+  // accessor of a class or object literal with any modifier, a property, a
+  // variable, or an object property holding a function.
+  function declaresOwn(src: string, file: string): boolean {
+    const source = ts.createSourceFile(file, src, ts.ScriptTarget.Latest);
+    const named = (name: ts.Node | undefined): boolean =>
+      !!name &&
+      (ts.isIdentifier(name) ||
+        ts.isPrivateIdentifier(name) ||
+        ts.isStringLiteral(name)) &&
+      name.text.replace(/^#/, '') === 'escapeHtml';
+    const isFunction = (node: ts.Node | undefined): boolean =>
+      !!node && (ts.isFunctionExpression(node) || ts.isArrowFunction(node));
+    const visit = (node: ts.Node): boolean => {
+      if (
+        (ts.isFunctionDeclaration(node) ||
+          ts.isFunctionExpression(node) ||
+          ts.isMethodDeclaration(node) ||
+          ts.isGetAccessorDeclaration(node) ||
+          ts.isSetAccessorDeclaration(node) ||
+          ts.isPropertyDeclaration(node) ||
+          ts.isVariableDeclaration(node) ||
+          ts.isClassDeclaration(node)) &&
+        named(node.name)
+      )
+        return true;
+      if (
+        ts.isPropertyAssignment(node) &&
+        named(node.name) &&
+        isFunction(node.initializer)
+      )
+        return true;
+      return ts.forEachChild(node, visit) ?? false;
+    };
+    return visit(source);
   }
 
   it('is imported from shared/utils/dom everywhere, and defined nowhere else', () => {
@@ -267,7 +300,7 @@ describe('Browser: a single escapeHtml implementation', () => {
       const rel = path.relative(browserDir, file);
       if (!importsShared(src, file))
         problems.push(`does not import it: ${rel}`);
-      if (declaresOwn(src)) problems.push(`declares its own: ${rel}`);
+      if (declaresOwn(src, file)) problems.push(`declares its own: ${rel}`);
     }
     expect(problems, problems.join('; ')).to.be.empty;
   });
