@@ -1,27 +1,27 @@
 # Changelog
 
-## Unreleased
-
-### Fixed
-
-- `core/auth/trustedProxy`, `core/auth/rateLimit`, `core/auth/crowdsec`,
-  `weblogs`: the client address is used in its canonical text, whatever the
-  spelling Node or a proxy gives it: IPv4 and IPv4-mapped IPv6 addresses as
-  dotted IPv4 (`::ffff:203.0.113.7` → `203.0.113.7`), any other IPv6 address
-  in RFC 5952 form, without zone index, brackets or port. One client has one
-  rate-limit counter and one CrowdSec decision, and access logs, counters
-  and CrowdSec queries show that text.
-- `core/auth/llng`: a user refused by the `default` location rule is answered
-  `403`, not `503` (#855).
+## v2.9.1 (2026-12-06)
 
 ### Security
 
-- `core/auth/llng`: `lemonldap-ng-handler` 0.10.2 is required. A location key
-  holding a percent-encoded character, which the handler (0.10.1 and later)
-  matches against the decoded path and so never applies, stops the server at
-  startup instead of leaving the paths it names to the `default` rule; write
-  the character itself
+- `trustedProxy`, `rateLimit`, `crowdsec`, `weblogs`: the client address is
+  keyed and logged in one canonical text (`::ffff:203.0.113.7` →
+  `203.0.113.7`, RFC 5952 IPv6, no zone or port), so a client has one
+  rate-limit counter and one CrowdSec decision
+  ([GHSA-cmw3-gjmf-7jjm](https://github.com/linagora/ldap-rest/security/advisories/GHSA-cmw3-gjmf-7jjm)).
+- `authzLinid1`: a delegated group no longer shows another organization's
+  administrator an empty `member` or `owner`
+  ([GHSA-j5vw-34xr-86j8](https://github.com/linagora/ldap-rest/security/advisories/GHSA-j5vw-34xr-86j8)).
+- `llng`: requires `lemonldap-ng-handler` 0.10.2, and refuses at startup a
+  location key with a percent-encoded character, which never matches: write
+  `équipe`, not `%C3%A9quipe`
   ([upgrade note](docs/usage/upgrading.md#lemonldapng-location-keys-are-written-decoded)).
+
+### Fixed
+
+- `llng`: a refusal by the `default` rule answers `403`, not `503` (#855).
+- SCIM `date` converter: long fractions, `0000-02-29` and years outside
+  0000–9999 are handled correctly (#856–#859).
 
 ## v2.9.0 (2026-12-06)
 
