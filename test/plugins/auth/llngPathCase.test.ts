@@ -86,6 +86,21 @@ describe('LemonLDAP::NG location rules and the letter case of the path', () => {
         expect(error?.message).to.include('(?i)');
       });
 
+    // lemonldap-ng-handler matches the keys against the decoded path
+    const encoded = [
+      '^\\/x\\/%C3%A9quipe',
+      '^\\/x\\/%c3%a9quipe',
+      '^\\/x\\/%41',
+      '^\\/x\\/a%2Fb',
+    ];
+    for (const key of encoded)
+      it(`refuses at startup the encoded key ${key}`, async () => {
+        const { Plugin } = withKeys(['^\\/api\\/v1', key]);
+        const { error } = await startup(Plugin);
+        expect(error?.message).to.include(key);
+        expect(error?.message).to.include('decoded');
+      });
+
     const matchLowerCase = [
       '^\\/x\\/\\D+\\S*\\w\\.',
       '(?i)^\\/scim\\/v2\\/Users',
@@ -96,7 +111,10 @@ describe('LemonLDAP::NG location rules and the letter case of the path', () => {
       '^\\/x\\/[^A-Z]',
       '^\\/x\\/[[:alpha:]]',
       '^\\/x\\/\\x75sers',
-      '^\\/x\\/%C3%A9quipe',
+      '^\\/x\\/équipe',
+      '^\\/x\\/a%3Fb',
+      '^\\/x\\?y=%41',
+      '^\\/x[?]y=%C3%A9',
       '^\\/x\\/[À-ÿ]',
       '^\\/scim\\/v2\\/(?P<kind>schemas)',
     ];
@@ -150,7 +168,7 @@ describe('LemonLDAP::NG location rules and the letter case of the path', () => {
       fixture = llngFixture({
         '^/api/v1/ldap/users': '/\\bhr\\b/.test($groups)',
         '^/api/v1/ldap/groups/admins': '/\\badmins\\b/.test($groups)',
-        '^/api/v1/ldap/groups/%C3%A9quipe': '/\\badmins\\b/.test($groups)',
+        '^/api/v1/ldap/groups/équipe': '/\\badmins\\b/.test($groups)',
         default: 'accept',
       });
       bob = fixture.session('bob-session', { uid: 'bob', groups: 'staff' });

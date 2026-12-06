@@ -110,8 +110,8 @@ function capitalsOnly(first: string, last: string): boolean {
  * It errs on the side of refusing: an optional capital (`U?`), an
  * alternative (`(U|u)`) or a class of capitals only (`[A-Z]`) count, while
  * `[Uu]`, `(?i)`, `(?i:…)` and escapes that do not encode a capital do not.
- * The hexadecimal digits of a `%XX` do not either: the handler matches the
- * path with its non-ASCII characters encoded that way, digits in upper case.
+ * The hexadecimal digits of a `%XX` do not either: such a key is refused
+ * for its encoding (see `encodedCharacter`), not for its digits.
  *
  * @param source the key as RE2 compiled it
  */
@@ -197,6 +197,33 @@ function requiredCapital(source: string): string | undefined {
       continue;
     }
     if (!folded && isCapital(literal)) return literal;
+  }
+  return undefined;
+}
+
+/**
+ * The first percent-encoded character a compiled location key holds in the
+ * path it matches, or undefined when it has none.
+ *
+ * `lemonldap-ng-handler` (0.10.1 and later) matches the keys against the
+ * path decoded until it is stable: `%C3%A9quipe` reaches it as `équipe`, and
+ * a key written `%C3%A9quipe` matches nothing, so the paths it names fall to
+ * `default`. Only `%3F` stays encoded in that path (a decoded `?` would read
+ * as the query). The query string is left as sent, so what follows a literal
+ * `?` in the key is not examined.
+ *
+ * @param source the key as RE2 compiled it
+ */
+function encodedCharacter(source: string): string | undefined {
+  for (let i = 0; i < source.length; i++) {
+    const rest = source.slice(i);
+    if (/^(?:\\\?|\[\?\])/.test(rest)) return undefined;
+    if (rest[0] === '\\') {
+      i++;
+      continue;
+    }
+    const encoded = /^%[0-9a-fA-F]{2}/.exec(rest);
+    if (encoded && encoded[0].toUpperCase() !== '%3F') return encoded[0];
   }
   return undefined;
 }
@@ -370,10 +397,9 @@ export default class AuthLLNG extends AuthBase {
    * Express routes this server ignoring case, while the handler matches its
    * location rules case-sensitively: `/API/V1/LDAP/USERS` reaches the routes
    * of `/api/v1/ldap/users` without matching `^/api/v1/ldap/users`, and would
-   * be judged by `default`. The handler also decodes the ASCII letters of a
-   * `%XX` before matching, so an encoded capital (`/users/%42ob`) would
-   * escape a rule naming the entry in lower case; a non-ASCII one stays
-   * encoded (`%C3%89` for `É`), and is folded to its lower case encoded.
+   * be judged by `default`. The handler also decodes the path before
+   * matching, so an encoded capital (`/users/%42ob`, `%C3%89` for `É`) is
+   * folded too, and left encoded for the handler to decode.
    *
    * The handler writes the headers it exports into `req.headers`; the copy
    * shares that object with the request, and nothing else is changed on it.
@@ -409,9 +435,11 @@ export default class AuthLLNG extends AuthBase {
   }
 
   /**
-   * Find a location key that may need a capital letter, which the folded path
-   * never has: it would let the paths it names fall to `default`. See
-   * `requiredCapital`. The handler compiles the keys again whenever its
+   * Find a location key that can never match the path the handler is given,
+   * which would let the paths it names fall to `default`: one that may need a
+   * capital letter, which the folded path never has (see `requiredCapital`),
+   * or one holding a percent-encoded character, which the decoded path never
+   * has (see `encodedCharacter`). The handler compiles the keys again whenever its
    * configuration reloads, so this runs on every request; a list already
    * read is not read again.
    *
@@ -428,6 +456,15 @@ export default class AuthLLNG extends AuthBase {
       if (!Array.isArray(list)) continue;
       const checked = this.foldable.get(list) ?? 0;
       for (const { source } of list.slice(checked)) {
+        const encoded =
+          typeof source === 'string' ? encodedCharacter(source) : undefined;
+        if (encoded)
+          return (
+            `the location rule ${source} of ${vhost} holds a percent-encoded ` +
+            `character (${encoded}), and the handler matches the decoded ` +
+            'path. Write the character itself in the key (équipe, not ' +
+            '%C3%A9quipe)'
+          );
         const capital =
           typeof source === 'string' ? requiredCapital(source) : undefined;
         if (capital)
