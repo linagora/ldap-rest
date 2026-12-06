@@ -58,8 +58,12 @@ LDAP-Rest routes paths ignoring letter case: `/API/V1/LDAP/USERS` reaches the
 same routes as `/api/v1/ldap/users`. The handler is therefore given the path in
 lower case, letters sent percent-encoded included, so that a location rule
 covers every spelling of the paths it names. The request itself is routed as
-it was sent. The handler matches non-ASCII characters percent-encoded, with
-upper-case digits: write `équipe` as `%C3%A9quipe` in a key.
+it was sent. The handler matches the keys against the path decoded: write
+`équipe` itself in a key, not `%C3%A9quipe`. The plugin refuses a key holding
+a percent-encoded character in its path (`%XX`, except `%3F`, which stays
+encoded), which would never match: it stops the server at startup, and a
+configuration reloaded with one makes the plugin answer 503 until it is
+corrected.
 
 A request whose path holds a `.` or `..` segment, in any percent-encoded
 spelling (`%2e`, `%2E`), is refused with `400`: the handler resolves such a

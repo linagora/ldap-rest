@@ -549,7 +549,8 @@ export default class AuthzLinid1 extends AuthzBase {
   }
 
   /**
-   * Keep only the members and owners this caller manages, in place.
+   * Keep only the members and owners this caller manages, in place. An
+   * attribute left with no value is removed from the entry.
    *
    * @param entry group entry about to be answered
    * @param delegations the organizations the group delegates to
@@ -567,7 +568,9 @@ export default class AuthzLinid1 extends AuthzBase {
       const kept: string[] = [];
       for (const dn of (Array.isArray(value) ? value : [value]).map(String))
         if (await manages(dn, delegations)) kept.push(dn);
-      entry[attr] = kept;
+      // An attribute with no readable value is left out, like an absent one
+      if (kept.length === 0) delete entry[attr];
+      else entry[attr] = Array.isArray(value) ? kept : kept[0];
     }
   }
 

@@ -64,15 +64,10 @@ describe('LemonLDAP::NG access rules in the documentation', function () {
     uri: string,
     session: Record<string, unknown>
   ): Promise<boolean> =>
-    handler.grant({ headers: { host: llngVhost } }, uri, session).then(
-      result => result,
-      // How the handler says no when `default` refuses; any other rejection
-      // is a rule that failed to run, and fails the test
-      (reason: unknown) => {
-        if (reason === 'Unauthorized') return false;
-        throw reason instanceof Error ? reason : new Error(String(reason));
-      }
-    );
+    // Since lemonldap-ng-handler 0.10.2 a refusal by `default` resolves
+    // false, as a location key's does; a rejection is a rule that failed to
+    // run, and fails the test
+    handler.grant({ headers: { host: llngVhost } }, uri, session);
 
   it('grants nothing to a user outside the groups the rules name', async () => {
     const session = { uid: 'bob', groups: 'users; staff' };

@@ -273,7 +273,8 @@ branches. Then:
 - `C` reads a member or owner of the group only when it is attached to an
   `L` inside some `D` and `C` writes `L`. A member attached to no
   organization (in transit) is neither read nor managed through the
-  delegation.
+  delegation. A `member` or `owner` attribute with no readable value is left
+  out of the answer, as if the group had none.
 - `C` adds or removes a `member` under the same rule. Nothing else on the
   group changes: not its description, delegation, name, position or
   existence. The delegation grants no creation, rename, move or delete of a
