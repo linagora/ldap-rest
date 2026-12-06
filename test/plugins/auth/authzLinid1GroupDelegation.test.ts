@@ -280,6 +280,62 @@ describe('AuthzLinid1 group delegation', function () {
       expect(valuesOf(res.body, 'owner')).to.deep.equal([dnOf(ALICE)]);
     });
 
+    it('omits an owner attribute trimmed to nothing', async () => {
+      const cn = 'l1deleg-noowner';
+      const dn = `cn=${cn},${groupBranch}`;
+      await server.ldap.delete(dn).catch(() => undefined);
+      await server.ldap.add(dn, {
+        objectClass: ['top', 'groupOfNames', 'twakeStaticGroup'],
+        cn,
+        twakeDepartmentLink: top,
+        twakeDepartmentPath: 'L1DelegTop',
+        twakeGroupAdminOrgLink: [sales],
+        member: [dnOf(ALICE), dnOf(CAROL)],
+        owner: dnOf(CAROL),
+      });
+      try {
+        const res = await request
+          .get(`/api/v1/ldap/groups/${cn}`)
+          .set(as(SOPHIE));
+        expect(res.status, JSON.stringify(res.body)).to.equal(200);
+        expect(res.body).not.to.have.property('owner');
+        // Several values trimmed to one stay an array
+        expect(res.body.member).to.deep.equal([dnOf(ALICE)]);
+
+        const list = await request.get('/api/v1/ldap/groups').set(as(SOPHIE));
+        expect(list.status).to.equal(200);
+        expect(list.body[cn]).not.to.have.property('owner');
+      } finally {
+        await server.ldap.delete(dn).catch(() => undefined);
+      }
+    });
+
+    it('omits a member attribute trimmed to nothing', async () => {
+      const cn = 'l1deleg-nomember';
+      const dn = `cn=${cn},${groupBranch}`;
+      await server.ldap.delete(dn).catch(() => undefined);
+      await server.ldap.add(dn, {
+        objectClass: ['top', 'groupOfNames', 'twakeStaticGroup'],
+        cn,
+        twakeDepartmentLink: top,
+        twakeDepartmentPath: 'L1DelegTop',
+        twakeGroupAdminOrgLink: [sales],
+        member: dnOf(CAROL),
+        owner: dnOf(ALICE),
+      });
+      try {
+        const res = await request
+          .get(`/api/v1/ldap/groups/${cn}`)
+          .set(as(SOPHIE));
+        expect(res.status, JSON.stringify(res.body)).to.equal(200);
+        expect(res.body).not.to.have.property('member');
+        // A single value kept stays a single value, as the directory gave it
+        expect(res.body.owner).to.equal(dnOf(ALICE));
+      } finally {
+        await server.ldap.delete(dn).catch(() => undefined);
+      }
+    });
+
     it('does not reveal another organization member through a filter', async () => {
       const hidden = await request
         .get('/api/v1/ldap/groups')
