@@ -1,5 +1,15 @@
 # Changelog
 
+## v2.9.2 (2026-12-06)
+
+### Security
+
+- `llng`: requires `lemonldap-ng-handler` 0.10.3, which authenticates only an
+  SSO session and expires one without `_utime`: another kind of session kept
+  in the same store (an OIDC offline session when `oidcStorage` is unset) no
+  longer works as the SSO cookie
+  ([GHSA-v4p7-ghph-j7j5](https://github.com/LemonLDAPNG/lemonldap-ng.js/security/advisories/GHSA-v4p7-ghph-j7j5)).
+
 ## v2.9.1 (2026-12-06)
 
 ### Security
