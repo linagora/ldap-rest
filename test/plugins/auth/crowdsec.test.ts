@@ -1,7 +1,7 @@
 import { expect } from 'chai';
 import request from 'supertest';
 import nock from 'nock';
-import type { Express } from 'express';
+import type { Express, Request } from 'express';
 
 import { DM } from '../../../src/bin';
 import CrowdSec from '../../../src/plugins/auth/crowdsec';
@@ -193,6 +193,88 @@ describe('CrowdSec Plugin', () => {
     // Should allow request despite CrowdSec error
     expect(response.status).to.equal(200);
     expect(response.body.message).to.equal('Success');
+  });
+
+  it('checks an address with a zone index as the bare address', async () => {
+    const banned = '2001:db8::bad';
+    const scope = nock(crowdsecUrl)
+      .get('/v1/decisions')
+      .query({ ip: banned })
+      .matchHeader('X-Api-Key', apiKey)
+      .reply(200, [
+        {
+          duration: '4h',
+          id: 4242,
+          origin: 'cscli',
+          scenario: 'manual ban',
+          scope: 'ip',
+          type: 'ban',
+          value: banned,
+        },
+      ]);
+
+    for (const spelling of [
+      '2001:db8::bad%1',
+      '[2001:DB8::BAD%eth0]:443',
+      '2001:0db8:0:0:0:0:0:0bad',
+    ]) {
+      const response = await request(app)
+        .get('/api/test')
+        .set('X-Forwarded-For', spelling);
+      expect(response.status, spelling).to.equal(403);
+    }
+    // one query: every spelling shares the cached decision
+    expect(scope.isDone()).to.be.true;
+  });
+
+  it('applies one cached decision to every spelling of an address', async () => {
+    const clientIp = '203.0.113.7';
+    const scope = nock(crowdsecUrl)
+      .get('/v1/decisions')
+      .query({ ip: clientIp })
+      .matchHeader('X-Api-Key', apiKey)
+      .reply(200, [
+        {
+          duration: '4h',
+          id: 4243,
+          origin: 'cscli',
+          scenario: 'manual ban',
+          scope: 'ip',
+          type: 'ban',
+          value: clientIp,
+        },
+      ]);
+
+    for (const spelling of [
+      clientIp,
+      '::ffff:203.0.113.7',
+      '0:0:0:0:0:FFFF:CB00:7107',
+    ]) {
+      const response = await request(app)
+        .get('/api/test')
+        .set('X-Forwarded-For', spelling);
+      expect(response.status, spelling).to.equal(403);
+    }
+    expect(scope.isDone()).to.be.true;
+  });
+
+  it('checks the canonical peer without trustedProxy', () => {
+    const crowdsec = new CrowdSec(dm) as unknown as {
+      getClientIp(req: Partial<Request>): string;
+    };
+    const key = (
+      remoteAddress: string | undefined,
+      clientIp?: string
+    ): string =>
+      crowdsec.getClientIp({
+        clientIp,
+        socket: { remoteAddress } as Request['socket'],
+      });
+    expect(key('::ffff:203.0.113.7')).to.equal('203.0.113.7');
+    expect(key('fe80::1%eth0')).to.equal('fe80::1');
+    expect(key('2001:DB8::BAD%1')).to.equal('2001:db8::bad');
+    expect(key(undefined)).to.equal('unknown');
+    expect(key('127.0.0.1', 'unknown')).to.equal('unknown');
   });
 
   it('should handle multiple ban decisions correctly', async () => {

@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Fixed
+
+- `core/auth/trustedProxy`, `core/auth/rateLimit`, `core/auth/crowdsec`,
+  `weblogs`: the client address is used in its canonical text, whatever the
+  spelling Node or a proxy gives it: IPv4 and IPv4-mapped IPv6 addresses as
+  dotted IPv4 (`::ffff:203.0.113.7` → `203.0.113.7`), any other IPv6 address
+  in RFC 5952 form, without zone index, brackets or port. One client has one
+  rate-limit counter and one CrowdSec decision, and access logs, counters
+  and CrowdSec queries show that text.
+- `core/auth/llng`: a user refused by the `default` location rule is answered
+  `403`, not `503` (#855).
+
 ### Security
 
 - `core/auth/llng`: `lemonldap-ng-handler` 0.10.2 is required. A location key
@@ -10,11 +22,6 @@
   startup instead of leaving the paths it names to the `default` rule; write
   the character itself
   ([upgrade note](docs/usage/upgrading.md#lemonldapng-location-keys-are-written-decoded)).
-
-### Fixed
-
-- `core/auth/llng`: a user refused by the `default` location rule is answered
-  `403`, not `503` (#855).
 
 ## v2.9.0 (2026-12-06)
 

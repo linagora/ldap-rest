@@ -64,6 +64,13 @@ Auth rate limiting ignores X-Forwarded-For because core/auth/trustedProxy is
 not loaded and uses the TCP peer: requests through a proxy share one counter.
 ```
 
+Either way the key is the canonical text of the address, so one client has
+one counter however its address is written: IPv4 and IPv4-mapped IPv6
+addresses (`::ffff:203.0.113.7`) as dotted IPv4 (`203.0.113.7`), any other
+IPv6 address in [RFC 5952](https://www.rfc-editor.org/rfc/rfc5952) form (lower
+case, no leading zeros, longest run of zero groups compressed), without zone
+index, brackets or port.
+
 Load `trustedProxy` when a reverse proxy sits in front. It is no longer
 necessary for the proxy to overwrite the header: appending
 (`$proxy_add_x_forwarded_for`) is read correctly.

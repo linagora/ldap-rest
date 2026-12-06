@@ -16,6 +16,7 @@
 import type { Express, Request, Response, NextFunction } from 'express';
 
 import DmPlugin, { Role } from '../../abstract/plugin.js';
+import { requestClientIp } from '../../lib/ipAddress.js';
 
 import { crowdsecOptions } from './auth.options.js';
 
@@ -178,7 +179,7 @@ export default class CrowdSec extends DmPlugin {
 
   private getClientIp(req: Request): string {
     // `trustedProxy` reads the chain and publishes the client it trusts;
-    // without it the peer is the client.
-    return req.clientIp || req.socket.remoteAddress || 'unknown';
+    // without it the peer is the client, in the same canonical text.
+    return requestClientIp(req);
   }
 }

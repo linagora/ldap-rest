@@ -39,6 +39,20 @@ DM_TRUSTED_PROXY_AUTH_HEADER="Auth-User"
 5. **Other plugins** (rate limiting, CrowdSec, weblogs) read `req.clientIp`
    rather than parsing the header themselves
 
+`req.clientIp` is the canonical text of the address, whether it comes from
+the TCP peer or from `X-Forwarded-For`, so that one client has one text
+whatever the spelling Node or a proxy uses:
+
+- IPv4 and IPv4-mapped IPv6 addresses as dotted IPv4: `::ffff:203.0.113.7`
+  and `::FFFF:CB00:7107` are published as `203.0.113.7`
+- any other IPv6 address in [RFC 5952](https://www.rfc-editor.org/rfc/rfc5952)
+  form (lower case, no leading zeros, longest run of zero groups compressed):
+  `2001:0DB8:0:0:0:0:0:0BAD` is published as `2001:db8::bad`
+- without zone index, brackets or port: `[fe80::1%eth0]:443` is published as
+  `fe80::1`
+
+When the TCP peer has no address, `req.clientIp` is `unknown`.
+
 ## Supported Formats
 
 - **IPv4 addresses:** `192.168.1.1`

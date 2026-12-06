@@ -182,6 +182,69 @@ describe('Rate Limit Plugin', () => {
     expect((await send('10.0.0.99')).status).to.equal(429);
   });
 
+  it('counts every spelling of one address on one counter', async () => {
+    const spellings = [
+      '203.0.113.7',
+      '::ffff:203.0.113.7',
+      '0:0:0:0:0:FFFF:CB00:7107',
+      '203.0.113.7:4711',
+      '[::ffff:203.0.113.7]:443',
+    ];
+    for (const spelling of spellings) {
+      const response = await request(app)
+        .get('/api/test')
+        .set('Authorization', 'Bearer invalid-token')
+        .set('X-Forwarded-For', spelling);
+      expect(response.status, spelling).to.equal(401);
+    }
+    const response = await request(app)
+      .get('/api/test')
+      .set('Authorization', 'Bearer invalid-token')
+      .set('X-Forwarded-For', '::FFFF:CB00:7107');
+    expect(response.status).to.equal(429);
+  });
+
+  it('counts an IPv6 address with a zone index as the bare address', async () => {
+    const spellings = [
+      '2001:db8::bad',
+      '2001:DB8::BAD',
+      '2001:0db8:0:0:0:0:0:0bad',
+      '2001:db8::bad%1',
+      '[2001:db8::bad%eth0]:443',
+    ];
+    for (const spelling of spellings) {
+      const response = await request(app)
+        .get('/api/test')
+        .set('Authorization', 'Bearer invalid-token')
+        .set('X-Forwarded-For', spelling);
+      expect(response.status, spelling).to.equal(401);
+    }
+    const response = await request(app)
+      .get('/api/test')
+      .set('Authorization', 'Bearer invalid-token')
+      .set('X-Forwarded-For', '2001:db8::bad');
+    expect(response.status).to.equal(429);
+  });
+
+  it('keys on the canonical peer without trustedProxy', () => {
+    const limiter = new RateLimit(dm) as unknown as {
+      getClientIp(req: Partial<Request>): string;
+    };
+    const key = (
+      remoteAddress: string | undefined,
+      clientIp?: string
+    ): string =>
+      limiter.getClientIp({
+        clientIp,
+        socket: { remoteAddress } as Request['socket'],
+      });
+    expect(key('::ffff:203.0.113.7')).to.equal('203.0.113.7');
+    expect(key('203.0.113.7')).to.equal('203.0.113.7');
+    expect(key('FE80::1%eth0')).to.equal('fe80::1');
+    expect(key(undefined)).to.equal('unknown');
+    expect(key('127.0.0.1', 'unknown')).to.equal('unknown');
+  });
+
   it('should block all requests from rate-limited IP', async () => {
     // Make 5 failed attempts to trigger rate limit
     for (let i = 0; i < 5; i++) {

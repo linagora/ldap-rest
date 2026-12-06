@@ -25,11 +25,15 @@
  *
  * @author Xavier Guimard <xguimard@linagora.com>
  */
-import { isIP } from 'node:net';
-
 import type { Express, Request, Response, NextFunction } from 'express';
 
 import DmPlugin, { type Role } from '../../abstract/plugin.js';
+import {
+  bareAddress,
+  canonicalIp,
+  mappedIPv4,
+  parseIP,
+} from '../../lib/ipAddress.js';
 
 import { trustedProxyOptions } from './auth.options.js';
 
@@ -104,12 +108,16 @@ export default class TrustedProxy extends DmPlugin {
         return next();
       }
 
+      // The peer as one text per address: Node may report an IPv4 client
+      // in its IPv4-mapped form, or a link-local one with a zone index
+      const peer = canonicalIp(remoteAddr) ?? remoteAddr;
+
       // Check if request comes from a trusted proxy
       const xff = req.headers['x-forwarded-for'];
       if (this.isTrustedProxy(remoteAddr)) {
         // Mark request as coming from trusted proxy
         req.trustedProxy = true;
-        req.clientIp = this.clientIpFromXff(xff, remoteAddr);
+        req.clientIp = this.clientIpFromXff(xff, peer);
 
         // Extract auth user from header if present
         const authUser = req.headers[this.authHeader];
@@ -126,7 +134,7 @@ export default class TrustedProxy extends DmPlugin {
       } else {
         // Untrusted source: remove X-Forwarded-For to prevent spoofing
         req.trustedProxy = false;
-        req.clientIp = remoteAddr;
+        req.clientIp = peer;
         if (xff) {
           this.logger.warn(
             `Removing X-Forwarded-For header from untrusted source ${remoteAddr} (was: ${String(xff)})`
@@ -143,7 +151,8 @@ export default class TrustedProxy extends DmPlugin {
    * The client address in a proxy chain: walk `X-Forwarded-For` from the
    * right, skip the addresses this server trusts as proxies, and take the
    * first one it does not. A port is stripped from the entry (`ip:port`,
-   * `[v6]:port`) since some proxies write one.
+   * `[v6]:port`) since some proxies write one. The address is published in
+   * its canonical text (see {@link canonicalIp}), whatever its spelling.
    *
    * An entry that is not an address stops the walk and the peer is used: the
    * entries to its left are the ones a client wrote, so continuing would let
@@ -151,39 +160,25 @@ export default class TrustedProxy extends DmPlugin {
    * to the peer too.
    *
    * @param xff the header as received from a trusted peer
-   * @param remoteAddr the TCP peer
+   * @param peer the TCP peer, in its canonical text
    * @returns the address to key rate limits and logs on
    */
   private clientIpFromXff(
     xff: string | string[] | undefined,
-    remoteAddr: string
+    peer: string
   ): string {
-    if (!xff) return remoteAddr;
+    if (!xff) return peer;
     const entries = (Array.isArray(xff) ? xff.join(',') : xff)
       .split(',')
       .map(entry => entry.trim())
       .filter(Boolean);
     for (let index = entries.length - 1; index >= 0; index--) {
-      const candidate = this.forwardedAddress(entries[index]);
-      if (!candidate) return remoteAddr;
+      const candidate = bareAddress(entries[index]);
+      if (!candidate) return peer;
       if (this.isTrustedProxy(candidate)) continue;
-      return candidate;
+      return canonicalIp(candidate) ?? peer;
     }
-    return remoteAddr;
-  }
-
-  /**
-   * An `X-Forwarded-For` entry as an address: a plain one, a bracketed IPv6
-   * address, or either carrying a port. Anything else is undefined.
-   */
-  private forwardedAddress(entry: string): string | undefined {
-    const text = entry.trim();
-    if (!text) return undefined;
-    const bracketed = /^\[([^\]]+)\](?::\d+)?$/.exec(text);
-    if (bracketed) return isIP(bracketed[1]) === 0 ? undefined : bracketed[1];
-    if (isIP(text) !== 0) return text;
-    const withPort = /^([^:]+):\d+$/.exec(text);
-    return withPort && isIP(withPort[1]) === 4 ? withPort[1] : undefined;
+    return peer;
   }
 
   /**
@@ -191,7 +186,7 @@ export default class TrustedProxy extends DmPlugin {
    */
   private isTrustedProxy(ip: string): boolean {
     try {
-      const parsed = this.parseIP(ip);
+      const parsed = parseIP(ip);
 
       for (const network of this.trustedNetworks) {
         if (this.isInNetwork(parsed, network)) return true;
@@ -217,33 +212,12 @@ export default class TrustedProxy extends DmPlugin {
     const candidates: bigint[] = [];
     if (parsed.isIPv6 === network.isIPv6) candidates.push(parsed.ip);
     if (parsed.isIPv6 && !network.isIPv6) {
-      const carried = this.mappedIPv4(parsed.ip);
+      const carried = mappedIPv4(parsed.ip);
       if (carried !== undefined) candidates.push(carried);
     }
     return candidates.some(
       candidate => (candidate & network.mask) === (network.ip & network.mask)
     );
-  }
-
-  /**
-   * The IPv4 address an IPv4-mapped IPv6 address carries
-   * (`::ffff:a.b.c.d`), or undefined for another address.
-   */
-  private mappedIPv4(ip: bigint): bigint | undefined {
-    return ip >> 32n === 0xffffn ? ip & 0xffffffffn : undefined;
-  }
-
-  /**
-   * Parse an IP address into a bigint for comparison. A zone index names the
-   * interface, not the address, and is dropped before the match.
-   */
-  private parseIP(ip: string): { ip: bigint; isIPv6: boolean } {
-    const zone = ip.indexOf('%');
-    const address = ip.includes(':') && zone !== -1 ? ip.slice(0, zone) : ip;
-    const family = isIP(address);
-    if (family === 6) return { ip: this.parseIPv6(address), isIPv6: true };
-    if (family === 4) return { ip: this.parseIPv4(address), isIPv6: false };
-    throw new Error(`Invalid IP address: ${ip}`);
   }
 
   /**
@@ -263,7 +237,7 @@ export default class TrustedProxy extends DmPlugin {
       throw new Error(`Invalid network address: ${addr}`);
     }
 
-    const parsed = this.parseIP(addr);
+    const parsed = parseIP(addr);
     let { isIPv6 } = parsed;
     let { ip } = parsed;
     let prefix: number | undefined;
@@ -281,7 +255,7 @@ export default class TrustedProxy extends DmPlugin {
     // bits that carry the mapping; a mapped address with no prefix is an
     // exact IPv4 address
     if (isIPv6 && (prefix === undefined || prefix >= 96)) {
-      const carried = this.mappedIPv4(ip);
+      const carried = mappedIPv4(ip);
       if (carried !== undefined) {
         isIPv6 = false;
         ip = carried;
@@ -303,68 +277,5 @@ export default class TrustedProxy extends DmPlugin {
     }
 
     return { ip, mask, isIPv6 };
-  }
-
-  /**
-   * Parse an IPv4 address into a bigint
-   */
-  private parseIPv4(ip: string): bigint {
-    if (isIP(ip) !== 4) {
-      throw new Error(`Invalid IPv4 address: ${ip}`);
-    }
-
-    return ip
-      .split('.')
-      .reduce((result, part) => (result << 8n) | BigInt(Number(part)), 0n);
-  }
-
-  /**
-   * Parse an IPv6 address into a bigint
-   */
-  private parseIPv6(ip: string): bigint {
-    if (isIP(ip) !== 6) {
-      throw new Error(`Invalid IPv6 address: ${ip}`);
-    }
-
-    // A dotted tail is two groups: `::ffff:10.0.0.0` is `::ffff:a00:0`
-    const dotted = /^(.*:)(\d+\.\d+\.\d+\.\d+)$/.exec(ip);
-    let address = ip;
-    if (dotted) {
-      const tail = this.parseIPv4(dotted[2]);
-      address = `${dotted[1]}${(tail >> 16n).toString(16)}:${(
-        tail & 0xffffn
-      ).toString(16)}`;
-    }
-
-    let groups: string[];
-    const parts = address.split('::');
-    if (parts.length > 2) {
-      throw new Error(`Invalid IPv6 address: ${ip}`);
-    }
-    if (parts.length === 2) {
-      const left = parts[0] ? parts[0].split(':') : [];
-      const right = parts[1] ? parts[1].split(':') : [];
-      const missing = 8 - left.length - right.length;
-      if (missing < 0) {
-        throw new Error(`Invalid IPv6 address: ${ip}`);
-      }
-      groups = [...left, ...Array<string>(missing).fill('0'), ...right];
-    } else {
-      groups = address.split(':');
-    }
-
-    if (groups.length !== 8) {
-      throw new Error(`Invalid IPv6 address: ${ip}`);
-    }
-
-    let result = 0n;
-    for (const group of groups) {
-      if (!/^[0-9a-fA-F]{1,4}$/.test(group)) {
-        throw new Error(`Invalid IPv6 address: ${ip}`);
-      }
-      result = (result << 16n) | BigInt(parseInt(group, 16));
-    }
-
-    return result;
   }
 }

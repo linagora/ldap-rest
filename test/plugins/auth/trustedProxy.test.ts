@@ -198,10 +198,61 @@ describe('TrustedProxy Plugin', () => {
         .set('X-Forwarded-For', '10.0.0.3, unknown');
 
       expect(response.status).to.equal(200);
-      expect(response.body.clientIp).to.be.oneOf([
-        '127.0.0.1',
-        '::ffff:127.0.0.1',
-      ]);
+      // The peer is published as dotted IPv4, however Node reports it
+      expect(response.body.clientIp).to.equal('127.0.0.1');
+    });
+
+    it('publishes one clientIp per address, whatever its spelling', async () => {
+      const groups = [
+        ['203.0.113.7', '::ffff:203.0.113.7', '0:0:0:0:0:FFFF:CB00:7107'],
+        [
+          '2001:db8::bad',
+          '2001:DB8::BAD',
+          '2001:0db8:0:0:0:0:0:0bad',
+          '[2001:db8::bad]:443',
+          '2001:db8::bad%1',
+        ],
+      ];
+      for (const spellings of groups) {
+        const seen = new Set<string>();
+        for (const spelling of spellings) {
+          const response = await request(app)
+            .get('/api/inspect')
+            .set('X-Forwarded-For', spelling);
+          seen.add(response.body.clientIp);
+        }
+        expect([...seen], spellings.join(' / ')).to.have.length(1);
+      }
+    });
+
+    it('publishes the canonical text of the chain entry', async () => {
+      for (const [spelling, canonical] of [
+        ['::ffff:203.0.113.7', '203.0.113.7'],
+        ['::FFFF:A01:203', '10.1.2.3'],
+        ['2001:DB8::BAD', '2001:db8::bad'],
+        ['fe80:0:0:0:0:0:0.0.0.1', 'fe80::1'],
+        ['[fe80::1%eth0]:443', 'fe80::1'],
+        ['2001:db8::1:0:0:1%eth0', '2001:db8::1:0:0:1'],
+      ]) {
+        const response = await request(app)
+          .get('/api/inspect')
+          .set('X-Forwarded-For', spelling);
+        expect(response.body.clientIp, spelling).to.equal(canonical);
+      }
+    });
+
+    it('skips a trusted proxy written in its mapped form', async () => {
+      const response = await request(app)
+        .get('/api/inspect')
+        .set('X-Forwarded-For', '198.51.100.7, ::ffff:127.0.0.1');
+
+      expect(response.body.clientIp).to.equal('198.51.100.7');
+    });
+
+    it('publishes the peer as dotted IPv4 without a chain', async () => {
+      const response = await request(app).get('/api/inspect');
+
+      expect(response.body.clientIp).to.equal('127.0.0.1');
     });
   });
 
@@ -267,10 +318,8 @@ describe('TrustedProxy Plugin', () => {
       expect(response.status).to.equal(200);
       // X-Forwarded-For should be removed since 127.0.0.1 is not trusted
       expect(response.body.xForwardedFor).to.equal(null);
-      expect(response.body.clientIp).to.be.oneOf([
-        '127.0.0.1',
-        '::ffff:127.0.0.1',
-      ]);
+      // The peer is published as dotted IPv4, however Node reports it
+      expect(response.body.clientIp).to.equal('127.0.0.1');
     });
 
     it('should allow requests without X-Forwarded-For', async () => {
