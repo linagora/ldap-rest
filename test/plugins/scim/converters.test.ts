@@ -147,8 +147,8 @@ describe('SCIM converters', () => {
       expect(toLdap('0000-02-29T12:00:00Z', 'date', 'hireDate')).to.equal(
         '00000229120000Z'
       );
-      expect(toLdap('0000-02-29T00:00:00.5+15:15', 'date', 'a')).to.equal(
-        '00000228084500.5Z'
+      expect(toLdap('0000-02-29T00:00:00.5+14:00', 'date', 'a')).to.equal(
+        '00000228100000.5Z'
       );
       const read = fromLdap('0000022920.0', 'date');
       expect(read).to.equal('0000-02-29T20:00:00Z');

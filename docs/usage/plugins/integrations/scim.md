@@ -287,8 +287,9 @@ proleptic Gregorian calendar); `9999-12-31T23:30:00-01:00` is refused.
 
 A value of the wrong type answers `400 invalidValue` (`invalidFilter` in a
 filter). A directory value the converter cannot read is answered as stored,
-and so is a directory time outside years 0000 to 9999 in UTC, which no
-`xsd:dateTime` can express.
+and so is a directory time outside years 0000 to 9999 in UTC: written as an
+ISO date it would carry an expanded year (`+010000-…`, `-000001-…`), which is
+no `xsd:dateTime`, and the converter could not write it back.
 An unknown `converter` stops the server at startup.
 
 ### Merging
