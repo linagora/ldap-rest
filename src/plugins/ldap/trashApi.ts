@@ -1,0 +1,472 @@
+/**
+ * @module core/ldap/trashApi
+ * @author Xavier Guimard <xguimard@linagora.com>
+ *
+ * List, restore and purge the entries the `core/ldap/trash` plugin moved to
+ * the trash branch. The trash itself only moves entries away on deletion and
+ * records, in the storage plugin, what a restore needs
+ * ({@link module:lib/trashSnapshot}); this plugin serves them.
+ *
+ * Scope: a trashed entry is shown, restored or purged only to a caller who
+ * could write it in the organization it was deleted from. That is judged by
+ * the authorization plugins, on the entry's original DN, so the same rules
+ * that governed the entry alive govern it in the trash. A caller who may not
+ * manage it is answered as for an entry that is not there, never with a
+ * refusal that would reveal the entry exists.
+ *
+ * @group Plugins
+ */
+import { Type } from '@sinclair/typebox';
+import type { Express, Request } from 'express';
+
+import DmPlugin, {
+  type Role,
+  defineRoute,
+  BadRequestError,
+  ConflictError,
+  NotFoundError,
+} from '../../abstract/plugin.js';
+import type { DM } from '../../bin/index.js';
+import type { AttributesList, SearchResult } from '../../lib/ldapActions.js';
+import { AuthzRefusedError } from '../../lib/errors.js';
+import { extractLdapCode } from '../../lib/ldapCodes.js';
+import type Store from '../../lib/storage/store.js';
+import {
+  TRASH_SNAPSHOT_NAMESPACE,
+  type TrashSnapshot,
+  decodeSnapshot,
+  parseTrashMetadata,
+} from '../../lib/trashSnapshot.js';
+import { escapeLdapFilter, normalizeDn } from '../../lib/utils.js';
+import type Storage from '../storage.js';
+
+import { trashOptionsOf } from './ldap.options.js';
+
+export const TrashIdParams = Type.Object({
+  id: Type.String({
+    minLength: 1,
+    description: 'The RDN of the trashed entry, e.g. uid=jdoe',
+  }),
+});
+
+export const TrashListQuery = Type.Object({
+  organization: Type.Optional(
+    Type.String({
+      description: 'Keep only entries deleted from this organization (its DN).',
+    })
+  ),
+  limit: Type.Optional(
+    Type.Number({
+      minimum: 1,
+      description: 'The most entries to return (default 200).',
+    })
+  ),
+});
+
+export const TrashRestoreBody = Type.Object(
+  {
+    organization: Type.Optional(
+      Type.String({
+        description:
+          'The organization to attach the restored entry to when its ' +
+          'original one is gone (its DN). Defaults to the original one.',
+      })
+    ),
+  },
+  { additionalProperties: false }
+);
+
+export const TrashEntry = Type.Object({
+  id: Type.String({ description: 'The RDN, to pass to restore and purge.' }),
+  originalDn: Type.String({ description: 'Where the entry will be restored.' }),
+  deletedAt: Type.Optional(Type.String({ description: 'ISO 8601.' })),
+  deletedBy: Type.Optional(Type.String()),
+  organization: Type.Optional(Type.String()),
+});
+
+export const TrashList = Type.Object({
+  entries: Type.Array(TrashEntry),
+  truncated: Type.Boolean({
+    description: 'Whether more entries matched than were returned.',
+  }),
+});
+
+export const TrashRestored = Type.Object({ restored: Type.String() });
+export const TrashPurged = Type.Object({ purged: Type.String() });
+
+const DEFAULT_LIMIT = 200;
+
+export default class TrashApi extends DmPlugin {
+  name = 'trashApi';
+  roles: Role[] = ['api', 'configurable'] as const;
+  configApiKey = 'trash';
+
+  dependencies = { trash: 'core/ldap/trash' };
+
+  private trashBase: string;
+  private retentionDays: number;
+  private storage: Storage | null = null;
+
+  constructor(server: DM) {
+    super(server);
+    const settings = trashOptionsOf(this.config);
+    this.trashBase = settings.trash_base;
+    this.retentionDays = settings.trash_retention_days;
+    if (!this.trashBase)
+      throw new Error(
+        'trashApi: needs the trash plugin configured — --trash-base is empty'
+      );
+  }
+
+  getConfigApiData(): Record<string, unknown> {
+    return {
+      enabled: true,
+      retentionDays: this.retentionDays,
+      // Restore can only put memberships back when a snapshot was recorded,
+      // which needs the storage plugin loaded.
+      membershipRestore: this.snapshotStore() !== null,
+      endpoints: {
+        list: `${this.config.api_prefix}/v1/trash`,
+        restore: `${this.config.api_prefix}/v1/trash/:id/restore`,
+        purge: `${this.config.api_prefix}/v1/trash/:id`,
+      },
+    };
+  }
+
+  api(app: Express): void {
+    const prefix = `${this.config.api_prefix}/v1/trash`;
+
+    defineRoute(app, {
+      method: 'get',
+      path: prefix,
+      query: TrashListQuery,
+      responses: { 200: { schema: TrashList, description: 'Trashed entries' } },
+      summary: 'List trashed entries the caller may manage',
+      tags: ['Trash'],
+      handler: async ({ req, query, res }) => {
+        res.json(await this.list(req, query.organization, query.limit));
+      },
+    });
+
+    defineRoute(app, {
+      method: 'post',
+      path: `${prefix}/:id/restore`,
+      params: TrashIdParams,
+      body: TrashRestoreBody,
+      responses: {
+        200: { schema: TrashRestored, description: 'Entry restored' },
+        404: { schema: TrashEntry, description: 'No such trashed entry' },
+        409: { schema: TrashEntry, description: 'Identifier or mail retaken' },
+      },
+      summary: 'Restore a trashed entry to its organization',
+      tags: ['Trash'],
+      handler: async ({ req, params, body, res }) => {
+        res.json(await this.restore(req, params.id, body.organization));
+      },
+    });
+
+    defineRoute(app, {
+      method: 'delete',
+      path: `${prefix}/:id`,
+      params: TrashIdParams,
+      responses: {
+        200: { schema: TrashPurged, description: 'Entry purged' },
+        404: { schema: TrashEntry, description: 'No such trashed entry' },
+      },
+      summary: 'Purge a trashed entry now',
+      tags: ['Trash'],
+      handler: async ({ req, params, res }) => {
+        res.json(await this.purge(req, params.id));
+      },
+    });
+
+    this.logger.info(`Trash API registered at ${prefix}`);
+  }
+
+  /** The storage plugin's store, or null when none is loaded. */
+  private snapshotStore(): Store | null {
+    this.storage ??= this.requirePlugin<Storage>('storage');
+    return this.storage ? this.storage.store : null;
+  }
+
+  /** The trash DN an id names, or a 400 when the id is not a single RDN. */
+  private trashDnOf(id: string): string {
+    if (id.includes(','))
+      throw new BadRequestError(
+        `Trash id ${id} is not a single RDN, e.g. uid=jdoe`
+      );
+    return `${id},${this.trashBase}`;
+  }
+
+  /** Read a trashed entry's user attributes, or null when it is not there. */
+  private async readTrashEntry(
+    trashDn: string
+  ): Promise<AttributesList | null> {
+    try {
+      // As the server: the trash is the server's branch; the caller is judged
+      // below on the entry's original DN, not on its place in the trash
+      const result = (await this.server.ldap.system.search(
+        { paged: false, scope: 'base', attributes: ['*'] },
+        trashDn
+      )) as SearchResult;
+      return result.searchEntries?.[0] ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  private async snapshotOf(
+    trashDn: string
+  ): Promise<TrashSnapshot | undefined> {
+    const store = this.snapshotStore();
+    if (!store) return undefined;
+    const value = await store
+      .get(TRASH_SNAPSHOT_NAMESPACE, normalizeDn(trashDn))
+      .catch(() => null);
+    return decodeSnapshot(value);
+  }
+
+  /** Where an entry came from: the snapshot's DN, else the metadata's. */
+  private originalDnOf(
+    entry: AttributesList,
+    snapshot: TrashSnapshot | undefined
+  ): string | undefined {
+    if (snapshot?.originalDn) return snapshot.originalDn;
+    const description = entry.description;
+    const text = Array.isArray(description)
+      ? String(description[0])
+      : description
+        ? String(description)
+        : '';
+    return parseTrashMetadata(text)?.originalDn;
+  }
+
+  /**
+   * Whether the caller may manage the entry in the organization it was deleted
+   * from, judged as creating it there: the authorization plugins refuse with a
+   * 403 we turn into "not there", so neither the entry nor its organization is
+   * revealed to a caller who may not write it.
+   */
+  private async mayManage(
+    originalDn: string,
+    entry: AttributesList,
+    req: Request
+  ): Promise<boolean> {
+    const attributes = { ...entry };
+    delete attributes.dn;
+    try {
+      await this.server.ldap.authorize('ldapaddrequest', [
+        originalDn,
+        attributes,
+        req,
+      ]);
+      return true;
+    } catch (error) {
+      if (error instanceof AuthzRefusedError) return false;
+      throw error;
+    }
+  }
+
+  private async list(
+    req: Request,
+    organization: string | undefined,
+    limit: number | undefined
+  ): Promise<{
+    entries: TrashSnapshotView[];
+    truncated: boolean;
+  }> {
+    const max = limit ?? DEFAULT_LIMIT;
+    let result: SearchResult;
+    try {
+      // As the server: the trash is nobody's branch; each entry is judged below
+      result = (await this.server.ldap.system.search(
+        { paged: false, scope: 'one', attributes: ['*'] },
+        this.trashBase
+      )) as SearchResult;
+    } catch {
+      return { entries: [], truncated: false };
+    }
+    const wanted = organization ? normalizeDn(organization) : undefined;
+    const entries: TrashSnapshotView[] = [];
+    let truncated = false;
+    for (const entry of result.searchEntries ?? []) {
+      const trashDn = String(entry.dn);
+      const snapshot = await this.snapshotOf(trashDn);
+      const originalDn = this.originalDnOf(entry, snapshot);
+      if (!originalDn) continue;
+      if (
+        wanted &&
+        (!snapshot?.organization ||
+          normalizeDn(snapshot.organization) !== wanted)
+      )
+        continue;
+      if (!(await this.mayManage(originalDn, entry, req))) continue;
+      if (entries.length >= max) {
+        truncated = true;
+        break;
+      }
+      entries.push({
+        id: this.idOf(trashDn),
+        originalDn,
+        ...(snapshot?.deletedAt ? { deletedAt: snapshot.deletedAt } : {}),
+        ...(snapshot?.deletedBy ? { deletedBy: snapshot.deletedBy } : {}),
+        ...(snapshot?.organization
+          ? { organization: snapshot.organization }
+          : {}),
+      });
+    }
+    return { entries, truncated };
+  }
+
+  /** The id (RDN) a trash DN carries. */
+  private idOf(trashDn: string): string {
+    return trashDn.split(',')[0];
+  }
+
+  private async restore(
+    req: Request,
+    id: string,
+    organization: string | undefined
+  ): Promise<{ restored: string }> {
+    const trashDn = this.trashDnOf(id);
+    const entry = await this.readTrashEntry(trashDn);
+    if (!entry) throw new NotFoundError(`No trashed entry ${id}`);
+    const snapshot = await this.snapshotOf(trashDn);
+    const originalDn = this.originalDnOf(entry, snapshot);
+    if (!originalDn)
+      throw new ConflictError(
+        `Cannot restore ${id}: its original location is not recorded`
+      );
+    if (!(await this.mayManage(originalDn, entry, req)))
+      throw new NotFoundError(`No trashed entry ${id}`);
+
+    await this.assertFree(originalDn, entry, trashDn);
+
+    // Restore is privileged and already judged above; the move, the link and
+    // the memberships are the server's, like the strip that trashing did.
+    // eslint-disable-next-line no-restricted-syntax
+    await this.server.ldap.system.move(trashDn, originalDn);
+
+    const linkAttr = this.config.ldap_organization_link_attribute;
+    if (organization && linkAttr)
+      await this.server.ldap.system
+        .modify(originalDn, { replace: { [linkAttr]: organization } })
+        .catch(error =>
+          this.logger.warn(
+            `Trash: restored ${originalDn} but could not set its organization: ${String(error)}`
+          )
+        );
+
+    if (snapshot) await this.reapplyReferences(snapshot, originalDn);
+
+    const store = this.snapshotStore();
+    if (store)
+      await store
+        .delete(TRASH_SNAPSHOT_NAMESPACE, normalizeDn(trashDn))
+        .catch(() => undefined);
+
+    this.logger.info(`Trash: restored ${originalDn}`);
+    return { restored: originalDn };
+  }
+
+  /**
+   * Refuse a restore that would clash: an entry already at the original DN, or
+   * another entry holding the same mail. Read as the server — a name is taken
+   * whoever may read the entry holding it.
+   */
+  private async assertFree(
+    originalDn: string,
+    entry: AttributesList,
+    trashDn: string
+  ): Promise<void> {
+    try {
+      const existing = (await this.server.ldap.system.search(
+        { paged: false, scope: 'base', attributes: ['1.1'] },
+        originalDn
+      )) as SearchResult;
+      if (existing.searchEntries?.length)
+        throw new ConflictError(
+          `Cannot restore ${originalDn}: an entry already holds that identifier`
+        );
+    } catch (error) {
+      if (error instanceof ConflictError) throw error;
+      // Not there: the DN is free, which is what a restore needs
+    }
+
+    const mailAttr = this.config.mail_attribute || 'mail';
+    const mails = entry[mailAttr];
+    const base = this.config.ldap_base;
+    if (!base || mails === undefined || mails === null) return;
+    const values = (Array.isArray(mails) ? mails : [mails]).map(String);
+    const trashKey = normalizeDn(trashDn);
+    for (const mail of values) {
+      if (!mail) continue;
+      const found = (await this.server.ldap.system.search(
+        {
+          paged: false,
+          scope: 'sub',
+          filter: `(${mailAttr}=${escapeLdapFilter(mail)})`,
+          attributes: ['1.1'],
+        },
+        base
+      )) as SearchResult;
+      const clash = (found.searchEntries ?? []).some(
+        other => normalizeDn(String(other.dn)) !== trashKey
+      );
+      if (clash)
+        throw new ConflictError(
+          `Cannot restore ${originalDn}: the mail ${mail} is already in use`
+        );
+    }
+  }
+
+  /** Put back the links the snapshot recorded, skipping any already present. */
+  private async reapplyReferences(
+    snapshot: TrashSnapshot,
+    value: string
+  ): Promise<void> {
+    for (const reference of snapshot.references) {
+      try {
+        await this.server.ldap.system.modify(reference.dn, {
+          add: { [reference.attribute]: value },
+        });
+      } catch (error) {
+        // 20 attributeOrValueExists: the link is already there, which is the
+        // state a restore wants. Anything else is logged, not fatal: a
+        // missing group should not undo an otherwise good restore.
+        if (extractLdapCode(error) === 20) continue;
+        this.logger.warn(
+          `Trash: could not restore ${reference.attribute} on ${reference.dn}: ${String(error)}`
+        );
+      }
+    }
+  }
+
+  private async purge(req: Request, id: string): Promise<{ purged: string }> {
+    const trashDn = this.trashDnOf(id);
+    const entry = await this.readTrashEntry(trashDn);
+    if (!entry) throw new NotFoundError(`No trashed entry ${id}`);
+    const snapshot = await this.snapshotOf(trashDn);
+    const originalDn = this.originalDnOf(entry, snapshot);
+    if (!originalDn || !(await this.mayManage(originalDn, entry, req)))
+      throw new NotFoundError(`No trashed entry ${id}`);
+
+    // As the server: a purge the caller is entitled to, on nobody's branch
+    await this.server.ldap.system.delete(trashDn);
+    const store = this.snapshotStore();
+    if (store)
+      await store
+        .delete(TRASH_SNAPSHOT_NAMESPACE, normalizeDn(trashDn))
+        .catch(() => undefined);
+    this.logger.info(`Trash: purged ${trashDn}`);
+    return { purged: trashDn };
+  }
+}
+
+interface TrashSnapshotView {
+  id: string;
+  originalDn: string;
+  deletedAt?: string;
+  deletedBy?: string;
+  organization?: string;
+}

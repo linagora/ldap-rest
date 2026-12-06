@@ -190,6 +190,16 @@ export const trashOptions = defineOptions({
     env: 'DM_TRASH_AUTO_CREATE',
     default: 'true',
   }),
+  trash_retention_days: opt.number({
+    env: 'DM_TRASH_RETENTION_DAYS',
+    default: 30,
+    min: 1,
+  }),
+  trash_purge_interval: opt.number({
+    env: 'DM_TRASH_PURGE_INTERVAL',
+    default: 3600,
+    min: 0,
+  }),
 });
 export type TrashOptions = OptionsOf<typeof trashOptions>;
 

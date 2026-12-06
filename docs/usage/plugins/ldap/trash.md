@@ -50,6 +50,44 @@ Before: uid=john,ou=users,dc=example,dc=com
 After:  uid=john,ou=trash,dc=example,dc=com
 ```
 
+## Listing, restoring and purging
+
+`core/ldap/trashApi` serves the trash over REST. Load it next to
+`core/ldap/trash`; it reads `--trash-base` and `--trash-retention-days`.
+
+| Method & path                      | Effect                                              |
+| ---------------------------------- | --------------------------------------------------- |
+| `GET /api/v1/trash`                | List trashed entries the caller may manage          |
+| `POST /api/v1/trash/:id/restore`   | Move an entry back to its organization              |
+| `DELETE /api/v1/trash/:id`         | Purge an entry now                                  |
+
+`:id` is the trashed entry's RDN (e.g. `uid=john`). `GET /api/v1/trash`
+accepts `?organization=<dn>` to keep only entries deleted from one
+organization, and `?limit=<n>`. `POST …/restore` accepts
+`{ "organization": "<dn>" }` to attach the entry to another organization when
+its original one is gone.
+
+**Scope.** An entry is listed, restored or purged only to a caller who could
+write it in the organization it was deleted from, judged by the authorization
+plugins on its original DN. A caller who may not manage it is answered as for
+an entry that is not there.
+
+**Restoring the links.** A move to the trash frees the entry's DN, so the
+group and organization plugins strip every reference to it. Before the move,
+the trash records those references — group memberships and ownerships,
+delegations and local-administrator roles — and its organization, in the
+[storage plugin](../../configuration.md#corestorage), keyed by the trash DN
+with a deadline at the retention. Restore puts them back, skipping any already
+present. Without `core/storage` loaded an entry is still trashed and restored,
+but its memberships cannot be recovered; `GET /api/v1/config` reports this as
+`features.trash.membershipRestore`.
+
+**Retention.** A trashed entry is purged `--trash-retention-days` days (30 by
+default) after its deletion. A purge pass runs every `--trash-purge-interval`
+seconds (`0` disables it, leaving only the explicit `DELETE`); it reads the
+deletion time from the entry's metadata, so it needs `--trash-add-metadata`
+on (the default).
+
 ## Usage Examples
 
 ### Watch All Branches (Default)

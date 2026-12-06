@@ -238,6 +238,8 @@ export interface Config {
     authz_global_organization?: string;
     authz_global_write_branch?: string[];
     // (undocumented)
+    authz_group_admin_attribute?: string;
+    // (undocumented)
     authz_identity?: string;
     // (undocumented)
     authz_linid1_cache_ttl?: number;

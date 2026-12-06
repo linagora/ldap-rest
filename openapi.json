@@ -3251,6 +3251,320 @@
         ]
       }
     },
+    "/api/v1/trash": {
+      "get": {
+        "summary": "List trashed entries the caller may manage",
+        "parameters": [
+          {
+            "name": "organization",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "Keep only entries deleted from this organization (its DN).",
+              "type": "string"
+            },
+            "description": "Keep only entries deleted from this organization (its DN)."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "minimum": 1,
+              "description": "The most entries to return (default 200).",
+              "type": "number"
+            },
+            "description": "The most entries to return (default 200)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Trashed entries",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "entries",
+                    "truncated"
+                  ],
+                  "properties": {
+                    "entries": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "originalDn"
+                        ],
+                        "properties": {
+                          "id": {
+                            "description": "The RDN, to pass to restore and purge.",
+                            "type": "string"
+                          },
+                          "originalDn": {
+                            "description": "Where the entry will be restored.",
+                            "type": "string"
+                          },
+                          "deletedAt": {
+                            "description": "ISO 8601.",
+                            "type": "string"
+                          },
+                          "deletedBy": {
+                            "type": "string"
+                          },
+                          "organization": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "truncated": {
+                      "description": "Whether more entries matched than were returned.",
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal server error"
+          }
+        },
+        "tags": [
+          "Trash"
+        ]
+      }
+    },
+    "/api/v1/trash/{id}/restore": {
+      "post": {
+        "summary": "Restore a trashed entry to its organization",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "description": "The RDN of the trashed entry, e.g. uid=jdoe",
+              "type": "string"
+            },
+            "description": "The RDN of the trashed entry, e.g. uid=jdoe"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Entry restored",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "restored"
+                  ],
+                  "properties": {
+                    "restored": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "404": {
+            "description": "No such trashed entry",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "originalDn"
+                  ],
+                  "properties": {
+                    "id": {
+                      "description": "The RDN, to pass to restore and purge.",
+                      "type": "string"
+                    },
+                    "originalDn": {
+                      "description": "Where the entry will be restored.",
+                      "type": "string"
+                    },
+                    "deletedAt": {
+                      "description": "ISO 8601.",
+                      "type": "string"
+                    },
+                    "deletedBy": {
+                      "type": "string"
+                    },
+                    "organization": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Identifier or mail retaken",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "originalDn"
+                  ],
+                  "properties": {
+                    "id": {
+                      "description": "The RDN, to pass to restore and purge.",
+                      "type": "string"
+                    },
+                    "originalDn": {
+                      "description": "Where the entry will be restored.",
+                      "type": "string"
+                    },
+                    "deletedAt": {
+                      "description": "ISO 8601.",
+                      "type": "string"
+                    },
+                    "deletedBy": {
+                      "type": "string"
+                    },
+                    "organization": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error"
+          }
+        },
+        "tags": [
+          "Trash"
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "type": "object",
+                "properties": {
+                  "organization": {
+                    "description": "The organization to attach the restored entry to when its original one is gone (its DN). Defaults to the original one.",
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/trash/{id}": {
+      "delete": {
+        "summary": "Purge a trashed entry now",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "description": "The RDN of the trashed entry, e.g. uid=jdoe",
+              "type": "string"
+            },
+            "description": "The RDN of the trashed entry, e.g. uid=jdoe"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Entry purged",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "purged"
+                  ],
+                  "properties": {
+                    "purged": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "404": {
+            "description": "No such trashed entry",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "originalDn"
+                  ],
+                  "properties": {
+                    "id": {
+                      "description": "The RDN, to pass to restore and purge.",
+                      "type": "string"
+                    },
+                    "originalDn": {
+                      "description": "Where the entry will be restored.",
+                      "type": "string"
+                    },
+                    "deletedAt": {
+                      "description": "ISO 8601.",
+                      "type": "string"
+                    },
+                    "deletedBy": {
+                      "type": "string"
+                    },
+                    "organization": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error"
+          }
+        },
+        "tags": [
+          "Trash"
+        ]
+      }
+    },
     "${prefix}/Users": {
       "get": {
         "summary": "List users",

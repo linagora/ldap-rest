@@ -17,6 +17,7 @@ All LDAP-Rest configuration options.
     - [core/ldap/flatGeneric](#coreldapflatgeneric)
     - [core/ldap/bulkImport](#coreldapbulkimport)
     - [core/ldap/trash](#coreldaptrash)
+    - [core/ldap/trashApi](#coreldaptrashapi)
     - [core/ldap/onChange](#coreldaponchange)
     - [core/ldap/departmentSync](#coreldapdepartmentsync)
   - [Authentication Plugins](#authentication-plugins)
@@ -282,10 +283,16 @@ at `0` otherwise.
 
 | CLI                     | Env                      | Default | Description                 |
 | ----------------------- | ------------------------ | ------- | --------------------------- |
-| `--trash-base`          | `DM_TRASH_BASE`          |         | Trash container DN          |
-| `--trash-watched-bases` | `DM_TRASH_WATCHED_BASES` |         | `;`-separated DNs to watch  |
-| `--trash-add-metadata`  | `DM_TRASH_ADD_METADATA`  | `true`  | Add deletion metadata       |
-| `--trash-auto-create`   | `DM_TRASH_AUTO_CREATE`   | `true`  | Auto-create trash container |
+| `--trash-base`           | `DM_TRASH_BASE`           |        | Trash container DN                          |
+| `--trash-watched-bases`  | `DM_TRASH_WATCHED_BASES`  |        | `;`-separated DNs to watch                  |
+| `--trash-add-metadata`   | `DM_TRASH_ADD_METADATA`   | `true` | Add deletion metadata                       |
+| `--trash-auto-create`    | `DM_TRASH_AUTO_CREATE`    | `true` | Auto-create trash container                 |
+| `--trash-retention-days` | `DM_TRASH_RETENTION_DAYS` | `30`   | Days before a trashed entry is purged       |
+| `--trash-purge-interval` | `DM_TRASH_PURGE_INTERVAL` | `3600` | Seconds between purge passes (`0` disables) |
+
+#### `core/ldap/trashApi`
+
+List, restore and purge trashed entries, see [trash](plugins/ldap/trash.md#listing-restoring-and-purging). No options of its own; it reads `--trash-base` and `--trash-retention-days` above, and uses `core/storage` when loaded to record what a restore needs.
 
 #### `core/ldap/passwordPolicy`
 
