@@ -46,7 +46,8 @@
   `core/storage` is loaded; a trashed entry is listed, restored or purged only
   to an administrator who could write it in the organization it was deleted
   from. Trashed entries are purged after `--trash-retention-days` (30 by
-  default). See [trash](docs/usage/plugins/ldap/trash.md#listing-restoring-and-purging)
+  default). `GET /api/v1/config` reports the trash and watched bases, so a
+  console can tell which deletes can be undone. See [trash](docs/usage/plugins/ldap/trash.md#listing-restoring-and-purging)
   (#865).
 
 ### Security

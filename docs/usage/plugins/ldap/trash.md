@@ -103,6 +103,13 @@ restores the description. Without `core/storage` loaded an entry is still
 trashed and restored, but those cannot be recovered; `GET /api/v1/config`
 reports this as `features.trash.membershipRestore`.
 
+**Which deletes are trashed.** `GET /api/v1/config` also reports
+`features.trash.base` (`--trash-base`) and `features.trash.watchedBases`
+(`--trash-watched-bases`, as configured). A delete goes to the trash when the
+entry is not under `base` and either `watchedBases` is empty or the entry is
+under one of its bases, compared RDN by RDN and without regard to case;
+any other delete is final.
+
 Where the entry came from and when are read back from the trash metadata in
 its `description`, so the listing shows them (with the entry's display name,
 kind and mail) with or without `core/storage`; only `deletedBy` needs it.

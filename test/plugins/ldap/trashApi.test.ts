@@ -92,6 +92,14 @@ describe('Trash API (list, restore, purge)', function () {
       await server?.ldap.delete(dn).catch(() => undefined);
   });
 
+  it('advertises the trash base and the watched bases in its config', () => {
+    const data = (
+      server.loadedPlugins.trashApi as TrashApi
+    ).getConfigApiData() as { base: string; watchedBases: string[] };
+    expect(data.base).to.equal(trashBase);
+    expect(data.watchedBases).to.deep.equal([`ou=users,${base}`]);
+  });
+
   it('lists a trashed entry with its original DN and records who deleted it', async () => {
     await createUser();
     await server.ldap.delete(userDn);
