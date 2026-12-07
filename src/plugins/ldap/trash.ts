@@ -8,7 +8,6 @@
  * @author Xavier Guimard <xguimard@linagora.com>
  */
 
-import type { Entry } from 'ldapts';
 import type { Request } from 'express';
 
 import DmPlugin, { type Role } from '../../abstract/plugin.js';
@@ -22,13 +21,14 @@ import {
   getRdn,
   isDnInBranch,
   normalizeDn,
-  parseDirectoryDate,
   parseDn,
 } from '../../lib/utils.js';
 import { extractLdapCode } from '../../lib/ldapCodes.js';
 import {
+  TRASHED_AT_ATTRIBUTE,
   trashContainerOf,
   trashDnFor,
+  trashedAtOf,
   trashSlotId,
 } from '../../lib/trashSlot.js';
 import type Store from '../../lib/storage/store.js';
@@ -39,7 +39,6 @@ import {
   type TrashSnapshot,
   encodeSnapshot,
   encodeTrashMetadata,
-  findTrashMetadata,
 } from '../../lib/trashSnapshot.js';
 import type Storage from '../storage.js';
 import { readOptions } from '../../config/options.js';
@@ -456,13 +455,6 @@ class TrashPlugin extends DmPlugin {
     setTimeout(run, 0).unref?.();
   }
 
-  /** The deletion time the metadata records, or undefined when unreadable. */
-  private deletedAtOf(entry: Entry): Date | undefined {
-    const parsed = findTrashMetadata(entry.description);
-    if (!parsed) return undefined;
-    return parseDirectoryDate(parsed.deletedAt) ?? undefined;
-  }
-
   /** Delete trashed entries whose deletion is older than the retention. */
   async purgeExpired(): Promise<void> {
     if (!this.trashBase) return;
@@ -471,7 +463,7 @@ class TrashPlugin extends DmPlugin {
     try {
       // As the server: the trash is the server's, and nobody's branch
       result = (await this.server.ldap.system.search(
-        { paged: false, scope: 'sub', attributes: ['description'] },
+        { paged: false, scope: 'sub', attributes: [TRASHED_AT_ATTRIBUTE] },
         this.trashBase
       )) as SearchResult;
     } catch (error) {
@@ -483,7 +475,7 @@ class TrashPlugin extends DmPlugin {
     const store = this.snapshotStore();
     for (const entry of result.searchEntries ?? []) {
       if (trashSlotId(String(entry.dn), this.trashBase) === undefined) continue;
-      const deletedAt = this.deletedAtOf(entry);
+      const deletedAt = trashedAtOf(entry);
       // An entry whose age cannot be read is left alone rather than purged
       if (deletedAt === undefined || deletedAt.getTime() > cutoff) continue;
       const dn = String(entry.dn);

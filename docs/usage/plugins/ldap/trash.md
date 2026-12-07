@@ -106,9 +106,8 @@ the trash records those references in the
 With `core/ldap/enterpriseRules` loaded it records every reference the schemas
 know — the same set deletion strips, group memberships and ownerships,
 delegations, administrator roles, managers — otherwise a narrower built-in
-set. It also keeps the entry's own `description`, which the trash metadata
-overwrites. Restore puts them all back, skipping any already present, and
-restores the description. Without `core/storage` loaded an entry is still
+set. Restore puts them all back, skipping any already present, and takes the
+trash's line back out of `description`. Without `core/storage` loaded an entry is still
 trashed and restored, but those cannot be recovered; `GET /api/v1/config`
 reports this as `features.trash.membershipRestore`.
 
@@ -119,15 +118,25 @@ entry is not under `base` and either `watchedBases` is empty or the entry is
 under one of its bases, compared RDN by RDN and without regard to case;
 any other delete is final.
 
-Where the entry came from and when are read back from the trash metadata in
-its `description`, so the listing shows them (with the entry's display name,
-kind and mail) with or without `core/storage`; only `deletedBy` needs it.
+Where the entry came from and when are read back from the entry, so the
+listing shows them (with the entry's display name, kind and mail) with or
+without `core/storage`; only `deletedBy` needs it.
+
+- **Origin:** the trash line in `description` (see
+  [Metadata Format](#metadata-format)), believed only when the DN it names
+  files to the container the entry sits in. Whoever may edit an entry's
+  `description` can plant such a line before the delete; one naming another
+  place is ignored, so it cannot redirect a restore. An entry filed directly
+  under the trash base by an earlier version is held to its RDN only, and one
+  whose lines name different origins is neither listed nor restored.
+- **Deletion time:** the entry's `modifyTimestamp`, which the move into the
+  trash sets and no client can write. A later write to an entry in the trash
+  restarts its retention.
 
 **Retention.** A trashed entry is purged `--trash-retention-days` days (30 by
 default) after its deletion. A purge pass runs every `--trash-purge-interval`
-seconds (`0` disables it, leaving only the explicit `DELETE`); it reads the
-deletion time from the entry's metadata, so it needs `--trash-add-metadata`
-on (the default).
+seconds (`0` disables it, leaving only the explicit `DELETE`). An entry
+without a readable `modifyTimestamp` is left in place.
 
 **One slot per DN.** The trash keeps the last deletion of each DN: deleting
 `uid=jdoe,ou=users,…` again replaces the copy already in the trash, which can
@@ -169,7 +178,9 @@ ldap-rest \
   --trash-add-metadata false
 ```
 
-Entries are moved to trash without adding deletion metadata.
+Entries are moved to trash without adding deletion metadata. The trash API
+then cannot tell where they came from: they are purged by retention but
+neither listed nor restored.
 
 ### Manual Trash Branch
 
@@ -200,10 +211,10 @@ When `trash-add-metadata` is enabled, the plugin adds a `description` attribute 
 description: Deleted on 2025-10-15T10:30:45.123Z from uid=john,ou=users,dc=example,dc=com
 ```
 
-This helps track:
-
-- When the entry was deleted
-- Where it originally existed
+It names where the entry existed; the date is for people reading the
+directory. The trash itself reads the deletion time from `modifyTimestamp`
+and believes the origin only when it matches where the entry was filed (see
+[Listing, restoring and purging](#listing-restoring-and-purging)).
 
 ## Recovering from Trash
 
@@ -215,7 +226,7 @@ ldapsearch -x -b "ou=trash,dc=example,dc=com" "(objectClass=*)"
 
 # Restore user (move back)
 ldapmodrdn -x -D "cn=admin,dc=example,dc=com" -W \
-  "uid=john,ou=trash,dc=example,dc=com" \
+  "uid=john,ou=<container>,ou=trash,dc=example,dc=com" \
   "uid=john" \
   -s "ou=users,dc=example,dc=com"
 ```
@@ -225,7 +236,7 @@ Or use a script:
 ```javascript
 // Restore from trash
 await dm.ldap.move(
-  'uid=john,ou=trash,dc=example,dc=com',
+  'uid=john,ou=<container>,ou=trash,dc=example,dc=com',
   'uid=john,ou=users,dc=example,dc=com'
 );
 

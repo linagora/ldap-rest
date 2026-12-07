@@ -34,13 +34,18 @@ import { changeContext, type ChangeContext } from '../../lib/changeContext.js';
 import { AuthzRefusedError } from '../../lib/errors.js';
 import { extractLdapCode } from '../../lib/ldapCodes.js';
 import type Store from '../../lib/storage/store.js';
-import { trashDnOfId, trashSlotId } from '../../lib/trashSlot.js';
+import {
+  TRASHED_AT_ATTRIBUTE,
+  trashDnOfId,
+  trashedAtOf,
+  trashOriginOf,
+  trashSlotId,
+} from '../../lib/trashSlot.js';
 import {
   TRASH_SNAPSHOT_NAMESPACE,
   type TrashSnapshot,
   decodeSnapshot,
   descriptionValues,
-  findTrashMetadata,
   parseTrashMetadata,
 } from '../../lib/trashSnapshot.js';
 import {
@@ -105,7 +110,7 @@ export const TrashEntry = Type.Object({
   ),
   mail: Type.Optional(Type.String({ description: 'The entry mail, if any.' })),
   deletedAt: Type.Optional(
-    Type.String({ description: 'ISO 8601, from the trash metadata.' })
+    Type.String({ description: 'ISO 8601: when the entry entered the trash.' })
   ),
   deletedBy: Type.Optional(
     Type.String({
@@ -281,20 +286,16 @@ export default class TrashApi extends DmPlugin {
     return decodeSnapshot(value);
   }
 
-  /** The trash metadata the entry's description carries, if any. */
-  private metadataOf(
-    entry: AttributesList
-  ): { originalDn: string; deletedAt: string } | undefined {
-    return findTrashMetadata(entry.description);
-  }
-
   /**
    * Where an entry came from, from the metadata the trash wrote on it. The
    * single source — not duplicated in the snapshot — so it is available with
    * or without the storage plugin.
    */
-  private originalDnOf(entry: AttributesList): string | undefined {
-    return this.metadataOf(entry)?.originalDn;
+  private originalDnOf(
+    entry: AttributesList,
+    trashDn: string
+  ): string | undefined {
+    return trashOriginOf(entry.description, trashDn, this.trashBase);
   }
 
   /** The first value of an attribute, or undefined. */
@@ -364,7 +365,11 @@ export default class TrashApi extends DmPlugin {
     try {
       // As the server: the trash is nobody's branch; each entry is judged below
       result = (await this.server.ldap.system.search(
-        { paged: false, scope: 'sub', attributes: ['*'] },
+        {
+          paged: false,
+          scope: 'sub',
+          attributes: ['*', TRASHED_AT_ATTRIBUTE],
+        },
         this.trashBase
       )) as SearchResult;
     } catch {
@@ -379,20 +384,20 @@ export default class TrashApi extends DmPlugin {
       if (id === undefined) continue;
       let view: TrashSnapshotView | undefined;
       try {
-        const metadata = this.metadataOf(entry);
-        if (!metadata) continue;
+        const originalDn = this.originalDnOf(entry, trashDn);
+        if (!originalDn) continue;
         const org = this.organizationOf(entry);
         if (wanted && (!org || normalizeDn(org) !== wanted)) continue;
-        if (!(await this.mayManage(metadata.originalDn, entry, req))) continue;
+        if (!(await this.mayManage(originalDn, entry, req))) continue;
         // deletedBy is the only field the entry does not carry; the rest is
         // read from the entry, so the listing is the same with or without
         // the storage plugin.
         const snapshot = await this.snapshotOf(trashDn);
         view = {
           id,
-          originalDn: metadata.originalDn,
-          kind: this.kindOf(entry, metadata.originalDn),
-          deletedAt: metadata.deletedAt,
+          originalDn,
+          kind: this.kindOf(entry, originalDn),
+          deletedAt: trashedAtOf(entry)?.toISOString(),
           ...(this.displayNameOf(entry)
             ? { displayName: this.displayNameOf(entry) }
             : {}),
@@ -434,7 +439,7 @@ export default class TrashApi extends DmPlugin {
     const trashDn = this.trashDnOf(id);
     const entry = await this.readTrashEntry(trashDn);
     if (!entry) throw new NotFoundError(`No trashed entry ${id}`);
-    const originalDn = this.originalDnOf(entry);
+    const originalDn = this.originalDnOf(entry, trashDn);
     // An entry whose original location is unknown cannot be judged, so it is
     // answered as absent rather than with a status that would reveal it exists
     // to a caller who may not manage it.
@@ -682,7 +687,7 @@ export default class TrashApi extends DmPlugin {
     const trashDn = this.trashDnOf(id);
     const entry = await this.readTrashEntry(trashDn);
     if (!entry) throw new NotFoundError(`No trashed entry ${id}`);
-    const originalDn = this.originalDnOf(entry);
+    const originalDn = this.originalDnOf(entry, trashDn);
     if (!originalDn || !(await this.mayManage(originalDn, entry, req)))
       throw new NotFoundError(`No trashed entry ${id}`);
 

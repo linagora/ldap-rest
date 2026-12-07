@@ -253,20 +253,104 @@ describe('Trash API (list, restore, purge)', function () {
     expect(res.status).to.equal(400);
   });
 
-  it('purges, past its retention, an entry filed under its container', async () => {
-    await createUser();
-    await server.ldap.delete(userDn);
-    await server.ldap.system.modify(trashDn, {
-      replace: {
-        description: encodeTrashMetadata(userDn, new Date('2000-01-01')),
-      },
-    });
-    await (server.loadedPlugins.trash as TrashPlugin).purgeExpired();
-    const left = await server.ldap
+  const inTrash = (): Promise<boolean> =>
+    server.ldap
       .search({ paged: false }, trashDn)
       .then(() => true)
       .catch(() => false);
-    expect(left, 'the expired entry is purged').to.equal(false);
+
+  const withRetention = async (
+    ms: number,
+    run: () => Promise<void>
+  ): Promise<void> => {
+    const trash = server.loadedPlugins.trash as unknown as {
+      retentionMs: number;
+    };
+    const kept = trash.retentionMs;
+    trash.retentionMs = ms;
+    try {
+      await run();
+    } finally {
+      trash.retentionMs = kept;
+    }
+  };
+
+  it('purges, past its retention, an entry filed under its container', async () => {
+    await createUser();
+    await server.ldap.delete(userDn);
+    await withRetention(-60_000, () =>
+      (server.loadedPlugins.trash as TrashPlugin).purgeExpired()
+    );
+    expect(await inTrash(), 'the expired entry is purged').to.equal(false);
+  });
+
+  it('keeps, within its retention, an entry carrying a planted old date', async () => {
+    await createUser();
+    await server.ldap.modify(userDn, {
+      add: { description: encodeTrashMetadata(userDn, new Date('2000-01-01')) },
+    });
+    await server.ldap.delete(userDn);
+    await (server.loadedPlugins.trash as TrashPlugin).purgeExpired();
+    expect(await inTrash(), 'the planted date is not believed').to.equal(true);
+
+    const listed = (
+      (await request.get('/api/v1/trash')).body.entries as {
+        id: string;
+        deletedAt?: string;
+      }[]
+    ).find(entry => entry.id === trashId);
+    expect(
+      Date.now() - Date.parse(listed!.deletedAt!),
+      'deletedAt is when the entry entered the trash'
+    ).to.be.below(5 * 60_000);
+  });
+
+  it('restores to where the entry was, not where a planted line says', async () => {
+    const elsewhere = `uid=${uid},ou=planted,${base}`;
+    await createUser();
+    await server.ldap.modify(userDn, {
+      add: { description: encodeTrashMetadata(elsewhere, new Date()) },
+    });
+    await server.ldap.delete(userDn);
+
+    const listed = (
+      (await request.get('/api/v1/trash')).body.entries as {
+        id: string;
+        originalDn: string;
+      }[]
+    ).find(entry => entry.id === trashId);
+    expect(listed?.originalDn).to.equal(userDn);
+    const res = await request.post(`/api/v1/trash/${trashId}/restore`);
+    expect(res.status).to.equal(200);
+    expect(res.body).to.have.property('restored', userDn);
+  });
+
+  it('serves no origin from a planted line alone', async () => {
+    const trash = server.loadedPlugins.trash as unknown as {
+      addMetadata: boolean;
+    };
+    trash.addMetadata = false;
+    try {
+      await createUser();
+      await server.ldap.modify(userDn, {
+        add: {
+          description: encodeTrashMetadata(
+            `uid=${uid},ou=planted,${base}`,
+            new Date()
+          ),
+        },
+      });
+      await server.ldap.delete(userDn);
+    } finally {
+      trash.addMetadata = true;
+    }
+    expect(await inTrash()).to.equal(true);
+    const ids = (
+      (await request.get('/api/v1/trash')).body.entries as { id: string }[]
+    ).map(entry => entry.id);
+    expect(ids).to.not.include(trashId);
+    const res = await request.post(`/api/v1/trash/${trashId}/restore`);
+    expect(res.status).to.equal(404);
   });
 
   it('answers 404 for an unknown trashed entry', async () => {

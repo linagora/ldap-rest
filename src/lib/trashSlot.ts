@@ -7,11 +7,25 @@
  * branches never meet. Entries filed directly under the trash base
  * (`<rdn>,<trash base>`) still read as slots.
  *
+ * The placement is also what the trash trusts about an entry. The origin line
+ * in `description` can be planted by whoever may edit the entry before its
+ * delete, so it counts only when it names the place the entry was filed from;
+ * the deletion time is the `modifyTimestamp` the move set, which no client
+ * writes.
+ *
  * @group Libraries
  */
 import { createHash } from 'crypto';
 
-import { getParentDn, getRdn, normalizeDn, parseDn } from './utils.js';
+import { descriptionValues, parseTrashMetadata } from './trashSnapshot.js';
+import {
+  getParentDn,
+  getRdn,
+  normalizeDn,
+  parseDirectoryDate,
+  parseDn,
+} from './utils.js';
+import type { AttributeValue } from './ldapActions.js';
 
 const CONTAINER_RDN = /^ou=[0-9a-f]{32}$/;
 
@@ -66,4 +80,47 @@ export function trashDnOfId(id: string, trashBase: string): string | undefined {
   )
     return `${id},${trashBase}`;
   return undefined;
+}
+
+/**
+ * Where the entry at `trashDn` came from: the DN of a trash line in its
+ * description that files to this very slot. An entry filed flat can only be
+ * held to its RDN. Lines naming different origins leave it unknown.
+ */
+export function trashOriginOf(
+  description: unknown,
+  trashDn: string,
+  trashBase: string
+): string | undefined {
+  const flat = normalizeDn(getParentDn(trashDn)) === normalizeDn(trashBase);
+  const slot = normalizeDn(flat ? getRdn(trashDn) : trashDn);
+  let origin: string | undefined;
+  for (const text of descriptionValues(description)) {
+    const claimed = parseTrashMetadata(text)?.originalDn;
+    if (!claimed) continue;
+    let filed: string;
+    try {
+      filed = normalizeDn(
+        flat ? getRdn(claimed) : trashDnFor(claimed, trashBase)
+      );
+    } catch {
+      continue;
+    }
+    if (filed !== slot) continue;
+    if (origin !== undefined && normalizeDn(origin) !== normalizeDn(claimed))
+      return undefined;
+    origin ??= claimed;
+  }
+  return origin;
+}
+
+/** The operational attribute {@link trashedAtOf} reads: request it by name. */
+export const TRASHED_AT_ATTRIBUTE = 'modifyTimestamp';
+
+/** When the entry entered the trash, or undefined when unreadable. */
+export function trashedAtOf(entry: Record<string, unknown>): Date | undefined {
+  const raw = entry[TRASHED_AT_ATTRIBUTE];
+  const first: unknown = Array.isArray(raw) ? raw[0] : raw;
+  if (first === undefined || first === null) return undefined;
+  return parseDirectoryDate(first as AttributeValue) ?? undefined;
 }
