@@ -93,7 +93,8 @@ export const TrashEntry = Type.Object({
 export const TrashList = Type.Object({
   entries: Type.Array(TrashEntry),
   truncated: Type.Boolean({
-    description: 'Whether more entries matched than were returned.',
+    description:
+      'Whether more entries the caller may manage matched than were returned.',
   }),
 });
 

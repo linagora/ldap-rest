@@ -281,7 +281,6 @@ export interface Config {
 
   // auth/authzLinid1
   authz_local_admin_attribute?: string;
-  authz_group_admin_attribute?: string;
   /**
    * Branches outside the organization tree, such as the password policies,
    * that only the administrators of `authz_global_organization` read and

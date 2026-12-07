@@ -3320,7 +3320,7 @@
                       }
                     },
                     "truncated": {
-                      "description": "Whether more entries matched than were returned.",
+                      "description": "Whether more entries the caller may manage matched than were returned.",
                       "type": "boolean"
                     }
                   }

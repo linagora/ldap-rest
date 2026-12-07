@@ -1,13 +1,9 @@
 /**
  * @module core/trash
- * LDAP Trash System - Intercepts delete operations and moves entries to a trash branch
- *
- * When a delete operation occurs on a watched LDAP branch:
- * 1. Check if DN is in a watched branch (configured via DM_TRASH_WATCHED_BASES)
- * 2. Remove any existing entry with same RDN in trash (overwrite old trash)
- * 3. Use LDAP modifyDN to atomically move entry to trash branch
- * 4. Add metadata (deletedAt, originalDN) as description attribute
- * 5. Cancel the native delete operation
+ * Intercepts deletes on a watched branch and moves the entry to the trash
+ * instead, recording when and from where. Before the move it captures the
+ * links other entries held to it, so a restore can put them back, and it
+ * purges entries past their retention. See docs/usage/plugins/ldap/trash.md.
  *
  * @author Xavier Guimard <xguimard@linagora.com>
  */
@@ -39,6 +35,8 @@ import {
   parseTrashMetadata,
 } from '../../lib/trashSnapshot.js';
 import type Storage from '../storage.js';
+import { readOptions } from '../../config/options.js';
+import { linid1Options } from '../auth/auth.options.js';
 
 import { trashOptions } from './ldap.options.js';
 
@@ -221,6 +219,13 @@ class TrashPlugin extends DmPlugin {
         // As the server: the trash is the server's; the delete moving an entry there was judged
         await this.server.ldap.system.delete(trashDn);
         this.logger.debug(`Old trash entry ${trashDn} deleted`);
+        // Its snapshot shares the trash DN as key: drop it so the slot never
+        // keeps a snapshot describing an entry that is no longer there
+        const store = this.snapshotStore();
+        if (store)
+          await store
+            .delete(TRASH_SNAPSHOT_NAMESPACE, normalizeDn(trashDn))
+            .catch(() => undefined);
       }
     } catch (error) {
       // Entry doesn't exist, that's fine
@@ -283,9 +288,12 @@ class TrashPlugin extends DmPlugin {
     const groupBase = this.config.ldap_group_base;
     const orgBase = this.config.ldap_top_organization || this.config.ldap_base;
     const { members, owners } = this.groupAttributes();
-    const adminAttr =
-      this.config.authz_local_admin_attribute || 'twakeLocalAdminLink';
-    const delegationAttr = this.config.authz_group_admin_attribute;
+    // readOptions, not this.config nor this.options (which only takes this
+    // plugin's own definitions): it applies authzLinid1's declared names and
+    // defaults the same way that plugin reads them
+    const linid1 = readOptions(linid1Options, this.config);
+    const adminAttr = linid1.authz_local_admin_attribute;
+    const delegationAttr = linid1.authz_group_admin_attribute;
     const lookups: { base?: string; attribute: string }[] = [
       { base: groupBase, attribute: members },
       { base: groupBase, attribute: owners },
@@ -351,14 +359,14 @@ class TrashPlugin extends DmPlugin {
     originalDn: string,
     trashDn: string,
     req?: Request
-  ): Promise<void> {
+  ): Promise<TrashSnapshot | null> {
     const store = this.snapshotStore();
-    if (!store) return;
+    if (!store) return null;
     try {
       const context = changeContext(req);
       const references = await this.referencesTo(originalDn);
       const organization = await this.organizationOf(originalDn);
-      const snapshot: TrashSnapshot = {
+      return {
         originalDn,
         trashDn,
         deletedAt: new Date().toISOString(),
@@ -366,15 +374,32 @@ class TrashPlugin extends DmPlugin {
         ...(organization ? { organization } : {}),
         references,
       };
+    } catch (error) {
+      this.logger.warn(
+        `Trash: could not read the restore references of ${originalDn}: ${String(error)}`
+      );
+      return null;
+    }
+  }
+
+  /**
+   * Persist a snapshot gathered before the move, once the move has succeeded:
+   * a snapshot is never left describing an entry that failed to reach the
+   * trash.
+   */
+  private async persistSnapshot(snapshot: TrashSnapshot): Promise<void> {
+    const store = this.snapshotStore();
+    if (!store) return;
+    try {
       await store.set(
         TRASH_SNAPSHOT_NAMESPACE,
-        normalizeDn(trashDn),
+        normalizeDn(snapshot.trashDn),
         encodeSnapshot(snapshot),
         this.snapshotDeadline()
       );
     } catch (error) {
       this.logger.warn(
-        `Trash: could not record a restore snapshot for ${originalDn}: ${String(error)}`
+        `Trash: could not record a restore snapshot for ${snapshot.originalDn}: ${String(error)}`
       );
     }
   }
@@ -412,7 +437,8 @@ class TrashPlugin extends DmPlugin {
     this.purgeTimer = setInterval(run, this.purgeIntervalSeconds * 1000);
     // Unreferenced, so the server still exits with nothing else to do
     this.purgeTimer.unref?.();
-    run();
+    // Off the init call stack: the first pass runs once registration settled
+    setTimeout(run, 0).unref?.();
   }
 
   /** The deletion time the metadata records, or undefined when unreadable. */
@@ -500,7 +526,7 @@ class TrashPlugin extends DmPlugin {
         // Before the move: the group and organization plugins strip every
         // reference to the entry once it is moved, so this is the last moment
         // its memberships can be read for a later restore.
-        await this.captureSnapshot(currentDn, trashDn, req);
+        const snapshot = await this.captureSnapshot(currentDn, trashDn, req);
 
         try {
           // Use LDAP move to atomically move entry to trash
@@ -513,6 +539,10 @@ class TrashPlugin extends DmPlugin {
           await this.server.ldap.move(currentDn, trashDn, req);
 
           this.logger.info(`Entry ${currentDn} moved to trash at ${trashDn}`);
+
+          // Only once the entry is in the trash: a snapshot must never outlive
+          // a move that failed.
+          if (snapshot) await this.persistSnapshot(snapshot);
 
           // Add metadata (non-blocking)
           await this.addMetadataToTrash(trashDn, currentDn);

@@ -19,6 +19,8 @@ Plugin to intercept LDAP delete operations and move entries to a trash branch in
 - `DM_TRASH_WATCHED_BASES`: branches to watch, each a full DN, separated by `;` (default: all branches except trash)
 - `DM_TRASH_ADD_METADATA`: Add metadata to trashed entries (default: `true`)
 - `DM_TRASH_AUTO_CREATE`: Auto-create trash branch if missing (default: `true`)
+- `DM_TRASH_RETENTION_DAYS`: Days a trashed entry is kept before it is purged (default: `30`)
+- `DM_TRASH_PURGE_INTERVAL`: Seconds between purge passes, `0` to disable (default: `3600`)
 
 ### Command Line
 
@@ -37,9 +39,12 @@ When a delete operation occurs:
 1. **Check if DN is watched**: Plugin checks if the DN is in a configured watched branch
 2. **Ensure trash exists**: Creates trash branch if needed (when `auto-create` is enabled)
 3. **Remove old trash entry**: If an entry with the same RDN exists in trash, it's deleted first
-4. **Atomic move**: Uses LDAP `modifyDN` to move the entry to trash
-5. **Add metadata**: Adds deletion timestamp and original DN as `description` attribute
-6. **Cancel native delete**: The original delete operation is cancelled
+4. **Capture the links**: Before the move, the entry's references are recorded for a later restore (see [Restoring the links](#listing-restoring-and-purging))
+5. **Atomic move**: Uses LDAP `modifyDN` to move the entry to trash
+6. **Add metadata**: Adds deletion timestamp and original DN as `description` attribute
+7. **Cancel native delete**: The original delete operation is cancelled
+
+Entries are purged once past their retention; see [Retention](#listing-restoring-and-purging).
 
 ### DN Transformation
 
@@ -77,8 +82,8 @@ group and organization plugins strip every reference to it. Before the move,
 the trash records those references — group memberships and ownerships,
 delegations and local-administrator roles — and its organization, in the
 [storage plugin](../../configuration.md#corestorage), keyed by the trash DN
-with a deadline at the retention. Restore puts them back, skipping any already
-present. Without `core/storage` loaded an entry is still trashed and restored,
+and kept at least as long as the entry it describes. Restore puts them back,
+skipping any already present. Without `core/storage` loaded an entry is still trashed and restored,
 but its memberships cannot be recovered; `GET /api/v1/config` reports this as
 `features.trash.membershipRestore`.
 
