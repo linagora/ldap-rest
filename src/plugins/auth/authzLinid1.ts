@@ -1265,6 +1265,35 @@ export default class AuthzLinid1 extends AuthzBase {
       );
     }
 
+    // A reader or helpdesk role must only widen access, never narrow it.
+    // Because the most specific branch wins, naming an administrator reader
+    // or helpdesk of a sub-organization they already administer through a
+    // parent would otherwise demote them there. Give every branch the floor
+    // of the branches that enclose it: an enclosing write/delete grant flows
+    // down, so the caller keeps on the narrower branch at least what they
+    // hold above it, and its role rises to match. Enclosing read-only grants
+    // add nothing, so a reader of a parent stays a reader of the child.
+    for (const [dn, permissions] of branches) {
+      for (const [enclosing, enclosingPermissions] of branches) {
+        if (enclosing === dn || !this.within(dn, enclosing)) continue;
+        const widened =
+          (enclosingPermissions.read && !permissions.read) ||
+          (enclosingPermissions.write && !permissions.write) ||
+          (enclosingPermissions.delete && !permissions.delete);
+        if (!widened) continue;
+        permissions.read ||= enclosingPermissions.read;
+        permissions.write ||= enclosingPermissions.write;
+        permissions.delete ||= enclosingPermissions.delete;
+        const enclosingRole = roles.get(enclosing);
+        const held = roles.get(dn);
+        if (
+          enclosingRole &&
+          (!held || ROLE_RANK[enclosingRole] > ROLE_RANK[held])
+        )
+          roles.set(dn, enclosingRole);
+      }
+    }
+
     // A write invalidated the map while this refresh was searching: what
     // was read may predate it, and the next call must search again.
     if (generation === this.permissionsGeneration)

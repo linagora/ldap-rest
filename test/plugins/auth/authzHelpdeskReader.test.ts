@@ -50,6 +50,7 @@ describe('AuthzLinid1 helpdesk and reader roles', function () {
   let userBranch: string;
   let orgA: string;
   let orgB: string;
+  let subA: string;
   let active: string;
   let disabled: string;
   const ADMIN_A = 'hr.admin.a';
@@ -58,7 +59,9 @@ describe('AuthzLinid1 helpdesk and reader roles', function () {
   const READER_A = 'hr.reader.a';
   const IN_A = 'hr.user.a';
   const IN_B = 'hr.user.b';
-  const accounts = [ADMIN_A, ADMIN_B, HELPDESK_A, READER_A, IN_A, IN_B];
+  // Attached to a sub-organization of orgA: it tests the administrator floor.
+  const IN_SUB = 'hr.user.sub.a';
+  const accounts = [ADMIN_A, ADMIN_B, HELPDESK_A, READER_A, IN_A, IN_B, IN_SUB];
 
   let previousSchema: string | undefined;
   let previousHelpdesk: string | undefined;
@@ -85,6 +88,7 @@ describe('AuthzLinid1 helpdesk and reader roles', function () {
     userBranch = `ou=users,${base}`;
     orgA = `ou=HrRoleOrgA,${process.env.DM_LDAP_TOP_ORGANIZATION}`;
     orgB = `ou=HrRoleOrgB,${process.env.DM_LDAP_TOP_ORGANIZATION}`;
+    subA = `ou=HrRoleSubA,${orgA}`;
     active = `cn=active,ou=twakeAccountStatus,ou=nomenclature,${base}`;
     disabled = `cn=disabled,ou=twakeAccountStatus,ou=nomenclature,${base}`;
 
@@ -119,6 +123,7 @@ describe('AuthzLinid1 helpdesk and reader roles', function () {
       [READER_A, orgA],
       [IN_A, orgA],
       [IN_B, orgB],
+      [IN_SUB, subA],
     ] as [string, string][]) {
       await server.ldap.delete(dnOf(uid)).catch(() => undefined);
       await server.ldap.add(dnOf(uid), account(uid, org));
@@ -135,6 +140,13 @@ describe('AuthzLinid1 helpdesk and reader roles', function () {
         },
       ],
       [orgB, 'HrRoleOrgB', { twakeLocalAdminLink: [dnOf(ADMIN_B)] }],
+      // A sub-organization of orgA. ADMIN_A administers orgA and is named reader
+      // of this child; READER_A is only a reader of orgA and of this child.
+      [
+        subA,
+        'HrRoleSubA',
+        { twakeReaderLink: [dnOf(ADMIN_A), dnOf(READER_A)] },
+      ],
     ] as [string, string, AttributesList][]) {
       await server.ldap.delete(dn).catch(() => undefined);
       await server.ldap.add(dn, {
@@ -167,7 +179,7 @@ describe('AuthzLinid1 helpdesk and reader roles', function () {
   after(async () => {
     for (const uid of accounts)
       await server.ldap.delete(dnOf(uid)).catch(() => undefined);
-    for (const dn of [orgA, orgB])
+    for (const dn of [subA, orgA, orgB])
       await server.ldap.delete(dn).catch(() => undefined);
     if (previousSchema === undefined) delete process.env.DM_LDAP_FLAT_SCHEMA;
     else process.env.DM_LDAP_FLAT_SCHEMA = previousSchema;
@@ -179,23 +191,29 @@ describe('AuthzLinid1 helpdesk and reader roles', function () {
     else process.env.DM_AUTHZ_READER_ATTRIBUTE = previousReader;
   });
 
-  // IN_A is the account the helpdesk tests change; put it back each time.
+  // IN_A and IN_SUB are the accounts the write tests change; put them back each
+  // time (IN_SUB is attached to the sub-organization).
   beforeEach(async () => {
-    await server.ldap.delete(dnOf(IN_A)).catch(() => undefined);
-    await server.ldap.add(dnOf(IN_A), {
-      objectClass: ['top', 'twakeAccount', 'twakeWhitePages'],
-      uid: IN_A,
-      cn: IN_A,
-      sn: 'Role',
-      givenName: 'Test',
-      displayName: `Test ${IN_A}`,
-      employeeNumber: `HR-${IN_A}`,
-      mail: `${IN_A}@example.com`,
-      userPassword: 'original-secret',
-      twakeDepartmentLink: orgA,
-      twakeDepartmentPath: 'HrRoleOrg',
-      twakeAccountStatus: active,
-    });
+    for (const [uid, org] of [
+      [IN_A, orgA],
+      [IN_SUB, subA],
+    ] as [string, string][]) {
+      await server.ldap.delete(dnOf(uid)).catch(() => undefined);
+      await server.ldap.add(dnOf(uid), {
+        objectClass: ['top', 'twakeAccount', 'twakeWhitePages'],
+        uid,
+        cn: uid,
+        sn: 'Role',
+        givenName: 'Test',
+        displayName: `Test ${uid}`,
+        employeeNumber: `HR-${uid}`,
+        mail: `${uid}@example.com`,
+        userPassword: 'original-secret',
+        twakeDepartmentLink: org,
+        twakeDepartmentPath: 'HrRoleOrg',
+        twakeAccountStatus: active,
+      });
+    }
   });
 
   const read = async (uid: string, attribute: string): Promise<unknown> => {
@@ -450,6 +468,51 @@ describe('AuthzLinid1 helpdesk and reader roles', function () {
       });
       const reader = await roleOn(READER_A);
       expect(reader).to.include({ role: 'reader', read: true, write: false });
+    });
+  });
+
+  // A reader or helpdesk role only widens access: naming an administrator of a
+  // parent as reader of a child must not demote them on that child's accounts.
+  describe('administrator floor on an enclosing role', () => {
+    it('keeps full write on a child it administers through the parent', async () => {
+      const res = await request
+        .put(`/api/v1/ldap/users/${IN_SUB}`)
+        .set(as(ADMIN_A))
+        .send({ replace: { displayName: 'Changed by parent admin' } });
+      expect(res.status, JSON.stringify(res.body)).to.equal(200);
+      expect(await read(IN_SUB, 'displayName')).to.equal(
+        'Changed by parent admin'
+      );
+    });
+
+    it('keeps delete on a child it administers through the parent', async () => {
+      const res = await request
+        .delete(`/api/v1/ldap/users/${IN_SUB}`)
+        .set(as(ADMIN_A));
+      expect(res.status, JSON.stringify(res.body)).to.equal(200);
+    });
+
+    it('reports the child branch as administered in the scope', async () => {
+      const res = await request.get('/api/v1/authz/scope').set(as(ADMIN_A));
+      expect(res.status, JSON.stringify(res.body)).to.equal(200);
+      const child = (
+        res.body.branches as {
+          dn: string;
+          role?: string;
+          write?: boolean;
+          delete?: boolean;
+        }[]
+      ).find(entry => entry.dn === subA);
+      expect(child).to.include({ role: 'admin', write: true, delete: true });
+    });
+
+    it('does not lift a reader of the parent to write on the child', async () => {
+      const res = await request
+        .put(`/api/v1/ldap/users/${IN_SUB}`)
+        .set(as(READER_A))
+        .send({ replace: { displayName: 'Changed by parent reader' } });
+      expect(res.status).to.equal(403);
+      expect(await read(IN_SUB, 'displayName')).to.equal(`Test ${IN_SUB}`);
     });
   });
 

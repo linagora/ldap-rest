@@ -337,14 +337,15 @@ Both roles are scoped to their own organization; neither reaches another
 tenant.
 
 Roles naming the same account on the **same** organization combine: it keeps
-the union of their permissions and the strongest role. Across depths, the
-most specific branch wins, as everywhere
-([inheritance](#permission-inheritance)): naming an account reader or
-helpdesk of a sub-organization it already
-administers through a parent narrows it to the sub-organization — the reader
-or helpdesk rule shadows the inherited administrator write there. Name the
-narrower role only where the account does not already administer the branch
-above.
+the union of their permissions and the strongest role. Across depths, a reader
+or helpdesk role only ever **widens** access, never narrows it: an
+administrator of a parent keeps every right on a sub-organization it
+administers through that parent even when it is also named reader or helpdesk
+of the sub-organization, and the sub-organization then reports the `admin`
+role in the scope. The narrower role adds access only where the account does
+not already hold it above: a reader of a parent named reader of a child stays
+a reader there, and a helpdesk of a parent does not gain full write on a
+child. See [inheritance](#permission-inheritance).
 
 `GET /api/v1/authz/scope` reports each branch's `role` (`admin`, `helpdesk`
 or `reader`) and its permissions, so a client offers only what the role
