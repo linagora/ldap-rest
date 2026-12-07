@@ -4,21 +4,20 @@
 
 ### Added
 
-- `audit`: a directory change history for the console "History" view. It is
-  **off by default**; enable it with `--audit-enabled`. Every write is emitted
-  as one structured line through a dedicated winston logger (stdout by default,
-  routed to syslog, Loki or a file as a winston transport at deployment). When
-  `--audit-postgres-url` is set, each record is also written to an indexed
-  PostgreSQL table and `GET /v1/audit` serves a scoped, paged History read
-  backed by it; without it, the plugin only emits the stream and `/v1/config`
-  does not advertise History. Records key on `entryUUID` so a card keeps its
-  history across a move, store the organization at write time, record
-  multi-valued changes as added/removed deltas, and redact password-like and
-  binary attributes to a value-less "changed". The table is pruned at
-  `--audit-retention-days` (365 by default). A trash restore and purge are now
-  audited with the administrator who asked for them. See
+- `audit`: a directory change history for the console "History" view, **off by
+  default** (enable with `--audit-enabled`). Every write is emitted as one
+  structured line through a dedicated winston logger (stdout by default, routed
+  to syslog, Loki or a file as a winston transport at deployment). With
+  `--audit-postgres-url` set, each record is also written to an indexed
+  PostgreSQL table and `GET /v1/audit` serves a History read scoped to the
+  organizations the caller may read, paged by cursor; it refuses (503) unless
+  an authorization plugin scopes searches, and `/v1/config` advertises History
+  only then. A create, change, move, delete, restore and purge are each
+  recorded as what they are and attributed to the administrator who made them;
+  password-like and binary values are never recorded. The table is pruned at
+  `--audit-retention-days` (365 by default). See
   [audit](docs/usage/plugins/ldap/audit.md) and the
-  [upgrade note](docs/usage/upgrading.md#audit-history) (#864).
+  [upgrade note](docs/usage/upgrading.md#audit-history).
 - `authzLinid1`: two per-organization roles beside the local administrator,
   each off until its attribute is named. A **reader**
   (`--authz-reader-attribute`) reads and exports a branch and writes nothing;
@@ -55,6 +54,10 @@
 
 ### Security
 
+- Password redaction now also matches a credential attribute named by its
+  numeric OID (`2.5.4.35`, `{2.5.4.35}`, `1.3.6.1.4.1.4203.1.3.4`), so a client
+  that writes `userPassword` or `authPassword` under its OID no longer slips
+  its value into logs or responses.
 - `llng`: requires `lemonldap-ng-handler` 0.10.3, which authenticates only an
   SSO session and expires one without `_utime`: another kind of session kept
   in the same store (an OIDC offline session when `oidcStorage` is unset) no

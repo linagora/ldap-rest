@@ -12,25 +12,21 @@
  *
  * @group Plugins
  */
-import { AsyncResource } from 'node:async_hooks';
-
 import type winston from 'winston';
 
-import Store, {
-  type StoredRecord,
-  UnusableBackend,
-} from '../../lib/storage/store.js';
+import Store, { type StoredRecord } from '../../lib/storage/store.js';
+import {
+  createPgPool,
+  errorText,
+  loadPg,
+  quoteIdentifier,
+  quoteTable,
+  tableExists,
+  type Pg,
+  type PgPool as Pool,
+} from '../../lib/storage/pgPool.js';
 import { PROBE_TIMEOUT_MS, type HealthStatus } from '../../lib/health.js';
 import { outsideAnyRequest } from '../../lib/requestContext.js';
-
-type Pg = typeof import('pg');
-type Pool = InstanceType<Pg['Pool']>;
-
-const errorText = (err: unknown): string =>
-  err instanceof Error ? err.message : JSON.stringify(err);
-
-const quote = (identifier: string): string =>
-  `"${identifier.replace(/"/g, '""')}"`;
 
 export default class PostgresStore extends Store {
   name = 'storage/postgres';
@@ -44,7 +40,7 @@ export default class PostgresStore extends Store {
     super(logger);
     this.url = url;
     this.table = table;
-    this.quoted = table.split('.').map(quote).join('.');
+    this.quoted = quoteTable(table);
   }
 
   /** Split out so a test can stand in for a missing package. */
@@ -103,31 +99,17 @@ export default class PostgresStore extends Store {
   }
 
   private async connect(): Promise<Pool> {
-    let pg: Pg;
-    try {
-      pg = await this.driver();
-    } catch (err) {
-      throw new UnusableBackend(
-        `${this.name}: requires the optional dependency "pg", which is not ` +
-          'installed. Install it to keep the records in PostgreSQL, or ' +
-          `choose another --storage-backend. (${errorText(err)})`
-      );
-    }
-    const pool = new pg.Pool({
-      connectionString: this.url,
-      connectionTimeoutMillis: 10000,
-      allowExitOnIdle: true,
-    });
-    // An idle connection the server drops is reported here; without a
-    // listener, that event takes the whole process down. Bound to this
-    // moment: the pool grows its connections while serving requests, and a
-    // drop is none of theirs.
-    pool.on(
-      'error',
-      AsyncResource.bind((err: Error) =>
-        this.logger.warn(`${this.name}: connection lost: ${errorText(err)}`)
-      )
+    const pg = await loadPg(
+      () => this.driver(),
+      `${this.name}: requires the optional dependency "pg", which is not ` +
+        'installed. Install it to keep the records in PostgreSQL, or ' +
+        'choose another --storage-backend.'
     );
+    const pool = createPgPool(pg, {
+      url: this.url,
+      logger: this.logger,
+      name: this.name,
+    });
     try {
       await this.ensureTable(pool);
     } catch (err) {
@@ -146,13 +128,11 @@ export default class PostgresStore extends Store {
    * in the schema, which a role granted only this table's rows does not have.
    */
   private async ensureTable(pool: Pool): Promise<void> {
-    const found = await pool.query<{ t: string | null }>(
-      'SELECT to_regclass($1) AS t',
-      [this.quoted]
-    );
-    if (found.rows[0]?.t) return;
+    if (await tableExists(pool, this.quoted)) return;
     const table = this.quoted;
-    const index = quote(`${this.table.split('.').pop() as string}_expires_at`);
+    const index = quoteIdentifier(
+      `${this.table.split('.').pop() as string}_expires_at`
+    );
     await pool.query(
       `CREATE TABLE IF NOT EXISTS ${table} (
         namespace text NOT NULL,

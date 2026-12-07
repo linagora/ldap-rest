@@ -596,7 +596,7 @@
     "/api/v1/audit": {
       "get": {
         "summary": "Directory change history",
-        "description": "Lists audit records, newest first, scoped to the organizations the\ncaller may read and paged by an opaque `cursor`. Backed by the\nPostgreSQL sink, so it is only mounted when `--audit-postgres-url` is\nset.\n",
+        "description": "Lists audit records, newest first, scoped to the organizations the\ncaller may read and paged by an opaque `cursor`. Backed by the\nPostgreSQL sink, so it is only mounted when `--audit-postgres-url` is\nset, and refuses (503) unless an authorization plugin scopes searches.\n",
         "parameters": [
           {
             "name": "entryUuid",
@@ -654,6 +654,14 @@
                 },
                 {
                   "const": "deleted",
+                  "type": "string"
+                },
+                {
+                  "const": "restored",
+                  "type": "string"
+                },
+                {
+                  "const": "purged",
                   "type": "string"
                 }
               ]
@@ -747,7 +755,32 @@
                             "type": "string"
                           },
                           "operation": {
-                            "type": "string"
+                            "anyOf": [
+                              {
+                                "const": "created",
+                                "type": "string"
+                              },
+                              {
+                                "const": "changed",
+                                "type": "string"
+                              },
+                              {
+                                "const": "moved",
+                                "type": "string"
+                              },
+                              {
+                                "const": "deleted",
+                                "type": "string"
+                              },
+                              {
+                                "const": "restored",
+                                "type": "string"
+                              },
+                              {
+                                "const": "purged",
+                                "type": "string"
+                              }
+                            ]
                           },
                           "org": {
                             "type": "string"
@@ -772,6 +805,15 @@
                                     "items": {
                                       "type": "string"
                                     }
+                                  },
+                                  "addedCount": {
+                                    "type": "integer"
+                                  },
+                                  "removedCount": {
+                                    "type": "integer"
+                                  },
+                                  "truncated": {
+                                    "type": "boolean"
                                   },
                                   "changed": {
                                     "type": "boolean"

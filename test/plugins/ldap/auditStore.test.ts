@@ -2,13 +2,16 @@
  * The queryable audit sink: one row per record in a PostgreSQL table, read
  * back by the History endpoint. Needs a database named by
  * `DM_TEST_POSTGRES_URL`; it creates its own table, filters and pages on it,
- * prunes at retention, and names the missing `pg` package.
+ * scopes every read by organization, prunes at retention, and names the
+ * missing `pg` package.
  */
 import { expect } from 'chai';
 import { Pool } from 'pg';
 
 import { UnusableBackend } from '../../../src/lib/storage/store';
-import AuditStore from '../../../src/plugins/ldap/auditStore';
+import AuditStore, {
+  type AuditScope,
+} from '../../../src/plugins/ldap/auditStore';
 import type { AuditRecord } from '../../../src/plugins/ldap/auditRecord';
 import { skipIfMissingEnvVars } from '../../helpers/env';
 
@@ -20,6 +23,11 @@ const logger = {
   error: (): void => undefined,
 } as unknown as ConstructorParameters<typeof AuditStore>[0];
 
+const ORG_A = 'ou=OrgA,ou=organization,dc=example,dc=com';
+const ORG_B = 'ou=OrgB,ou=organization,dc=example,dc=com';
+// A caller who may read both organizations and the org-less records.
+const wide: AuditScope = { orgs: [ORG_A, ORG_B], includeOrgless: true };
+
 const record = (over: Partial<AuditRecord> = {}): AuditRecord => ({
   time: new Date().toISOString(),
   actor: 'alice',
@@ -29,7 +37,7 @@ const record = (over: Partial<AuditRecord> = {}): AuditRecord => ({
   entryUUID: 'uuid-1',
   type: 'account',
   operation: 'changed',
-  org: 'ou=OrgA,ou=organization,dc=example,dc=com',
+  org: ORG_A,
   deltas: { title: { added: ['lead'], removed: ['dev'] } },
   ...over,
 });
@@ -62,7 +70,7 @@ describe('Audit sink, in PostgreSQL', function () {
 
   it('keeps and reads back a record', async () => {
     await store.record(record({ entryUUID: 'uuid-read' }));
-    const rows = await store.query({ entryUuid: 'uuid-read' }, 10);
+    const rows = await store.page({ entryUuid: 'uuid-read' }, wide, 10);
     expect(rows).to.have.lengthOf(1);
     expect(rows[0].actor).to.equal('alice');
     expect(rows[0].operation).to.equal('changed');
@@ -73,34 +81,40 @@ describe('Audit sink, in PostgreSQL', function () {
 
   it('keeps both organization ends of a move', async () => {
     await store.record(
-      record({
-        entryUUID: 'uuid-move',
-        operation: 'moved',
-        org: 'ou=OrgA,ou=organization,dc=example,dc=com',
-        orgTo: 'ou=OrgB,ou=organization,dc=example,dc=com',
-      })
+      record({ entryUUID: 'uuid-move', operation: 'moved', orgTo: ORG_B })
     );
-    const rows = await store.query({ entryUuid: 'uuid-move' }, 10);
+    const rows = await store.page({ entryUuid: 'uuid-move' }, wide, 10);
     expect(rows[0].org).to.match(/OrgA/);
     expect(rows[0].orgTo).to.match(/OrgB/);
   });
 
-  it('filters by actor, org and operation', async () => {
+  it('filters by actor and operation, finding the row it should', async () => {
     await store.record(record({ actor: 'bob', entryUUID: 'uuid-bob' }));
-    const byActor = await store.query({ actor: 'bob' }, 100);
+    await store.record(
+      record({ operation: 'created', entryUUID: 'uuid-made' })
+    );
+    const byActor = await store.page({ actor: 'bob' }, wide, 100);
     expect(byActor.every(r => r.actor === 'bob')).to.equal(true);
     expect(byActor.some(r => r.entryUUID === 'uuid-bob')).to.equal(true);
-    const created = await store.query({ operation: 'created' }, 100);
+    const created = await store.page({ operation: 'created' }, wide, 100);
     expect(created.every(r => r.operation === 'created')).to.equal(true);
+    expect(created.some(r => r.entryUUID === 'uuid-made')).to.equal(true);
   });
 
   it('filters by date range', async () => {
-    const old = new Date('2000-01-01T00:00:00Z').toISOString();
-    await store.record(record({ entryUUID: 'uuid-old', time: old }));
-    const before2001 = await store.query({ to: '2001-01-01T00:00:00Z' }, 100);
+    const old = new Date('2000-01-01T00:00:00Z');
+    await store.record(
+      record({ entryUUID: 'uuid-old', time: old.toISOString() })
+    );
+    const before2001 = await store.page(
+      { to: new Date('2001-01-01T00:00:00Z') },
+      wide,
+      100
+    );
     expect(before2001.some(r => r.entryUUID === 'uuid-old')).to.equal(true);
-    const after2001 = await store.query(
-      { from: '2001-01-01T00:00:00Z', entryUuid: 'uuid-old' },
+    const after2001 = await store.page(
+      { from: new Date('2001-01-01T00:00:00Z'), entryUuid: 'uuid-old' },
+      wide,
       100
     );
     expect(after2001).to.have.lengthOf(0);
@@ -110,23 +124,59 @@ describe('Audit sink, in PostgreSQL', function () {
     await admin.query(`DELETE FROM ${table}`);
     for (let i = 0; i < 5; i++)
       await store.record(record({ entryUUID: `page-${i}`, dn: `uid=u${i}` }));
-    const first = await store.query({}, 2);
+    const first = await store.page({}, wide, 2);
     expect(first).to.have.lengthOf(2);
-    // Newest first: the last inserted (page-4) comes first.
     expect(first[0].entryUUID).to.equal('page-4');
-    const second = await store.query({}, 2, first[1].id);
+    const second = await store.page({}, wide, 2, first[1].id);
     expect(second).to.have.lengthOf(2);
     expect(Number(second[0].id)).to.be.lessThan(Number(first[1].id));
     expect(second[0].entryUUID).to.equal('page-2');
   });
 
+  it('shows only the organizations in the caller scope', async () => {
+    await admin.query(`DELETE FROM ${table}`);
+    await store.record(record({ entryUUID: 'mine', org: ORG_A }));
+    await store.record(record({ entryUUID: 'theirs', org: ORG_B }));
+    await store.record(record({ entryUUID: 'orgless', org: undefined }));
+    const onlyA: AuditScope = { orgs: [ORG_A], includeOrgless: false };
+    const seen = await store.page({}, onlyA, 100);
+    const uuids = seen.map(r => r.entryUUID);
+    expect(uuids).to.include('mine');
+    expect(uuids).to.not.include('theirs');
+    expect(uuids).to.not.include('orgless');
+    // Naming another tenant's record by entryUUID does not reach past scope.
+    expect(
+      await store.page({ entryUuid: 'theirs' }, onlyA, 100)
+    ).to.have.lengthOf(0);
+    // Org-less records surface only for a caller allowed them.
+    const global: AuditScope = { orgs: [ORG_A], includeOrgless: true };
+    expect(
+      (await store.page({ entryUuid: 'orgless' }, global, 100)).map(
+        r => r.entryUUID
+      )
+    ).to.deep.equal(['orgless']);
+  });
+
+  it('lists the distinct organizations recorded under the filters', async () => {
+    const orgs = await store.distinctOrgs({}, 100);
+    expect(orgs).to.have.members([ORG_A, ORG_B]);
+    // The org-less row contributes no organization.
+    expect(orgs).to.have.lengthOf(2);
+  });
+
   it('prunes rows older than the retention window', async () => {
     const old = new Date(Date.now() - 400 * 24 * 60 * 60 * 1000).toISOString();
     await store.record(record({ entryUUID: 'uuid-stale', time: old }));
+    // A fresh row must outlive the sweep.
+    await store.record(record({ entryUUID: 'uuid-fresh' }));
     const gone = await store.sweep(365);
     expect(gone).to.be.greaterThan(0);
-    const left = await store.query({ entryUuid: 'uuid-stale' }, 10);
-    expect(left).to.have.lengthOf(0);
+    expect(
+      await store.page({ entryUuid: 'uuid-stale' }, wide, 10)
+    ).to.have.lengthOf(0);
+    expect(
+      await store.page({ entryUuid: 'uuid-fresh' }, wide, 10)
+    ).to.have.lengthOf(1);
   });
 });
 

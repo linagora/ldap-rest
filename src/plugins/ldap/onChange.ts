@@ -195,9 +195,18 @@ class OnLdapChange extends DmPlugin {
         // A move reaches this hook too (`ldapActions.move` is a modifyDN), and
         // it launches no `ldaprenamerequest` — that is an authorization hook,
         // and the write that drove the move was already judged. So there is no
-        // snapshot: an entry moved to the trash, not a fault. It is the
-        // ordinary path here, and warning would add a line per trashed entry.
-        this.logger.debug(`${dn}: no snapshot: a move made outside a request`);
+        // snapshot: an entry moved to the trash (a delete), or back out of it
+        // (a restore). This is deliberately NOT published as onLdapEntryChange:
+        // a modifyDN carries no attribute change, and the consumers reacting to
+        // one must not read a trashing as an edit. It is signalled on its own
+        // hook, which only the audit subscribes to.
+        const moved = await this.read(newDn);
+        if (moved)
+          this.hookBus.notify('onLdapMove', dn, newDn, moved, context ?? {});
+        else
+          this.logger.debug(
+            `${dn}: moved to ${newDn}, gone before it was read`
+          );
         return;
       }
       this.pendingRenames.delete(op!);

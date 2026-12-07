@@ -43,10 +43,11 @@ import {
   parseTrashMetadata,
 } from '../../lib/trashSnapshot.js';
 import {
+  entryKind,
   getRdn,
   isDnInBranch,
   normalizeDn,
-  organizationLink,
+  organizationOfEntry,
   parseDn,
 } from '../../lib/utils.js';
 import type Storage from '../storage.js';
@@ -302,23 +303,20 @@ export default class TrashApi extends DmPlugin {
 
   /** The organization the trashed entry still carries, from its link. */
   private organizationOf(entry: AttributesList): string | undefined {
-    const linkAttr = this.config.ldap_organization_link_attribute;
-    return linkAttr ? organizationLink(entry[linkAttr]) : undefined;
+    return organizationOfEntry(entry, {
+      linkAttr: this.config.ldap_organization_link_attribute,
+      topOrg: this.config.ldap_top_organization,
+    });
   }
 
-  /**
-   * 'group' when the entry was deleted from the group base, else 'account'.
-   * The branch cannot misfire the way an object-class guess can; without a
-   * group base configured, fall back to a group object class.
-   */
+  /** The entry's kind, shared with the audit so the two never disagree. */
   private kindOf(entry: AttributesList, originalDn: string): string {
-    const groupBase = this.config.ldap_group_base;
-    if (groupBase)
-      return isDnInBranch(originalDn, groupBase) ? 'group' : 'account';
-    const classes = ([] as unknown[])
-      .concat(entry.objectClass ?? [])
-      .map(name => String(name).toLowerCase());
-    return classes.some(name => name.includes('group')) ? 'group' : 'account';
+    return entryKind(originalDn, entry, {
+      groupBase: this.config.ldap_group_base,
+      orgClasses: (this.config.ldap_organization_class ?? []).map(c =>
+        c.toLowerCase()
+      ),
+    });
   }
 
   /**

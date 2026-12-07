@@ -968,6 +968,7 @@ interface Hooks {
     onLdapForwardChange?: (dn: string, mail: string, oldForwards: string[], newForwards: string[]) => MaybePromise<void>;
     // (undocumented)
     onLdapMailChange?: (dn: string, oldMail: AttributeValue | null, newMail: AttributeValue | null) => MaybePromise<void>;
+    onLdapMove?: (oldDn: string, newDn: string, entry: Entry, context: ChangeContext) => MaybePromise<void>;
     // (undocumented)
     onLdapQuotaChange?: (dn: string, mail: string, oldQuota: number, newQuota: number) => MaybePromise<void>;
     // (undocumented)

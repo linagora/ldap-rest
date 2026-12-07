@@ -8,27 +8,26 @@
  * when an audit PostgreSQL URL is configured: a deployment that only emits the
  * winston stream never needs it installed. This table is its own schema, not
  * the keyed `storage` Store: it is queried by organization, actor, time and
- * `entryUUID`, so each is a column of its own.
+ * `entryUUID`, so each is a column of its own. The pool plumbing is shared with
+ * `storage/postgres` through `lib/storage/pgPool`.
  *
  * See `docs/usage/plugins/ldap/audit.md`.
  */
-import { AsyncResource } from 'node:async_hooks';
-
 import type winston from 'winston';
 
-import { UnusableBackend } from '../../lib/storage/store.js';
+import {
+  createPgPool,
+  errorText,
+  loadPg,
+  quoteIdentifier,
+  quoteTable,
+  tableExists,
+  type Pg,
+  type PgPool,
+} from '../../lib/storage/pgPool.js';
 import { outsideAnyRequest } from '../../lib/requestContext.js';
 
 import type { AuditRecord } from './auditRecord.js';
-
-type Pg = typeof import('pg');
-type Pool = InstanceType<Pg['Pool']>;
-
-const errorText = (err: unknown): string =>
-  err instanceof Error ? err.message : JSON.stringify(err);
-
-const quote = (identifier: string): string =>
-  `"${identifier.replace(/"/g, '""')}"`;
 
 /** Filters the History endpoint narrows a query by. */
 export interface AuditQuery {
@@ -37,13 +36,23 @@ export interface AuditQuery {
   actor?: string;
   org?: string;
   operation?: string;
-  from?: string;
-  to?: string;
+  /** A Date already parsed and validated by the route. */
+  from?: Date;
+  to?: Date;
 }
 
-/** A stored record as read back, with the columns scope and paging need. */
+/**
+ * The organizations a caller may see. `includeOrgless` lets a global
+ * administrator see records that carry no organization (a purge whose original
+ * place could not be resolved).
+ */
+export interface AuditScope {
+  orgs: string[];
+  includeOrgless: boolean;
+}
+
+/** A stored record as read back, with the row id the cursor is built from. */
 export interface AuditRow extends AuditRecord {
-  /** Row identifier, the paging cursor is built from it. */
   id: string;
 }
 
@@ -51,16 +60,15 @@ export default class AuditStore {
   private logger: winston.Logger;
   private url: string;
   private table: string;
-  /** `schema.table` or `table`, each part quoted. */
   private quoted: string;
-  private connection?: Promise<Pool>;
+  private connection?: Promise<PgPool>;
   private closed = false;
 
   constructor(logger: winston.Logger, url: string, table: string) {
     this.logger = logger;
     this.url = url;
     this.table = table;
-    this.quoted = table.split('.').map(quote).join('.');
+    this.quoted = quoteTable(table);
   }
 
   /** Split out so a test can stand in for a missing package. */
@@ -80,13 +88,13 @@ export default class AuditStore {
   }
 
   /**
-   * The pool, once the table is known to be there. A failure is not kept: the
-   * next operation tries again, so a database down at startup does not leave
-   * the sink unusable once it is back.
+   * The pool, once the table is known to be there. Single-flight: one failed
+   * attempt is not kept, so a database down at startup does not leave the sink
+   * unusable once it is back, and an outage does not start one connect per
+   * write — concurrent callers share the one in-flight attempt.
    */
-  private pool(): Promise<Pool> {
+  private pool(): Promise<PgPool> {
     if (this.closed) return Promise.reject(new Error('audit: store closed'));
-    // Outside the request it may be opened for: the connection outlives it
     this.connection ??= outsideAnyRequest(() => this.connect()).catch(err => {
       this.connection = undefined;
       throw err;
@@ -94,32 +102,21 @@ export default class AuditStore {
     return this.connection;
   }
 
-  private async connect(): Promise<Pool> {
-    let pg: Pg;
-    try {
-      pg = await this.driver();
-    } catch (err) {
-      throw new UnusableBackend(
-        'audit: --audit-postgres-url is set but the optional dependency ' +
-          '"pg" is not installed. Install it for the queryable History ' +
-          `sink, or leave --audit-postgres-url empty to only emit the ` +
-          `winston audit stream. (${errorText(err)})`
-      );
-    }
-    const pool = new pg.Pool({
-      connectionString: this.url,
-      connectionTimeoutMillis: 10000,
-      allowExitOnIdle: true,
-    });
-    // An idle connection the server drops is reported here; without a
-    // listener, that event takes the whole process down. Bound to this moment:
-    // a drop belongs to no request the pool is serving.
-    pool.on(
-      'error',
-      AsyncResource.bind((err: Error) =>
-        this.logger.warn(`audit: connection lost: ${errorText(err)}`)
-      )
+  private async connect(): Promise<PgPool> {
+    const pg = await loadPg(
+      () => this.driver(),
+      'audit: --audit-postgres-url is set but the optional dependency "pg" ' +
+        'is not installed. Install it for the queryable History sink, or ' +
+        'leave --audit-postgres-url empty to only emit the winston audit stream.'
     );
+    // Small pool: the sink's writes are short and best-effort, and a bounded
+    // pool keeps an outage from fanning out into connection attempts.
+    const pool = createPgPool(pg, {
+      url: this.url,
+      logger: this.logger,
+      name: 'audit',
+      max: 4,
+    });
     try {
       await this.ensureTable(pool);
     } catch (err) {
@@ -137,12 +134,8 @@ export default class AuditStore {
    * Looked up first: `CREATE … IF NOT EXISTS` still needs the right to create
    * in the schema, which a role granted only this table's rows does not have.
    */
-  private async ensureTable(pool: Pool): Promise<void> {
-    const found = await pool.query<{ t: string | null }>(
-      'SELECT to_regclass($1) AS t',
-      [this.quoted]
-    );
-    if (found.rows[0]?.t) return;
+  private async ensureTable(pool: PgPool): Promise<void> {
+    if (await tableExists(pool, this.quoted)) return;
     const table = this.quoted;
     const bare = this.table.split('.').pop() as string;
     await pool.query(
@@ -161,11 +154,19 @@ export default class AuditStore {
         deltas jsonb NOT NULL
       )`
     );
-    for (const column of ['entry_uuid', 'time', 'org', 'actor'])
+    const index = async (name: string, columns: string): Promise<void> => {
       await pool.query(
-        `CREATE INDEX IF NOT EXISTS ${quote(`${bare}_${column}`)} ` +
-          `ON ${table} (${column})`
+        `CREATE INDEX IF NOT EXISTS ${quoteIdentifier(`${bare}_${name}`)} ` +
+          `ON ${table} (${columns})`
       );
+    };
+    await index('entry_uuid', 'entry_uuid');
+    await index('time', 'time');
+    await index('actor', 'actor');
+    await index('dn', 'dn');
+    await index('operation', 'operation');
+    // The History page scopes by org and pages by id, newest first.
+    await index('org_id', 'org, id DESC');
     this.logger.info(`audit: created table ${this.table}`);
   }
 
@@ -193,20 +194,9 @@ export default class AuditStore {
     );
   }
 
-  /**
-   * A page of rows matching the filters, newest first, with `id` below
-   * `cursor` when one is given. The caller filters the rows by scope and pages
-   * on the returned `id`; reads fail closed (rethrow), so a management view is
-   * never served a partial listing it would read as complete.
-   */
-  async query(
-    filters: AuditQuery,
-    limit: number,
-    cursor?: string
-  ): Promise<AuditRow[]> {
-    const pool = await this.pool();
+  /** The filter clauses and their arguments, appended to `args`. */
+  private filterClauses(filters: AuditQuery, args: unknown[]): string[] {
     const where: string[] = [];
-    const args: unknown[] = [];
     const eq = (column: string, value: string | undefined): void => {
       if (value === undefined) return;
       args.push(value);
@@ -218,23 +208,62 @@ export default class AuditStore {
     eq('org', filters.org);
     eq('operation', filters.operation);
     if (filters.from !== undefined) {
-      args.push(new Date(filters.from));
+      args.push(filters.from);
       where.push(`time >= $${args.length}`);
     }
     if (filters.to !== undefined) {
-      args.push(new Date(filters.to));
+      args.push(filters.to);
       where.push(`time <= $${args.length}`);
     }
+    return where;
+  }
+
+  /**
+   * The distinct organizations recorded under the filters, at most `cap` of
+   * them. The History endpoint asks `readableBy` of each to build the caller's
+   * scope, so the scope is pushed into the page query rather than every row
+   * being judged one by one.
+   */
+  async distinctOrgs(filters: AuditQuery, cap: number): Promise<string[]> {
+    const pool = await this.pool();
+    const args: unknown[] = [];
+    const where = ['org IS NOT NULL', ...this.filterClauses(filters, args)];
+    args.push(cap);
+    const res = await pool.query<{ org: string }>(
+      `SELECT DISTINCT org FROM ${this.quoted}
+         WHERE ${where.join(' AND ')} LIMIT $${args.length}`,
+      args
+    );
+    return res.rows.map(row => row.org);
+  }
+
+  /**
+   * A page of rows the caller may see, newest first, with `id` below `cursor`
+   * when one is given. Scope is enforced in SQL — `org = ANY(allowed)`, plus
+   * org-less rows for a global administrator — so no cross-tenant row is read
+   * only to be filtered out. Reads fail closed by rethrowing.
+   */
+  async page(
+    filters: AuditQuery,
+    scope: AuditScope,
+    limit: number,
+    cursor?: string
+  ): Promise<AuditRow[]> {
+    const pool = await this.pool();
+    const args: unknown[] = [];
+    const where = this.filterClauses(filters, args);
+    args.push(scope.orgs);
+    const orgless = scope.includeOrgless ? ' OR org IS NULL' : '';
+    where.push(`(org = ANY($${args.length}::text[])${orgless})`);
     if (cursor !== undefined) {
       args.push(cursor);
       where.push(`id < $${args.length}`);
     }
     args.push(limit);
-    const clause = where.length ? `WHERE ${where.join(' AND ')}` : '';
     const res = await pool.query(
       `SELECT id, time, actor, source, request_id, dn, entry_uuid, entry_type,
               operation, org, org_to, deltas
-         FROM ${this.quoted} ${clause}
+         FROM ${this.quoted} WHERE ${where.join(' AND ')}
          ORDER BY id DESC LIMIT $${args.length}`,
       args
     );

@@ -890,6 +890,15 @@ type DmRequest = Request_2 & {
 };
 
 // @public
+export function enclosingOrganization(dn: string, top: string | undefined): string | undefined;
+
+// @public
+export function entryKind(dn: string, entry: Record<string, AttributeValue | undefined>, opts: {
+    groupBase?: string;
+    orgClasses?: string[];
+}): string;
+
+// @public
 export function escapeDnValue(value: string): string;
 
 // @public
@@ -1040,6 +1049,7 @@ interface Hooks {
     onLdapForwardChange?: (dn: string, mail: string, oldForwards: string[], newForwards: string[]) => MaybePromise<void>;
     // (undocumented)
     onLdapMailChange?: (dn: string, oldMail: AttributeValue | null, newMail: AttributeValue | null) => MaybePromise<void>;
+    onLdapMove?: (oldDn: string, newDn: string, entry: Entry, context: ChangeContext) => MaybePromise<void>;
     // (undocumented)
     onLdapQuotaChange?: (dn: string, mail: string, oldQuota: number, newQuota: number) => MaybePromise<void>;
     // (undocumented)
@@ -1300,6 +1310,14 @@ type OptionType = 'string' | 'number' | 'boolean' | 'array' | 'json';
 
 // @public
 export function organizationLink(value: AttributeValue | undefined): string | undefined;
+
+// @public
+export function organizationOfEntry(entry: Record<string, AttributeValue | undefined> & {
+    dn?: unknown;
+}, opts: {
+    linkAttr?: string;
+    topOrg?: string;
+}): string | undefined;
 
 // @public
 export function parseDirectoryDate(raw: AttributeValue): Date | null;

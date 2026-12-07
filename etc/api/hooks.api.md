@@ -697,6 +697,15 @@ interface Config {
 }
 
 // @public
+function enclosingOrganization(dn: string, top: string | undefined): string | undefined;
+
+// @public
+function entryKind(dn: string, entry: Record<string, AttributeValue | undefined>, opts: {
+    groupBase?: string;
+    orgClasses?: string[];
+}): string;
+
+// @public
 function escapeDnValue(value: string): string;
 
 // @public
@@ -809,6 +818,7 @@ export interface Hooks {
     onLdapForwardChange?: (dn: string, mail: string, oldForwards: string[], newForwards: string[]) => MaybePromise<void>;
     // (undocumented)
     onLdapMailChange?: (dn: string, oldMail: AttributeValue | null, newMail: AttributeValue | null) => MaybePromise<void>;
+    onLdapMove?: (oldDn: string, newDn: string, entry: Entry, context: ChangeContext) => MaybePromise<void>;
     // (undocumented)
     onLdapQuotaChange?: (dn: string, mail: string, oldQuota: number, newQuota: number) => MaybePromise<void>;
     // (undocumented)
@@ -927,6 +937,14 @@ export interface OidcSessionClaims {
 
 // @public
 function organizationLink(value: AttributeValue | undefined): string | undefined;
+
+// @public
+function organizationOfEntry(entry: Record<string, AttributeValue | undefined> & {
+    dn?: unknown;
+}, opts: {
+    linkAttr?: string;
+    topOrg?: string;
+}): string | undefined;
 
 // @public
 function parseDirectoryDate(raw: AttributeValue): Date | null;
@@ -1120,6 +1138,9 @@ declare namespace utils {
         canonicalDn,
         isDummyMemberDn,
         organizationLink,
+        enclosingOrganization,
+        organizationOfEntry,
+        entryKind,
         isDnInBranch,
         movedToTrash,
         parseDirectoryDate,

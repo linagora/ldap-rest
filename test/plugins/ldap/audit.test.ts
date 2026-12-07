@@ -26,6 +26,7 @@ import TrashApi from '../../../src/plugins/ldap/trashApi';
 import LdapAudit from '../../../src/plugins/ldap/audit';
 import type { AuditRecord } from '../../../src/plugins/ldap/auditRecord';
 import type AuditStore from '../../../src/plugins/ldap/auditStore';
+import type { AuditScope } from '../../../src/plugins/ldap/auditStore';
 import { skipIfMissingEnvVars } from '../../helpers/env';
 
 class TestAuthPlugin extends AuthBase {
@@ -254,6 +255,17 @@ describe('LdapAudit', function () {
         res.body.entries.every((e: AuditRecord) => e.operation === 'created')
       ).to.equal(true);
     });
+
+    it('rejects an unparseable date or cursor with 400, not 500', async () => {
+      const bad = await request
+        .get('/api/v1/audit?from=not-a-date')
+        .set(as(ADMIN_A));
+      expect(bad.status).to.equal(400);
+      const badCursor = await request
+        .get('/api/v1/audit?cursor=abc')
+        .set(as(ADMIN_A));
+      expect(badCursor.status).to.equal(400);
+    });
   });
 
   describe('actor attribution of a trash restore and purge', function () {
@@ -265,16 +277,27 @@ describe('LdapAudit', function () {
       return String(res.searchEntries[0]?.entryUUID);
     };
 
+    // A scope wide enough to read back whatever the writes under test produced,
+    // built at call time: the organization DNs are only known once `before` ran.
+    const everything = (): AuditScope => ({
+      orgs: [orgA, orgB],
+      includeOrgless: true,
+    });
+
     const recordFor = async (
       uuid: string,
       operation: string
     ): Promise<AuditRecord | undefined> =>
       waitFor(async () => {
-        const rows = await store.query({ entryUuid: uuid, operation }, 50);
+        const rows = await store.page(
+          { entryUuid: uuid, operation },
+          everything(),
+          50
+        );
         return rows[0];
       });
 
-    it('attributes a restore to the administrator who asked for it', async () => {
+    it('records a restore as a first-class event, attributed to the caller', async () => {
       const dn = `uid=aud.restore,${orgA}`;
       await server.ldap.system
         .delete(`uid=aud.restore,${trashBase}`)
@@ -294,21 +317,18 @@ describe('LdapAudit', function () {
         .set(as(ADMIN_A))
         .send({});
       expect(res.status, JSON.stringify(res.body)).to.equal(200);
-      // `core/ldap/onChange` does not publish a bare move, so the restore is
-      // audited through the writes that follow it (the trash-metadata strip),
-      // every one of them carrying the administrator's context.
-      const rec = await waitFor(async () => {
-        const rows = await store.query({ entryUuid: uuid, dn }, 50);
-        return rows.find(r => r.actor === ADMIN_A);
-      });
-      expect(rec, 'the restore is attributed to the caller').to.not.equal(
+      const rec = await recordFor(uuid, 'restored');
+      expect(rec, 'the restore is recorded as "restored"').to.not.equal(
         undefined
       );
       expect(rec!.actor).to.equal(ADMIN_A);
+      // Re-keyed onto the live DN, not the trash DN, so it sits with the rest
+      // of the entry's history.
+      expect(rec!.dn).to.equal(dn);
       await server.ldap.system.delete(dn).catch(() => undefined);
     });
 
-    it('attributes a purge to the administrator who asked for it', async () => {
+    it('records a purge as "purged", attributed to the caller', async () => {
       const dn = `uid=aud.purge,${orgA}`;
       await server.ldap.add(dn, {
         objectClass: ['top', 'twakeAccount', 'twakeWhitePages'],
@@ -323,10 +343,76 @@ describe('LdapAudit', function () {
         .delete('/api/v1/trash/uid=aud.purge')
         .set(as(ADMIN_A));
       expect(res.status, JSON.stringify(res.body)).to.equal(200);
-      const rec = await recordFor(uuid, 'deleted');
-      expect(rec, 'a purge is audited as a deletion').to.not.equal(undefined);
+      const rec = await recordFor(uuid, 'purged');
+      expect(rec, 'a purge is recorded as "purged"').to.not.equal(undefined);
       expect(rec!.actor).to.equal(ADMIN_A);
+      expect(rec!.dn).to.equal(dn);
     });
+  });
+});
+
+describe('LdapAudit, without a search-filtering authorization plugin', function () {
+  let server: DM;
+  let request: ReturnType<typeof supertest>;
+  let admin: Pool;
+  const table = 'audit_history_noauthz';
+  const env: Record<string, string | undefined> = {};
+
+  class TestAuthPlugin extends AuthBase {
+    name = 'testAuth';
+    roles: Role[] = ['auth'] as const;
+    authMethod(req: DmRequest, res: Response, next: () => void): void {
+      req.user = 'someone';
+      next();
+    }
+  }
+
+  before(function () {
+    skipIfMissingEnvVars(this, [
+      'DM_LDAP_DN',
+      'DM_LDAP_PWD',
+      'DM_LDAP_BASE',
+      'DM_TEST_POSTGRES_URL',
+    ]);
+  });
+
+  before(async function () {
+    this.timeout(30000);
+    admin = new Pool({ connectionString: process.env.DM_TEST_POSTGRES_URL });
+    await admin.query(`DROP TABLE IF EXISTS ${table}`);
+    const keep = (name: string, value?: string): void => {
+      env[name] = process.env[name];
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    };
+    keep('DM_PLUGINS', undefined);
+    keep('DM_AUDIT_ENABLED', 'true');
+    keep('DM_AUDIT_POSTGRES_URL', process.env.DM_TEST_POSTGRES_URL);
+    keep('DM_AUDIT_TABLE', table);
+    server = new DM();
+    await server.ready;
+    await server.registerPlugin('testAuth', new TestAuthPlugin(server));
+    await server.registerPlugin('onLdapChange', new OnLdapChange(server));
+    await server.registerPlugin('ldapAudit', new LdapAudit(server));
+    server.setupErrorMiddleware();
+    request = supertest(server.app);
+  });
+
+  after(async function () {
+    this.timeout(15000);
+    await server?.shutdown();
+    await admin?.query(`DROP TABLE IF EXISTS ${table}`).catch(() => undefined);
+    await admin?.end().catch(() => undefined);
+    for (const [name, value] of Object.entries(env))
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+  });
+
+  it('refuses the History rather than disclose every tenant (503)', async () => {
+    const res = await request
+      .get('/api/v1/audit')
+      .set({ Accept: 'application/json' });
+    expect(res.status).to.equal(503);
   });
 });
 

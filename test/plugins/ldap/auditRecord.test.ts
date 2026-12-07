@@ -10,13 +10,14 @@ import type { Entry } from 'ldapts';
 import {
   buildAuditRecord,
   auditDeltas,
-  enclosingOrganization,
   type AuditTopology,
 } from '../../../src/plugins/ldap/auditRecord';
+import { enclosingOrganization } from '../../../src/lib/utils';
 
 const BASE = 'dc=example,dc=com';
 const TOP = `ou=organization,${BASE}`;
 const GROUPS = `ou=groups,${BASE}`;
+const TRASH = `ou=trash,${BASE}`;
 const ORG_A = `ou=OrgA,${TOP}`;
 const ORG_B = `ou=OrgB,${TOP}`;
 
@@ -24,6 +25,7 @@ const topology: AuditTopology = {
   linkAttr: 'o',
   topOrg: TOP,
   groupBase: GROUPS,
+  trashBase: TRASH,
 };
 
 const context = { actor: 'alice', source: 'rest', requestId: 'req-1' };
@@ -235,5 +237,171 @@ describe('audit record builder', function () {
     const after = { dn: 'uid=x', cn: 'Y', sn: 'same' } as Entry;
     const deltas = auditDeltas(before, after);
     expect(Object.keys(deltas)).to.deep.equal(['cn']);
+  });
+
+  it('redacts a password-like attribute named by its OID or options', function () {
+    const before = user('jdoe', ORG_A);
+    const after = user('jdoe', ORG_A, {
+      '{2.5.4.35}': '{SSHA}oid-named-hash',
+      'UserPassword;lang-en': '{SSHA}cased-and-optioned',
+    } as Partial<Entry>);
+    const rec = buildAuditRecord(
+      after.dn as string,
+      before,
+      after,
+      context,
+      topology
+    );
+    expect(rec!.deltas['{2.5.4.35}']).to.deep.equal({ changed: true });
+    expect(rec!.deltas['UserPassword;lang-en']).to.deep.equal({
+      changed: true,
+    });
+    expect(JSON.stringify(rec)).to.not.include('hash');
+    expect(JSON.stringify(rec)).to.not.include('cased-and-optioned');
+  });
+
+  it('redacts a binary value surfaced as a string via the schema', function () {
+    const binary: AuditTopology = {
+      ...topology,
+      isBinaryAttribute: name => name.toLowerCase() === 'usercertificate',
+    };
+    const before = user('jdoe', ORG_A);
+    const after = user('jdoe', ORG_A, {
+      userCertificate: 'MIIByte-shaped-text',
+    } as Partial<Entry>);
+    const rec = buildAuditRecord(
+      after.dn as string,
+      before,
+      after,
+      context,
+      binary
+    );
+    expect(rec!.deltas.userCertificate).to.deep.equal({ changed: true });
+    expect(JSON.stringify(rec)).to.not.include('MIIByte-shaped-text');
+  });
+
+  it('summarises a delta that exceeds the value cap', function () {
+    const capped: AuditTopology = { ...topology, maxDeltaValues: 2 };
+    const before = { dn: `cn=g,${GROUPS}`, cn: 'g' } as Entry;
+    const after = {
+      dn: `cn=g,${GROUPS}`,
+      cn: 'g',
+      member: ['a', 'b', 'c', 'd'],
+    } as Entry;
+    const rec = buildAuditRecord(
+      after.dn as string,
+      before,
+      after,
+      context,
+      capped
+    );
+    expect(rec!.deltas.member.added).to.have.length(2);
+    expect(rec!.deltas.member.addedCount).to.equal(4);
+    expect(rec!.deltas.member.truncated).to.equal(true);
+  });
+
+  it('reads a move into the trash as a deletion keyed on the original DN', function () {
+    const original = `uid=jdoe,ou=users,${BASE}`;
+    const before = { ...user('jdoe', ORG_A), dn: original } as Entry;
+    const after = { ...before, dn: `uid=jdoe,${TRASH}` } as Entry;
+    const rec = buildAuditRecord(
+      after.dn as string,
+      before,
+      after,
+      context,
+      topology
+    );
+    expect(rec!.operation).to.equal('deleted');
+    expect(rec!.dn).to.equal(original);
+    expect(rec!.org).to.equal(ORG_A);
+  });
+
+  it('reads a move out of the trash as a restore keyed on the original DN', function () {
+    const original = `uid=jdoe,ou=users,${BASE}`;
+    const before = { ...user('jdoe', ORG_A), dn: `uid=jdoe,${TRASH}` } as Entry;
+    const after = { ...before, dn: original } as Entry;
+    const rec = buildAuditRecord(
+      after.dn as string,
+      before,
+      after,
+      context,
+      topology
+    );
+    expect(rec!.operation).to.equal('restored');
+    expect(rec!.dn).to.equal(original);
+    expect(rec!.org).to.equal(ORG_A);
+  });
+
+  it('re-keys a purge onto the DN the trash metadata recorded', function () {
+    const original = `uid=jdoe,ou=users,${BASE}`;
+    const before = {
+      dn: `uid=jdoe,${TRASH}`,
+      uid: 'jdoe',
+      o: ORG_A,
+      entryUUID: 'uuid-jdoe',
+      description: `Deleted on 2024-01-01T00:00:00.000Z from ${original}`,
+    } as Entry;
+    const rec = buildAuditRecord(
+      before.dn as string,
+      before,
+      null,
+      context,
+      topology
+    );
+    expect(rec!.operation).to.equal('purged');
+    expect(rec!.dn).to.equal(original);
+    expect(rec!.org).to.equal(ORG_A);
+  });
+
+  it('records nothing for the trash adding or stripping its own description', function () {
+    const dn = `uid=jdoe,${TRASH}`;
+    const before = { dn, uid: 'jdoe', entryUUID: 'uuid-jdoe' } as Entry;
+    const after = {
+      ...before,
+      description: `Deleted on 2024-01-01T00:00:00.000Z from uid=jdoe,ou=users,${BASE}`,
+    } as Entry;
+    expect(buildAuditRecord(dn, before, after, context, topology)).to.equal(
+      null
+    );
+    // And the symmetric strip on restore.
+    expect(
+      buildAuditRecord(
+        `uid=jdoe,ou=users,${BASE}`,
+        { ...after, dn: `uid=jdoe,ou=users,${BASE}` } as Entry,
+        { ...before, dn: `uid=jdoe,ou=users,${BASE}` } as Entry,
+        context,
+        topology
+      )
+    ).to.equal(null);
+  });
+
+  it('labels an organization entry by its object class, not its place', function () {
+    const orgTopology: AuditTopology = {
+      ...topology,
+      orgClasses: ['twakedepartment', 'organizationalunit'],
+    };
+    const org = {
+      dn: ORG_A,
+      ou: 'OrgA',
+      objectClass: ['top', 'twakeDepartment'],
+    } as Entry;
+    const account = {
+      dn: `uid=jdoe,${ORG_A}`,
+      uid: 'jdoe',
+      objectClass: ['top', 'twakeAccount'],
+    } as Entry;
+    expect(
+      buildAuditRecord(ORG_A, null, org, context, orgTopology)!.type
+    ).to.equal('organization');
+    // An account under the same top organization is not labelled an org.
+    expect(
+      buildAuditRecord(
+        account.dn as string,
+        null,
+        account,
+        context,
+        orgTopology
+      )!.type
+    ).to.equal('account');
   });
 });

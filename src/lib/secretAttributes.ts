@@ -27,8 +27,13 @@ export const SECRET_ATTRIBUTES: readonly string[] = [
   'mslaps-encrypteddsrmpassword',
   'msds-managedpassword',
   // userPassword by its numeric OID, the form a client can send instead of
-  // the name when the server has not resolved it to one.
+  // the name when the server has not resolved it to one. Both the X.500 type
+  // (2.5.4.35) and the Netscape alias are matched; `{2.5.4.35}` is canonicalised
+  // to the bare OID before the lookup.
+  '2.5.4.35',
   '2.16.840.1.113730.3.1.24',
+  // authPassword (RFC 3112) by its OID
+  '1.3.6.1.4.1.4203.1.3.4',
 ];
 
 const SECRET_SET: ReadonlySet<string> = new Set(SECRET_ATTRIBUTES);

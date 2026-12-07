@@ -50,8 +50,11 @@ History.
 `--audit-table` is quoted like `storage/postgres`: `schema.table` or `table`.
 The table is this plugin's own — distinct from the keyed `core/storage` store
 — with columns for the fields the History endpoint filters and sorts on, and
-indexes on `entry_uuid`, `time`, `org` and `actor`. A write that cannot reach
-the table is logged as a warning and dropped; the stream still has it.
+indexes on `entry_uuid`, `time`, `org`, `actor`, `dn`, `operation` and the
+composite `(org, id)` the scoped page reads on. The pool is bounded and its
+queries time out, so a slow or down database cannot pile writes up; a write
+that cannot reach the table is counted and reported once per interval, and
+dropped — the stream still has it.
 
 ## History endpoint
 
@@ -59,12 +62,16 @@ the table is logged as a warning and dropped; the stream still has it.
 
 - **Scope**: a caller sees only records whose stored organization is a branch
   they may read, judged by the authorization plugins exactly as the trash
-  listing is. A record of a move is shown to a caller who may read either end.
-  With no authorization plugin loaded, every record is returned.
+  listing is, pushed into the query so no cross-tenant row is read. A global
+  administrator also sees records that carry no organization. The endpoint
+  **fails closed**: without an authorization plugin that scopes searches it
+  refuses with **503** rather than disclose every tenant's records.
 - **Paging**: `limit` (default 100, max 1000) and an opaque `cursor`. When a
   response carries a `cursor`, pass it back to read the next page.
 - **Filters**: `entryUuid`, `dn`, `actor`, `org`, `operation`
-  (`created`/`changed`/`moved`/`deleted`), and the `from`/`to` date range.
+  (`created`/`changed`/`moved`/`deleted`/`restored`/`purged`), and the
+  `from`/`to` date range. An unparseable date or a non-numeric cursor is
+  rejected with **400**.
 
 ## Record model
 
@@ -76,14 +83,25 @@ and the attribute deltas.
   the DN changes.
 - **Organization at write time** is read off the entry: its organization link
   attribute when it carries one, else the enclosing organization branch of its
-  DN. A move records both ends (`org` before, `orgTo` after) when they differ;
-  the scope resolves on the stored organization, because a deleted entry no
-  longer has a place of its own.
-- **Operation** is `created` (no before), `deleted` (no after), `moved` (the
-  DN changed), or `changed`.
+  DN. A plain move records both ends (`org` before, `orgTo` after) when they
+  differ; the scope resolves on the stored organization, because a deleted
+  entry no longer has a place of its own.
+- **type** (`account`, `group` or `organization`) is read from the entry's
+  object class, by the same rule the trash uses, so the two never disagree.
+- **Operation** states what the write was, so a console needs no knowledge of
+  where the trash is: `created` (no before), `changed`, `moved` (a plain
+  modifyDN), `deleted` (a delete, including the move into the trash),
+  `restored` (a move back out of the trash), or `purged` (the permanent
+  removal of a trashed entry). A delete, restore and purge are **re-keyed onto
+  the original DN** and scoped by the entry's real organization, not the trash
+  branch, so `?dn=` finds the whole life of an entry. A restore's follow-up
+  writes — references reapplied on other entries — carry the restore's
+  `requestId`, so a console can group them.
 - **Attribute deltas** are recorded as the values **added** and **removed**,
   never the whole before and after lists: adding one member to a large group
-  stores one value, not the group.
+  stores one value, not the group. A delta beyond a bounded count is
+  summarised — a sample plus `addedCount`/`removedCount` and `truncated` —
+  rather than listed in full.
 
 ### Redaction
 
@@ -102,6 +120,6 @@ collects it.
 ## Actor attribution
 
 A trash **restore** and **purge** act on the directory as the server, but the
-record names the administrator who asked for them, so a permanent deletion is
-attributed. Scheduled lifecycle actions have no actor by design — the console
-labels them automatic.
+record names the administrator who asked for them, so a `restored` and a
+`purged` are attributed. Scheduled lifecycle actions have no actor by design —
+the console labels them automatic.
