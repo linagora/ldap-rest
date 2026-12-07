@@ -70,6 +70,20 @@ filters searches (one registering an `ldapsearchfilter` hook); with none it
 answers `503` rather than read unscoped. It is only as scoped to the caller as
 that plugin is configured to be.
 
+### Trashed entries are filed by original parent
+
+**Who is affected:** deployments loading `core/ldap/trash`.
+
+A deleted entry now lands one level deeper, under a container the trash
+creates for its original parent: `uid=jdoe,ou=<32 hex digits>,ou=trash,…`
+instead of `uid=jdoe,ou=trash,…`. Entries already in the trash stay where they
+are and are still restored and purged.
+
+- A script or tool reading the trash with a one-level search must search its
+  subtree.
+- The account ldap-rest binds with must be allowed to create entries anywhere
+  under `--trash-base`, not only directly beneath it.
+
 ## From 2.9.0
 
 ### LemonLDAP::NG location keys are written decoded

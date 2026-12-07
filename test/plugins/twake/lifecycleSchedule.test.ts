@@ -24,6 +24,7 @@ import LdapFlatGeneric from '../../../src/plugins/ldap/flatGeneric';
 import LdapGroups from '../../../src/plugins/ldap/groups';
 import LdapOrganizations from '../../../src/plugins/ldap/organizations';
 import TrashPlugin from '../../../src/plugins/ldap/trash';
+import { trashContainerOf, trashDnFor } from '../../../src/lib/trashSlot';
 import TwakeLifecycleSchedule from '../../../src/plugins/twake/lifecycleSchedule';
 import { skipIfMissingEnvVars } from '../../helpers/env';
 
@@ -232,8 +233,11 @@ describe('TwakeLifecycleSchedule', function () {
       await server.ldap.delete(dn(uid)).catch(() => undefined);
     for (const uid of accounts)
       await server.ldap
-        .delete(`uid=${uid},${trashBase}`)
+        .delete(trashDnFor(dn(uid), trashBase))
         .catch(() => undefined);
+    await server.ldap
+      .delete(trashContainerOf(dn(DELETE_DUE), trashBase))
+      .catch(() => undefined);
     for (const org of [orgA, orgB])
       await server.ldap.delete(org).catch(() => undefined);
     await server.ldap.delete(trashBase).catch(() => undefined);
@@ -345,7 +349,9 @@ describe('TwakeLifecycleSchedule', function () {
 
     it('deletes an account whose deletion date has passed, into the trash', async () => {
       expect(await exists(dn(DELETE_DUE))).to.equal(false);
-      expect(await exists(`uid=${DELETE_DUE},${trashBase}`)).to.equal(true);
+      expect(await exists(trashDnFor(dn(DELETE_DUE), trashBase))).to.equal(
+        true
+      );
     });
 
     it('leaves an account whose deletion date is in the future', async () => {
@@ -368,7 +374,7 @@ describe('TwakeLifecycleSchedule', function () {
 
     it('leaves no deletion date on the trashed copy', async () => {
       expect(
-        await attrOf(`uid=${DELETE_DUE},${trashBase}`, 'twakeDeletionDate')
+        await attrOf(trashDnFor(dn(DELETE_DUE), trashBase), 'twakeDeletionDate')
       ).to.equal(undefined);
     });
 

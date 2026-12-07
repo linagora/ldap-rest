@@ -38,7 +38,7 @@ When a delete operation occurs:
 
 1. **Check if DN is watched**: Plugin checks if the DN is in a configured watched branch
 2. **Ensure trash exists**: Creates trash branch if needed (when `auto-create` is enabled)
-3. **Remove old trash entry**: If an entry with the same RDN exists in trash, it's deleted first
+3. **Remove old trash entry**: If the trash already holds an earlier deletion of the same DN, it's deleted first
 4. **Capture the links**: Before the move, the entry's references are recorded for a later restore (see [Restoring the links](#listing-restoring-and-purging))
 5. **Atomic move**: Uses LDAP `modifyDN` to move the entry to trash
 6. **Add metadata**: Adds deletion timestamp and original DN as `description` attribute
@@ -48,12 +48,19 @@ Entries are purged once past their retention; see [Retention](#listing-restoring
 
 ### DN Transformation
 
-Original DN is transformed to trash DN by replacing the parent branch:
+The entry keeps its RDN and is filed under a container named after its
+original parent: `ou=` and 32 hexadecimal digits, a digest of the normalized
+parent DN. The container is created on the first delete from that parent.
 
 ```
 Before: uid=john,ou=users,dc=example,dc=com
-After:  uid=john,ou=trash,dc=example,dc=com
+After:  uid=john,ou=4b0e…(32 digits),ou=trash,dc=example,dc=com
 ```
+
+Two entries sharing an RDN in different branches (two organizations' `cn=team`)
+land in different containers, so neither deletion destroys the other. Entries
+filed directly under the trash base by earlier versions are still listed,
+restored and purged.
 
 ## Listing, restoring and purging
 
@@ -66,7 +73,9 @@ After:  uid=john,ou=trash,dc=example,dc=com
 | `POST /api/v1/trash/:id/restore` | Move an entry back to its organization     |
 | `DELETE /api/v1/trash/:id`       | Purge an entry now                         |
 
-`:id` is the trashed entry's RDN (e.g. `uid=john`). `GET /api/v1/trash`
+`:id` is the `id` the listing gives: the entry's DN within the trash, e.g.
+`uid=john,ou=4b0e…` (`uid=john` for an entry filed flat). Anything else is
+refused with a 400. `GET /api/v1/trash`
 accepts `?organization=<dn>` to keep only entries deleted from one
 organization, and `?limit=<n>`. `POST …/restore` accepts
 `{ "organization": "<dn>" }` to attach the entry to another organization when
@@ -120,9 +129,9 @@ seconds (`0` disables it, leaving only the explicit `DELETE`); it reads the
 deletion time from the entry's metadata, so it needs `--trash-add-metadata`
 on (the default).
 
-**One slot per name.** The trash keeps one entry per RDN: deleting a second
-`uid=jdoe` replaces the first one already in the trash, which can then no
-longer be restored. Deletions of entries sharing an RDN are not all kept.
+**One slot per DN.** The trash keeps the last deletion of each DN: deleting
+`uid=jdoe,ou=users,…` again replaces the copy already in the trash, which can
+then no longer be restored. Deletions of different DNs are all kept.
 
 ## Usage Examples
 
@@ -271,7 +280,7 @@ This plugin uses the `ldapdeleterequest` hook to intercept delete operations bef
 ## Limitations
 
 - Only works with flat entries (RDN is preserved, parent DN is changed)
-- Entries with the same RDN will overwrite previous trash entries
+- Deleting the same DN again overwrites its previous trash entry
 - Tree structures (entries with children) must be deleted leaf-first
 - Does not track history (only keeps the latest deleted version)
 - An entry moved to the trash leaves the links declared

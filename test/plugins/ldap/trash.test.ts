@@ -2,6 +2,7 @@ import { expect } from 'chai';
 
 import { DM } from '../../../src/bin';
 import TrashPlugin from '../../../src/plugins/ldap/trash';
+import { trashDnFor } from '../../../src/lib/trashSlot';
 
 describe('Trash Plugin', function () {
   let server: DM;
@@ -11,7 +12,7 @@ describe('Trash Plugin', function () {
   const userDn = `uid=${testUser},${process.env.DM_LDAP_BASE}`;
   const trashBase =
     process.env.DM_TRASH_BASE || `ou=trash,${process.env.DM_LDAP_BASE}`;
-  const trashDn = `uid=${testUser},${trashBase}`;
+  const trashDn = trashDnFor(userDn, trashBase);
 
   before(async function () {
     this.timeout(10000);

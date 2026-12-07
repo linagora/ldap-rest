@@ -33,6 +33,11 @@ import type AuditStore from '../../../src/plugins/ldap/auditStore';
 import type { AuditScope } from '../../../src/plugins/ldap/auditStore';
 import { AuthzRefusedError } from '../../../src/lib/errors';
 import { isDnInBranch } from '../../../src/lib/utils';
+import {
+  trashContainerOf,
+  trashDnFor,
+  trashSlotId,
+} from '../../../src/lib/trashSlot';
 import { skipIfMissingEnvVars } from '../../helpers/env';
 
 class TestAuthPlugin extends AuthBase {
@@ -605,7 +610,7 @@ describe('LdapAudit', function () {
     it('records a restore as a first-class event, attributed to the caller', async () => {
       const dn = `uid=aud.restore,${orgA}`;
       await server.ldap.system
-        .delete(`uid=aud.restore,${trashBase}`)
+        .delete(trashDnFor(dn, trashBase))
         .catch(() => undefined);
       await server.ldap.add(dn, {
         objectClass: ['top', 'twakeAccount', 'twakeWhitePages'],
@@ -618,7 +623,9 @@ describe('LdapAudit', function () {
       // Trash it as the server, then restore it as the administrator.
       await server.ldap.system.delete(dn);
       const res = await request
-        .post('/api/v1/trash/uid=aud.restore/restore')
+        .post(
+          `/api/v1/trash/${trashSlotId(trashDnFor(dn, trashBase), trashBase)}/restore`
+        )
         .set(as(ADMIN_A))
         .send({});
       expect(res.status, JSON.stringify(res.body)).to.equal(200);
@@ -645,7 +652,9 @@ describe('LdapAudit', function () {
       const uuid = await uuidOf(dn);
       await server.ldap.system.delete(dn);
       const res = await request
-        .delete('/api/v1/trash/uid=aud.purge')
+        .delete(
+          `/api/v1/trash/${trashSlotId(trashDnFor(dn, trashBase), trashBase)}`
+        )
         .set(as(ADMIN_A));
       expect(res.status, JSON.stringify(res.body)).to.equal(200);
       const rec = await recordFor(uuid, 'purged');
@@ -653,14 +662,14 @@ describe('LdapAudit', function () {
       expect(rec!.actor).to.equal(ADMIN_A);
       // Kept on the trash DN; the `deleted` record of the same entryUUID names
       // the original one.
-      expect(rec!.dn).to.equal(`uid=aud.purge,${trashBase}`);
+      expect(rec!.dn).to.equal(trashDnFor(dn, trashBase));
     });
 
     it('records a trashed group as "deleted" on the original DN, typed group', async () => {
       const dn = `cn=aud.grp,${orgA}`;
       await server.ldap.system.delete(dn).catch(() => undefined);
       await server.ldap.system
-        .delete(`cn=aud.grp,${trashBase}`)
+        .delete(trashDnFor(dn, trashBase))
         .catch(() => undefined);
       await server.ldap.add(dn, {
         objectClass: ['top', 'groupOfNames'],
@@ -668,6 +677,9 @@ describe('LdapAudit', function () {
         member: [`uid=${ADMIN_A},${orgA}`],
       });
       const uuid = await uuidOf(dn);
+      // Emptied by the tests above, so this delete creates it again
+      const container = trashContainerOf(dn, trashBase);
+      await server.ldap.system.delete(container).catch(() => undefined);
       // Delete as the administrator, so the move into the trash is attributed.
       const req = { user: ADMIN_A } as unknown as import('express').Request;
       await server.ldap.delete(dn, req);
@@ -675,12 +687,20 @@ describe('LdapAudit', function () {
       expect(rec, 'a trashed group is recorded as "deleted"').to.not.equal(
         undefined
       );
+      expect(
+        await store.page(
+          { entryUuid: await uuidOf(container) },
+          everything(),
+          1
+        ),
+        'the trash container is bookkeeping, not History'
+      ).to.deep.equal([]);
       expect(rec!.dn).to.equal(dn);
       expect(rec!.type).to.equal('group');
       expect(rec!.org).to.equal(orgA);
       expect(rec!.actor).to.equal(ADMIN_A);
       await server.ldap.system
-        .delete(`cn=aud.grp,${trashBase}`)
+        .delete(trashDnFor(dn, trashBase))
         .catch(() => undefined);
     });
   });

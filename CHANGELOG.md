@@ -50,6 +50,15 @@
   console can tell which deletes can be undone. See [trash](docs/usage/plugins/ldap/trash.md#listing-restoring-and-purging)
   (#865).
 
+### Changed
+
+- `core/ldap/trash`: a deleted entry is filed under a container named after
+  its original parent, `<rdn>,ou=<digest>,<trash base>`, and keeps the last
+  deletion of each DN. A delete no longer destroys a trashed entry of the same
+  RDN from another branch, such as another organization's `cn=team`. See the
+  [upgrade note](docs/usage/upgrading.md#trashed-entries-are-filed-by-original-parent)
+  (#882).
+
 ### Security
 
 - Password redaction now also matches a credential attribute named by its

@@ -19,11 +19,18 @@ import { BadRequestError } from '../../lib/errors.js';
 import { changeContext } from '../../lib/changeContext.js';
 import {
   escapeLdapFilter,
+  getRdn,
   isDnInBranch,
   normalizeDn,
   parseDirectoryDate,
   parseDn,
 } from '../../lib/utils.js';
+import { extractLdapCode } from '../../lib/ldapCodes.js';
+import {
+  trashContainerOf,
+  trashDnFor,
+  trashSlotId,
+} from '../../lib/trashSlot.js';
 import type Store from '../../lib/storage/store.js';
 import {
   TRASH_SNAPSHOT_NAMESPACE,
@@ -143,20 +150,26 @@ class TrashPlugin extends DmPlugin {
   }
 
   /**
-   * Extract RDN from DN (e.g., "uid=john" from "uid=john,ou=users,dc=example,dc=com")
+   * Create the container an entry at `dn` is filed under, unless a delete
+   * from the same branch already did. Bookkeeping: not a change to History.
    */
-  private extractRDN(dn: string): string {
-    const parts = dn.split(',');
-    return parts[0];
-  }
-
-  /**
-   * Build trash DN from original DN
-   * uid=john,ou=users,dc=example,dc=com -> uid=john,ou=trash,dc=example,dc=com
-   */
-  private buildTrashDN(dn: string): string {
-    const rdn = this.extractRDN(dn);
-    return `${rdn},${this.trashBase}`;
+  private async ensureContainer(dn: string, req?: Request): Promise<void> {
+    const container = trashContainerOf(dn, this.trashBase);
+    try {
+      // As the server: the trash is the server's, whoever's delete needs it
+      await this.server.ldap.system.add(
+        container,
+        {
+          objectClass: ['top', 'organizationalUnit'],
+          ou: getRdn(container).slice('ou='.length),
+        },
+        undefined,
+        { context: { ...changeContext(req), bookkeeping: true } }
+      );
+    } catch (error) {
+      // 68 entryAlreadyExists
+      if (extractLdapCode(error) !== 68) throw error;
+    }
   }
 
   /**
@@ -188,8 +201,7 @@ class TrashPlugin extends DmPlugin {
     }
 
     try {
-      const rdn = this.extractRDN(this.trashBase);
-      const ouName = rdn.split('=')[1];
+      const ouName = getRdn(this.trashBase).split('=')[1];
 
       // As the server: the trash branch is the server's, whoever's delete needs it
       await this.server.ldap.system.add(this.trashBase, {
@@ -459,7 +471,7 @@ class TrashPlugin extends DmPlugin {
     try {
       // As the server: the trash is the server's, and nobody's branch
       result = (await this.server.ldap.system.search(
-        { paged: false, scope: 'one', attributes: ['description'] },
+        { paged: false, scope: 'sub', attributes: ['description'] },
         this.trashBase
       )) as SearchResult;
     } catch (error) {
@@ -470,6 +482,7 @@ class TrashPlugin extends DmPlugin {
     }
     const store = this.snapshotStore();
     for (const entry of result.searchEntries ?? []) {
+      if (trashSlotId(String(entry.dn), this.trashBase) === undefined) continue;
       const deletedAt = this.deletedAtOf(entry);
       // An entry whose age cannot be read is left alone rather than purged
       if (deletedAt === undefined || deletedAt.getTime() > cutoff) continue;
@@ -514,8 +527,8 @@ class TrashPlugin extends DmPlugin {
         // Ensure trash branch exists
         await this.ensureTrashExists();
 
-        // Build trash DN
-        const trashDn = this.buildTrashDN(currentDn);
+        const trashDn = trashDnFor(currentDn, this.trashBase);
+        await this.ensureContainer(currentDn, req);
 
         // Remove old trash entry if exists (overwrite)
         await this.removeOldTrashEntry(trashDn, req);

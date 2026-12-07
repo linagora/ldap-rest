@@ -10,6 +10,8 @@ import LdapGroups from '../../../src/plugins/ldap/groups';
 import Storage from '../../../src/plugins/storage';
 import TrashPlugin from '../../../src/plugins/ldap/trash';
 import TrashApi from '../../../src/plugins/ldap/trashApi';
+import { trashDnFor, trashSlotId } from '../../../src/lib/trashSlot';
+import { encodeTrashMetadata } from '../../../src/lib/trashSnapshot';
 
 describe('Trash API (list, restore, purge)', function () {
   let server: DM;
@@ -22,7 +24,8 @@ describe('Trash API (list, restore, purge)', function () {
   const trashBase = `ou=trash,${base}`;
   const uid = `trashapi${Date.now()}`;
   const userDn = `uid=${uid},ou=users,${base}`;
-  const trashDn = `uid=${uid},${trashBase}`;
+  const trashDn = trashDnFor(userDn, trashBase);
+  const trashId = trashSlotId(trashDn, trashBase)!;
   const groupCn = `trashapigrp${Date.now()}`;
   const groupDn = `cn=${groupCn},${groupBase}`;
 
@@ -108,7 +111,7 @@ describe('Trash API (list, restore, purge)', function () {
     expect(res.status).to.equal(200);
     const found = (
       res.body.entries as { id: string; originalDn: string }[]
-    ).find(entry => entry.id === `uid=${uid}`);
+    ).find(entry => entry.id === trashId);
     expect(found, 'the trashed entry is listed').to.exist;
     expect(found!.originalDn).to.equal(userDn);
   });
@@ -117,7 +120,7 @@ describe('Trash API (list, restore, purge)', function () {
     await createUser();
     await server.ldap.delete(userDn);
 
-    const res = await request.post(`/api/v1/trash/uid=${uid}/restore`);
+    const res = await request.post(`/api/v1/trash/${trashId}/restore`);
     expect(res.status).to.equal(200);
     expect(res.body).to.have.property('restored', userDn);
 
@@ -150,7 +153,7 @@ describe('Trash API (list, restore, purge)', function () {
     const members = ([] as string[]).concat(stripped.searchEntries[0].member);
     expect(members).to.not.include(userDn);
 
-    const res = await request.post(`/api/v1/trash/uid=${uid}/restore`);
+    const res = await request.post(`/api/v1/trash/${trashId}/restore`);
     expect(res.status).to.equal(200);
 
     const after = await server.ldap.search(
@@ -166,7 +169,7 @@ describe('Trash API (list, restore, purge)', function () {
     await createUser();
     await server.ldap.delete(userDn);
 
-    const res = await request.delete(`/api/v1/trash/uid=${uid}`);
+    const res = await request.delete(`/api/v1/trash/${trashId}`);
     expect(res.status).to.equal(200);
     expect(res.body).to.have.property('purged', trashDn);
 
@@ -175,6 +178,95 @@ describe('Trash API (list, restore, purge)', function () {
       .then(() => true)
       .catch(() => false);
     expect(gone, 'the entry left the trash').to.equal(false);
+  });
+
+  it('keeps apart, and restores each to its place, entries sharing an RDN', async () => {
+    const sub = `ou=${uid}sub,ou=users,${base}`;
+    const twins = [`uid=${uid}twin,ou=users,${base}`, `uid=${uid}twin,${sub}`];
+    await server.ldap.add(sub, {
+      objectClass: ['top', 'organizationalUnit'],
+      ou: `${uid}sub`,
+    });
+    try {
+      for (const [i, dn] of twins.entries())
+        await server.ldap.add(dn, {
+          objectClass: ['inetOrgPerson', 'organizationalPerson', 'person'],
+          cn: 'Twin',
+          sn: 'Twin',
+          uid: `${uid}twin`,
+          mail: `${uid}twin${i}@test.org`,
+        });
+      for (const dn of twins) await server.ldap.delete(dn);
+
+      const listed = (
+        (await request.get('/api/v1/trash')).body.entries as {
+          id: string;
+          originalDn: string;
+        }[]
+      ).filter(entry => twins.includes(entry.originalDn));
+      expect(listed, 'both copies are kept').to.have.lengthOf(2);
+      expect(listed[0].id).to.not.equal(listed[1].id);
+
+      for (const entry of listed) {
+        const res = await request.post(`/api/v1/trash/${entry.id}/restore`);
+        expect(res.status).to.equal(200);
+        expect(res.body).to.have.property('restored', entry.originalDn);
+      }
+    } finally {
+      for (const dn of twins) {
+        await server.ldap.system.delete(dn).catch(() => undefined);
+        await server.ldap.system
+          .delete(trashDnFor(dn, trashBase))
+          .catch(() => undefined);
+      }
+      await server.ldap.system.delete(sub).catch(() => undefined);
+    }
+  });
+
+  it('still serves an entry filed directly under the trash base', async () => {
+    const flat = `uid=${uid},${trashBase}`;
+    await server.ldap.system.add(flat, {
+      objectClass: ['inetOrgPerson', 'organizationalPerson', 'person'],
+      cn: 'Flat',
+      sn: 'Flat',
+      uid,
+      description: encodeTrashMetadata(userDn, new Date()),
+    });
+    try {
+      const listed = (
+        (await request.get('/api/v1/trash')).body.entries as {
+          id: string;
+          originalDn: string;
+        }[]
+      ).find(entry => entry.originalDn === userDn);
+      expect(listed?.id).to.equal(`uid=${uid}`);
+      const res = await request.post(`/api/v1/trash/uid=${uid}/restore`);
+      expect(res.status).to.equal(200);
+      expect(res.body).to.have.property('restored', userDn);
+    } finally {
+      await server.ldap.system.delete(flat).catch(() => undefined);
+    }
+  });
+
+  it('refuses an id naming anything but an entry of the trash', async () => {
+    const res = await request.delete(`/api/v1/trash/uid=${uid},ou=users`);
+    expect(res.status).to.equal(400);
+  });
+
+  it('purges, past its retention, an entry filed under its container', async () => {
+    await createUser();
+    await server.ldap.delete(userDn);
+    await server.ldap.system.modify(trashDn, {
+      replace: {
+        description: encodeTrashMetadata(userDn, new Date('2000-01-01')),
+      },
+    });
+    await (server.loadedPlugins.trash as TrashPlugin).purgeExpired();
+    const left = await server.ldap
+      .search({ paged: false }, trashDn)
+      .then(() => true)
+      .catch(() => false);
+    expect(left, 'the expired entry is purged').to.equal(false);
   });
 
   it('answers 404 for an unknown trashed entry', async () => {
@@ -190,7 +282,7 @@ describe('Trash API (list, restore, purge)', function () {
     // Recreate an entry at the original DN behind the trash's back
     await createUser();
 
-    const res = await request.post(`/api/v1/trash/uid=${uid}/restore`);
+    const res = await request.post(`/api/v1/trash/${trashId}/restore`);
     expect(res.status).to.equal(409);
     expect(res.body).to.include({
       code: 'unique',
@@ -210,7 +302,7 @@ describe('Trash API (list, restore, purge)', function () {
     });
     await server.ldap.delete(userDn);
 
-    const res = await request.post(`/api/v1/trash/uid=${uid}/restore`);
+    const res = await request.post(`/api/v1/trash/${trashId}/restore`);
     expect(res.status).to.equal(200);
     const back = await server.ldap.search(
       { paged: false, scope: 'base', attributes: ['description'] },
@@ -242,7 +334,7 @@ describe('Trash API (list, restore, purge)', function () {
         mail?: string;
         deletedAt?: string;
       }[]
-    ).find(entry => entry.id === `uid=${uid}`);
+    ).find(entry => entry.id === trashId);
     expect(found, 'the trashed entry is listed').to.exist;
     expect(found!.kind).to.equal('account');
     expect(found!.displayName).to.equal('Jane Doe');

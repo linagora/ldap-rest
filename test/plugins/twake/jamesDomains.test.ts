@@ -7,6 +7,7 @@ import James from '../../../src/plugins/twake/james';
 import OnLdapChange from '../../../src/plugins/ldap/onChange';
 import LdapGroups from '../../../src/plugins/ldap/groups';
 import TrashPlugin from '../../../src/plugins/ldap/trash';
+import { trashContainerOf, trashDnFor } from '../../../src/lib/trashSlot';
 import { skipIfMissingEnvVars, LDAP_ENV_VARS } from '../../helpers/env';
 import { waitFor } from '../../helpers/waitFor';
 import { FetchRequest, pathOf } from '../../helpers/nock';
@@ -418,7 +419,7 @@ describe('James Plugin - mail domains in the trash', () => {
     branch = `ou=domains,ou=nomenclature,${base}`;
     trashBase = `ou=trash,${base}`;
     customs = `dc=trashcustoms,${branch}`;
-    trashed = `dc=trashcustoms,${trashBase}`;
+    trashed = trashDnFor(customs, trashBase);
     user = `uid=jamestrashuser,${base}`;
 
     nock.disableNetConnect();
@@ -466,7 +467,12 @@ describe('James Plugin - mail domains in the trash', () => {
       // The branch is watched: deleting it moves it to the trash
       for (const dn of [...created].reverse())
         await dm.ldap.delete(dn).catch(() => undefined);
-      for (const dn of [`ou=domains,${trashBase}`, trashed])
+      for (const dn of [
+        trashDnFor(branch, trashBase),
+        trashed,
+        trashContainerOf(branch, trashBase),
+        trashContainerOf(customs, trashBase),
+      ])
         await dm.ldap.delete(dn).catch(() => undefined);
       if (trashCreated) await dm.ldap.delete(trashBase).catch(() => undefined);
     }
