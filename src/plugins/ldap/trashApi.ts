@@ -300,8 +300,15 @@ export default class TrashApi extends DmPlugin {
     return linkAttr ? organizationLink(entry[linkAttr]) : undefined;
   }
 
-  /** 'group' when the entry carries a group object class, else 'account'. */
-  private kindOf(entry: AttributesList): string {
+  /**
+   * 'group' when the entry was deleted from the group base, else 'account'.
+   * The branch cannot misfire the way an object-class guess can; without a
+   * group base configured, fall back to a group object class.
+   */
+  private kindOf(entry: AttributesList, originalDn: string): string {
+    const groupBase = this.config.ldap_group_base;
+    if (groupBase)
+      return isDnInBranch(originalDn, groupBase) ? 'group' : 'account';
     const classes = ([] as unknown[])
       .concat(entry.objectClass ?? [])
       .map(name => String(name).toLowerCase());
@@ -372,7 +379,7 @@ export default class TrashApi extends DmPlugin {
         view = {
           id: this.idOf(trashDn),
           originalDn: metadata.originalDn,
-          kind: this.kindOf(entry),
+          kind: this.kindOf(entry, metadata.originalDn),
           deletedAt: metadata.deletedAt,
           ...(this.displayNameOf(entry)
             ? { displayName: this.displayNameOf(entry) }
@@ -441,7 +448,7 @@ export default class TrashApi extends DmPlugin {
         req
       );
 
-    await this.assertFree(originalDn, entry, req);
+    await this.assertFree(originalDn, entry);
 
     const snapshot = await this.snapshotOf(trashDn);
 
@@ -559,8 +566,7 @@ export default class TrashApi extends DmPlugin {
    */
   private async assertFree(
     originalDn: string,
-    entry: AttributesList,
-    req: Request
+    entry: AttributesList
   ): Promise<void> {
     try {
       const existing = (await this.server.ldap.system.search(
@@ -591,13 +597,15 @@ export default class TrashApi extends DmPlugin {
     const values = (Array.isArray(mails) ? mails : [mails]).map(String);
     for (const mail of values) {
       if (!mail) continue;
-      // As the caller, not the server: a clash is only enforced on an entry
-      // the caller may see, so the answer never reveals a mail held in an
-      // organization outside the caller's scope (an existence oracle). A
-      // refused or failed search leaves nothing for the caller to clash with.
+      // As the server, across the whole base: a mail held anywhere, even in an
+      // organization the caller cannot see, would become a duplicate once the
+      // restore moves the entry back (the move enforces no uniqueness), and a
+      // duplicate mail breaks routing. This is not an oracle: the clash is
+      // reported without naming where the mail is held, and creating an account
+      // with that mail already tells the caller it is taken.
       let holders: { dn: unknown }[];
       try {
-        const found = (await this.server.ldap.forRequest(req).search(
+        const found = (await this.server.ldap.system.search(
           {
             paged: false,
             scope: 'sub',

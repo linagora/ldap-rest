@@ -201,6 +201,38 @@ describe('Trash API scope (by organization)', function () {
     expect(purge.status).to.equal(404);
   });
 
+  it('refuses a restore that would duplicate a mail held outside the caller scope', async () => {
+    // A live entry in organization B (which admin A cannot see) holds the mail
+    // that trashed IN_A carries. The restore moves as the server and enforces
+    // no uniqueness, so the clash must be caught here, server-wide, or the
+    // directory ends with two accounts on one mail.
+    const clash = `${tag}.clash`;
+    const clashDn = `uid=${clash},${userBranch}`;
+    await server.ldap.add(clashDn, {
+      objectClass: ['top', 'twakeAccount', 'twakeWhitePages'],
+      uid: clash,
+      cn: clash,
+      sn: 'Clash',
+      givenName: 'Test',
+      displayName: 'Clash',
+      mail: `${IN_A}@example.com`,
+      twakeDepartmentLink: orgB,
+      twakeDepartmentPath: tag,
+    });
+    try {
+      const res = await request
+        .post(`/api/v1/trash/uid=${IN_A}/restore`)
+        .set(as(ADMIN_A));
+      expect(res.status).to.equal(409);
+      expect(res.body).to.include({ code: 'unique', attribute: 'mail' });
+      // Still in the trash: the restore did not move it
+      const still = await request.get('/api/v1/trash').set(as(ADMIN_A));
+      expect(ids(still)).to.include(`uid=${IN_A}`);
+    } finally {
+      await server.ldap.delete(clashDn).catch(() => undefined);
+    }
+  });
+
   it('refuses, before moving, a restore into an organization the caller does not manage', async () => {
     const res = await request
       .post(`/api/v1/trash/uid=${IN_B}/restore`)
