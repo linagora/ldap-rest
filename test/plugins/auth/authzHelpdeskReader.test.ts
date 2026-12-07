@@ -437,6 +437,48 @@ describe('AuthzLinid1 helpdesk and reader roles', function () {
       await unlock(IN_A).catch((err: unknown) => (error = err));
       expect(error, 'unlock refused').to.equal(undefined);
     });
+
+    // OpenLDAP refuses a multi-valued pwdAccountLockedTime and an unreadable
+    // lock cannot be staged in the directory, so these stub the stored-lock
+    // read to exercise the two fail-closed guards directly.
+    type LockStub = {
+      storedLock(dn: string, attribute: string): Promise<string[]>;
+    };
+    const withStoredLock = async (
+      impl: () => Promise<string[]>,
+      body: () => Promise<void>
+    ): Promise<void> => {
+      const stubbed = authz as unknown as LockStub;
+      const original = stubbed.storedLock.bind(authz);
+      stubbed.storedLock = impl;
+      try {
+        await body();
+      } finally {
+        stubbed.storedLock = original;
+      }
+    };
+
+    it('refuses lifting the administrative lock held beside another value', async () => {
+      await withStoredLock(
+        () => Promise.resolve(['20260102030405Z', '000001010000Z']),
+        async () => {
+          let error: unknown;
+          await unlock(IN_A).catch((err: unknown) => (error = err));
+          expect(isAuthzRefusal(error)).to.equal(true);
+        }
+      );
+    });
+
+    it('refuses a lock change when the stored lock cannot be read', async () => {
+      await withStoredLock(
+        () => Promise.reject(new Error('read failed')),
+        async () => {
+          let error: unknown;
+          await unlock(IN_A).catch((err: unknown) => (error = err));
+          expect(isAuthzRefusal(error)).to.equal(true);
+        }
+      );
+    });
   });
 
   describe('tenant isolation and the existence oracle', () => {

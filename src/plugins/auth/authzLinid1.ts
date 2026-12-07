@@ -1017,12 +1017,23 @@ export default class AuthzLinid1 extends AuthzBase {
       ) || deletes.some(name => classify(name) === 'lock');
     // Read the stored lock only when a lock change is present: a helpdesk may
     // not set over or lift the administrative lock, only a failed-sign-in one.
-    const lockHeld =
-      touchesLock && spec.lock
-        ? await this.storedLock(dn, spec.lock)
-        : undefined;
+    // A read that fails leaves the lock unknown; the guard then fails closed.
+    let lockValues: string[] = [];
+    let lockUnreadable = false;
+    if (touchesLock && spec.lock) {
+      try {
+        lockValues = await this.storedLock(dn, spec.lock);
+      } catch {
+        lockUnreadable = true;
+      }
+    }
     const guardLock = (): void => {
-      if (spec.adminLockValue && lockHeld === spec.adminLockValue)
+      if (!spec.adminLockValue) return;
+      // Fail closed: an unread lock is treated as the administrative lock.
+      if (lockUnreadable) refuse('change a lock that could not be read');
+      // Any stored value, not only the first: an administrative lock held
+      // beside another value is still administrative.
+      if (lockValues.some(value => value === spec.adminLockValue))
         refuse('change the administrative lock');
     };
 
@@ -1047,28 +1058,37 @@ export default class AuthzLinid1 extends AuthzBase {
     // A delete removes an attribute: only the lock (an unlock) is a helpdesk
     // operation, and only when it is not the administrative lock; deleting a
     // password or a state is not.
-    for (const name of deletes)
+    for (const name of deletes) {
       if (classify(name) !== 'lock') refuse(`delete ${name}`);
       else guardLock();
+    }
   }
 
-  /** The lock value the account at `dn` currently holds, if any. */
-  private async storedLock(
-    dn: string,
-    attribute: string
-  ): Promise<string | undefined> {
+  /**
+   * Every lock value the account at `dn` holds. Throws when the entry cannot
+   * be read, so the caller can fail closed rather than treat an unread lock as
+   * absent — a lock cleared on a guess would reactivate the account.
+   */
+  private async storedLock(dn: string, attribute: string): Promise<string[]> {
     const result = (await this.server.ldap.system.search(
       { paged: false, scope: 'base', attributes: [attribute] },
       dn
     )) as SearchResult;
     const entry = result.searchEntries?.[0];
-    const key = Object.keys(entry ?? {}).find(
+    if (!entry) throw new Error(`lock of ${dn} could not be read`);
+    const key = Object.keys(entry).find(
       name => name.split(';')[0].toLowerCase() === attribute.toLowerCase()
     );
-    const value = key ? entry?.[key] : undefined;
-    const first = Array.isArray(value) ? value[0] : value;
-    if (first === undefined || first === null) return undefined;
-    return Buffer.isBuffer(first) ? first.toString() : String(first);
+    const value = key ? entry[key] : undefined;
+    const values =
+      value === undefined || value === null
+        ? []
+        : Array.isArray(value)
+          ? value
+          : [value];
+    return values.map(one =>
+      Buffer.isBuffer(one) ? one.toString() : String(one)
+    );
   }
 
   /**
