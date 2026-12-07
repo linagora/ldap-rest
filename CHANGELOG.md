@@ -4,6 +4,17 @@
 
 ### Added
 
+- `authzLinid1`: two per-organization roles beside the local administrator,
+  each off until its attribute is named. A **reader**
+  (`--authz-reader-attribute`) reads and exports a branch and writes nothing;
+  a **helpdesk** (`--authz-helpdesk-attribute`) reads the branch and may only
+  reset a password, lock or unlock, and switch an account between the enabled
+  and disabled state — every other write is refused. `GET /authz/scope`
+  reports each branch's role so a console can hide what it disallows. A reader
+  or helpdesk link never lowers the rights an administrator already holds on an
+  enclosing branch
+  ([details](docs/usage/plugins/auth/authz-linid1.md#helpdesk-and-reader-roles),
+  #866).
 - `twake/lifecycleSchedule`: a task disables an account on its disable date and
   removes it on its deletion date (to the trash when `ldap/trash` is loaded),
   clearing the date once it has acted. It is **off by default**; enable it with

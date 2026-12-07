@@ -190,6 +190,12 @@
     "env": "DM_AUTHZ_GROUP_ADMIN_ATTRIBUTE"
   },
   {
+    "cli": "--authz-helpdesk-attribute",
+    "type": "string",
+    "default": "",
+    "env": "DM_AUTHZ_HELPDESK_ATTRIBUTE"
+  },
+  {
     "cli": "--authz-identity",
     "type": "string",
     "default": "req.user",
@@ -231,6 +237,12 @@
     "default": [],
     "plural": "--authz-per-routes",
     "env": "DM_AUTHZ_PER_ROUTES"
+  },
+  {
+    "cli": "--authz-reader-attribute",
+    "type": "string",
+    "default": "",
+    "env": "DM_AUTHZ_READER_ATTRIBUTE"
   },
   {
     "cli": "--authz-scope-source",

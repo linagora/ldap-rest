@@ -658,7 +658,7 @@ export default abstract class AuthzBase extends DmPlugin {
    * @param dn the entry about to be written
    * @throws AuthzRefusedError when the caller does not hold one of them
    */
-  private async guardAdministratorAccount(
+  protected async guardAdministratorAccount(
     user: string,
     dn: string
   ): Promise<void> {
@@ -1027,6 +1027,189 @@ export default abstract class AuthzBase extends DmPlugin {
   }
 
   /**
+   * The write-authorization decision for a modify: the caller must hold
+   * `write` on the branch the entry stands in, and a move must satisfy the
+   * source and destination permissions. Throws {@link AuthzRefusedError} when
+   * the caller may not make the write.
+   *
+   * A role that grants a narrower write than this gate allows (a helpdesk, for
+   * one) substitutes its own authorization for this method, but still runs the
+   * entry-guards below ({@link guardAdministratorAccount},
+   * {@link refuseNamedWriteRule}, {@link guardModifyDomainLinks}).
+   */
+  protected async authorizeModifyWrite(
+    user: string,
+    dn: string,
+    judged: string,
+    changes: ModifyRequest,
+    req: DmRequest
+  ): Promise<void> {
+    // Check if this is a move operation (changing organization link)
+    const linkAttr = this.config.ldap_organization_link_attribute;
+    // Whatever case the write spells the attribute in, and whether it
+    // replaces the link or adds one to an entry that had none: either
+    // attaches the entry to the organization named
+    const newLinks = linkAttr
+      ? AuthzBase.organizationLinks(linkAttr, [
+          ...AuthzBase.valuesOf(changes.replace, linkAttr),
+          ...AuthzBase.valuesOf(changes.add, linkAttr),
+        ])
+      : [];
+    // An organization is judged by the branch it sits in, never claimed
+    // from transit: it carries no link, so the transit shortcut below would
+    // otherwise let any administrator relink it with write on the
+    // destination alone, then name themselves its administrator. A link set
+    // on an organization is an ordinary write, judged on its branch.
+    if (
+      linkAttr &&
+      newLinks.length > 0 &&
+      !(await this.isStoredOrganization(judged))
+    ) {
+      // For move operations, we need to check:
+      // 1. `delete` on the source (current location) — `write` when the
+      //    destination is a transit branch
+      // 2. `write` on the destination (new location)
+      //
+      // Judging by attachment, the transit branch changes both ends: an
+      // entry in transit is claimed with write on the destination alone,
+      // and one is put in transit with write on the organization it
+      // leaves — an administrator lets go only of what they manage.
+
+      // The source: the organization the entry is linked to, or its parent
+      // branch when that cannot be read.
+      //
+      // Only the search is inside the `try`, not the refusal below: a
+      // `catch` reaching the refusal would turn a read that failed into a
+      // judgement of the parent branch, letting a caller who can read the
+      // entry's parent but not the organization it is linked to move it out,
+      // unlogged.
+      let sourceBranch = this.extractBranchDn(judged);
+      // Whether the stored entry was read: one that could not be is not
+      // the same as one attached to nothing, and is not in transit.
+      let read = false;
+      let storedLink: string | undefined;
+      try {
+        // As the server: the judgement's own read: as the caller, it would be judged by itself
+        const currentEntry = (await this.server.ldap.system.search(
+          { paged: false, scope: 'base', attributes: [linkAttr] },
+          dn
+        )) as SearchResult;
+        const entry = currentEntry.searchEntries[0];
+        if (entry) {
+          read = true;
+          storedLink = organizationLink(entry[linkAttr]);
+          if (storedLink) sourceBranch = storedLink;
+        }
+      } catch {
+        // The entry could not be read: its parent branch stands in.
+      }
+
+      const destBranch = await this.storedDn(newLinks[0]);
+
+      const byAttachment = this.filtersAttachedEntries();
+      const fromTransit = byAttachment && read && this.inTransit(storedLink);
+      const toTransit = byAttachment && this.inTransit(destBranch);
+
+      if (!fromTransit) {
+        const needed = toTransit
+          ? 'write'
+          : this.sourcePermission(sourceBranch);
+        const sourcePermissions = await this.getUserPermissions(
+          user,
+          sourceBranch
+        );
+        if (!sourcePermissions[needed]) {
+          throw new AuthzRefusedError(
+            `User ${req.user} does not have ${needed} permission for source branch ${sourceBranch}`
+          );
+        }
+      }
+
+      if (!toTransit) {
+        const destPermissions = await this.getUserPermissions(user, destBranch);
+        if (!destPermissions.write) {
+          throw new AuthzRefusedError(
+            `User ${req.user} does not have write permission for destination branch ${destBranch}`
+          );
+        }
+      } else if (fromTransit) {
+        // From transit to transit asks nothing of either end, but it is
+        // still an administrator's gesture: every administrator sees the
+        // entries in transit, and nobody else does.
+        const branches = await this.getAuthorizedBranches(user);
+        if (branches.length === 0) {
+          throw new AuthzRefusedError(`User ${req.user} administers no branch`);
+        }
+      }
+      // What the write carries besides the link and its path, a password
+      // say, is a write on the entry where it stands: in its branch, or,
+      // judged by attachment, in the organization it leaves. Claimed from
+      // transit, it lands in the destination, already judged on write.
+      if (!fromTransit && !this.onlyRelinks(changes)) {
+        const branch = byAttachment
+          ? sourceBranch
+          : this.extractBranchDn(judged);
+        if (!(await this.getUserPermissions(user, branch)).write)
+          throw new AuthzRefusedError(
+            `User ${req.user} does not have write permission for branch ${branch}`
+          );
+      }
+    } else {
+      // Any other modification, and an organization's own link, are judged
+      // by write permission on the entry's current branch.
+      const branchToCheck = await this.effectiveBranch(judged);
+      const permissions = await this.getUserPermissions(user, branchToCheck);
+
+      if (!permissions.write) {
+        throw new AuthzRefusedError(
+          `User ${req.user} does not have write permission for branch ${branchToCheck}`
+        );
+      }
+    }
+  }
+
+  /**
+   * Refuse the write when a rule names the entry and denies `write` on it. An
+   * entry-guard: it runs whatever authorized the write.
+   */
+  protected async refuseNamedWriteRule(
+    user: string,
+    judged: string,
+    req: DmRequest
+  ): Promise<void> {
+    const named = await this.refusingRule(user, judged, ['write'], false);
+    if (named)
+      throw new AuthzRefusedError(
+        `User ${req.user} does not have write permission for branch ${named}`
+      );
+  }
+
+  /**
+   * Refuse a domain link the caller may not add. An entry-guard: it runs
+   * whatever authorized the write.
+   */
+  protected async guardModifyDomainLinks(
+    user: string,
+    dn: string,
+    changes: ModifyRequest,
+    req: DmRequest
+  ): Promise<void> {
+    const domainAttr = this.domainLinkAttribute();
+    if (!domainAttr) return;
+    await this.guardDomainLinks(
+      user,
+      req,
+      dn,
+      [
+        ...AuthzBase.valuesOf(changes.add, domainAttr),
+        ...AuthzBase.valuesOf(changes.replace, domainAttr),
+      ],
+      domainAttr,
+      false
+    );
+  }
+
+  /**
    * Common hooks for all authorization plugins
    */
   hooks: Hooks = {
@@ -1079,154 +1262,9 @@ export default abstract class AuthzBase extends DmPlugin {
       const judged = await this.storedDn(dn);
       await this.guardAdministratorAccount(user, judged);
 
-      // Check if this is a move operation (changing organization link)
-      const linkAttr = this.config.ldap_organization_link_attribute;
-      // Whatever case the write spells the attribute in, and whether it
-      // replaces the link or adds one to an entry that had none: either
-      // attaches the entry to the organization named
-      const newLinks = linkAttr
-        ? AuthzBase.organizationLinks(linkAttr, [
-            ...AuthzBase.valuesOf(changes.replace, linkAttr),
-            ...AuthzBase.valuesOf(changes.add, linkAttr),
-          ])
-        : [];
-      // An organization is judged by the branch it sits in, never claimed
-      // from transit: it carries no link, so the transit shortcut below would
-      // otherwise let any administrator relink it with write on the
-      // destination alone, then name themselves its administrator. A link set
-      // on an organization is an ordinary write, judged on its branch.
-      if (
-        linkAttr &&
-        newLinks.length > 0 &&
-        !(await this.isStoredOrganization(judged))
-      ) {
-        // For move operations, we need to check:
-        // 1. `delete` on the source (current location) — `write` when the
-        //    destination is a transit branch
-        // 2. `write` on the destination (new location)
-        //
-        // Judging by attachment, the transit branch changes both ends: an
-        // entry in transit is claimed with write on the destination alone,
-        // and one is put in transit with write on the organization it
-        // leaves — an administrator lets go only of what they manage.
-
-        // The source: the organization the entry is linked to, or its parent
-        // branch when that cannot be read.
-        //
-        // Only the search is inside the `try`, not the refusal below: a
-        // `catch` reaching the refusal would turn a read that failed into a
-        // judgement of the parent branch, letting a caller who can read the
-        // entry's parent but not the organization it is linked to move it out,
-        // unlogged.
-        let sourceBranch = this.extractBranchDn(judged);
-        // Whether the stored entry was read: one that could not be is not
-        // the same as one attached to nothing, and is not in transit.
-        let read = false;
-        let storedLink: string | undefined;
-        try {
-          // As the server: the judgement's own read: as the caller, it would be judged by itself
-          const currentEntry = (await this.server.ldap.system.search(
-            { paged: false, scope: 'base', attributes: [linkAttr] },
-            dn
-          )) as SearchResult;
-          const entry = currentEntry.searchEntries[0];
-          if (entry) {
-            read = true;
-            storedLink = organizationLink(entry[linkAttr]);
-            if (storedLink) sourceBranch = storedLink;
-          }
-        } catch {
-          // The entry could not be read: its parent branch stands in.
-        }
-
-        const destBranch = await this.storedDn(newLinks[0]);
-
-        const byAttachment = this.filtersAttachedEntries();
-        const fromTransit = byAttachment && read && this.inTransit(storedLink);
-        const toTransit = byAttachment && this.inTransit(destBranch);
-
-        if (!fromTransit) {
-          const needed = toTransit
-            ? 'write'
-            : this.sourcePermission(sourceBranch);
-          const sourcePermissions = await this.getUserPermissions(
-            user,
-            sourceBranch
-          );
-          if (!sourcePermissions[needed]) {
-            throw new AuthzRefusedError(
-              `User ${req!.user} does not have ${needed} permission for source branch ${sourceBranch}`
-            );
-          }
-        }
-
-        if (!toTransit) {
-          const destPermissions = await this.getUserPermissions(
-            user,
-            destBranch
-          );
-          if (!destPermissions.write) {
-            throw new AuthzRefusedError(
-              `User ${req!.user} does not have write permission for destination branch ${destBranch}`
-            );
-          }
-        } else if (fromTransit) {
-          // From transit to transit asks nothing of either end, but it is
-          // still an administrator's gesture: every administrator sees the
-          // entries in transit, and nobody else does.
-          const branches = await this.getAuthorizedBranches(user);
-          if (branches.length === 0) {
-            throw new AuthzRefusedError(
-              `User ${req!.user} administers no branch`
-            );
-          }
-        }
-        // What the write carries besides the link and its path, a password
-        // say, is a write on the entry where it stands: in its branch, or,
-        // judged by attachment, in the organization it leaves. Claimed from
-        // transit, it lands in the destination, already judged on write.
-        if (!fromTransit && !this.onlyRelinks(changes)) {
-          const branch = byAttachment
-            ? sourceBranch
-            : this.extractBranchDn(judged);
-          if (!(await this.getUserPermissions(user, branch)).write)
-            throw new AuthzRefusedError(
-              `User ${req!.user} does not have write permission for branch ${branch}`
-            );
-        }
-      } else {
-        // Any other modification, and an organization's own link, are judged
-        // by write permission on the entry's current branch.
-        const branchToCheck = await this.effectiveBranch(judged);
-        const permissions = await this.getUserPermissions(user, branchToCheck);
-
-        if (!permissions.write) {
-          throw new AuthzRefusedError(
-            `User ${req!.user} does not have write permission for branch ${branchToCheck}`
-          );
-        }
-      }
-
-      // Whichever path judged it, the write lands on the entry itself
-      const named = await this.refusingRule(user, judged, ['write'], false);
-      if (named)
-        throw new AuthzRefusedError(
-          `User ${req!.user} does not have write permission for branch ${named}`
-        );
-
-      const domainAttr = this.domainLinkAttribute();
-      if (domainAttr)
-        await this.guardDomainLinks(
-          user,
-          req!,
-          dn,
-          [
-            ...AuthzBase.valuesOf(changes.add, domainAttr),
-            ...AuthzBase.valuesOf(changes.replace, domainAttr),
-          ],
-          domainAttr,
-          false
-        );
+      await this.authorizeModifyWrite(user, dn, judged, changes, req!);
+      await this.refuseNamedWriteRule(user, judged, req!);
+      await this.guardModifyDomainLinks(user, dn, changes, req!);
 
       return [dn, await this.recordTransitOrigin(dn, changes), opNumber, req];
     },

@@ -6,6 +6,21 @@ decision or a configuration change appear here; see the
 
 ## Unreleased
 
+### Helpdesk and reader roles need a schema amendment
+
+**Who is affected:** a deployment that wants to grant the new `authzLinid1`
+helpdesk or reader roles.
+
+The roles are off until `--authz-helpdesk-attribute` and
+`--authz-reader-attribute` name the organization attributes that hold the
+account DNs, and the directory's schema defines those attributes. The stock
+organization schema no longer declares them, so a console shows the fields
+only where the deployment adds them. Amend the directory schema (see
+[`twake-role-links-schema-amendment.ldif`](../client-development/examples/ldif/twake-role-links-schema-amendment.ldif))
+and set both options. Until both are set, the links store nothing and grant
+nothing
+([details](plugins/auth/authz-linid1.md#helpdesk-and-reader-roles)).
+
 ### Scheduled lifecycle task
 
 **Who is affected:** every Twake-schema deployment. The scheduled disable date
