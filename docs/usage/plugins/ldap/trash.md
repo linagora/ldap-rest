@@ -19,6 +19,8 @@ Plugin to intercept LDAP delete operations and move entries to a trash branch in
 - `DM_TRASH_WATCHED_BASES`: branches to watch, each a full DN, separated by `;` (default: all branches except trash)
 - `DM_TRASH_ADD_METADATA`: Add metadata to trashed entries (default: `true`)
 - `DM_TRASH_AUTO_CREATE`: Auto-create trash branch if missing (default: `true`)
+- `DM_TRASH_RETENTION_DAYS`: Days a trashed entry is kept before it is purged (default: `30`)
+- `DM_TRASH_PURGE_INTERVAL`: Seconds between purge passes, `0` to disable (default: `3600`)
 
 ### Command Line
 
@@ -37,9 +39,12 @@ When a delete operation occurs:
 1. **Check if DN is watched**: Plugin checks if the DN is in a configured watched branch
 2. **Ensure trash exists**: Creates trash branch if needed (when `auto-create` is enabled)
 3. **Remove old trash entry**: If an entry with the same RDN exists in trash, it's deleted first
-4. **Atomic move**: Uses LDAP `modifyDN` to move the entry to trash
-5. **Add metadata**: Adds deletion timestamp and original DN as `description` attribute
-6. **Cancel native delete**: The original delete operation is cancelled
+4. **Capture the links**: Before the move, the entry's references are recorded for a later restore (see [Restoring the links](#listing-restoring-and-purging))
+5. **Atomic move**: Uses LDAP `modifyDN` to move the entry to trash
+6. **Add metadata**: Adds deletion timestamp and original DN as `description` attribute
+7. **Cancel native delete**: The original delete operation is cancelled
+
+Entries are purged once past their retention; see [Retention](#listing-restoring-and-purging).
 
 ### DN Transformation
 
@@ -49,6 +54,68 @@ Original DN is transformed to trash DN by replacing the parent branch:
 Before: uid=john,ou=users,dc=example,dc=com
 After:  uid=john,ou=trash,dc=example,dc=com
 ```
+
+## Listing, restoring and purging
+
+`core/ldap/trashApi` serves the trash over REST. Load it next to
+`core/ldap/trash`; it reads `--trash-base` and `--trash-retention-days`.
+
+| Method & path                    | Effect                                     |
+| -------------------------------- | ------------------------------------------ |
+| `GET /api/v1/trash`              | List trashed entries the caller may manage |
+| `POST /api/v1/trash/:id/restore` | Move an entry back to its organization     |
+| `DELETE /api/v1/trash/:id`       | Purge an entry now                         |
+
+`:id` is the trashed entry's RDN (e.g. `uid=john`). `GET /api/v1/trash`
+accepts `?organization=<dn>` to keep only entries deleted from one
+organization, and `?limit=<n>`. `POST …/restore` accepts
+`{ "organization": "<dn>" }` to attach the entry to another organization when
+its original one is gone.
+
+**Scope.** An entry is listed, restored or purged only to a caller who could
+write it in the organization it was deleted from, judged by the authorization
+plugins on its original DN. A caller who may not manage it is answered as for
+an entry that is not there.
+
+**Refusing a clash.** The move back enforces no uniqueness, so a restore is
+checked first. It is refused with `409` when another entry already holds the
+original DN, or, with
+[`core/ldap/enterpriseRules`](enterprise-rules.md) loaded, when a value the
+schema declares unique — a mail address or one of its aliases, an employee
+id — is already used by a live entry anywhere in the directory; the clash does
+not name where the value is held. The same locks the normal write path takes
+are held across the move, so two concurrent restores cannot take one value. A
+restore whose uniqueness cannot be verified (the directory is unavailable) is
+refused with `503` rather than risk a duplicate. Without that plugin loaded a
+restore checks only the identifier, so an entry can be restored onto a value a
+live entry already holds — a duplicated mail then breaks mail routing.
+
+**Restoring the links.** A move to the trash frees the entry's DN, so the
+group and organization plugins strip every reference to it. Before the move,
+the trash records those references in the
+[storage plugin](../../configuration.md#corestorage), keyed by the trash DN.
+With `core/ldap/enterpriseRules` loaded it records every reference the schemas
+know — the same set deletion strips, group memberships and ownerships,
+delegations, administrator roles, managers — otherwise a narrower built-in
+set. It also keeps the entry's own `description`, which the trash metadata
+overwrites. Restore puts them all back, skipping any already present, and
+restores the description. Without `core/storage` loaded an entry is still
+trashed and restored, but those cannot be recovered; `GET /api/v1/config`
+reports this as `features.trash.membershipRestore`.
+
+Where the entry came from and when are read back from the trash metadata in
+its `description`, so the listing shows them (with the entry's display name,
+kind and mail) with or without `core/storage`; only `deletedBy` needs it.
+
+**Retention.** A trashed entry is purged `--trash-retention-days` days (30 by
+default) after its deletion. A purge pass runs every `--trash-purge-interval`
+seconds (`0` disables it, leaving only the explicit `DELETE`); it reads the
+deletion time from the entry's metadata, so it needs `--trash-add-metadata`
+on (the default).
+
+**One slot per name.** The trash keeps one entry per RDN: deleting a second
+`uid=jdoe` replaces the first one already in the trash, which can then no
+longer be restored. Deletions of entries sharing an RDN are not all kept.
 
 ## Usage Examples
 
@@ -203,12 +270,15 @@ This plugin uses the `ldapdeleterequest` hook to intercept delete operations bef
 - An entry moved to the trash leaves the links declared
   `referentialIntegrity: "remove"`
   ([details](enterprise-rules.md#deletion-and-references)) and, with
-  `core/ldap/groups`, its groups. A restore does not bring those links back:
-  a restored account has to be made a manager, an administrator or a
-  delegate again. Attributes the directory's `refint` overlay follows
-  (`member`, `owner`, `manager` in its stock configuration) are the
-  exception: `refint` may move the value to the trashed DN before it is
-  removed, and a restore then brings it back.
+  `core/ldap/groups`, its groups. `core/ldap/trashApi` records them before the
+  move and a restore through it puts them back (see
+  [Restoring the links](#listing-restoring-and-purging)); a manual restore
+  (`ldapmodrdn`) does not, so a manually restored account has to be made a
+  manager, an administrator or a delegate again. Attributes the directory's
+  `refint` overlay follows (`member`, `owner`, `manager` in its stock
+  configuration) move to the trashed DN on the way in and back on the way out,
+  so a restore brings them back either way — and groups list the trashed DN as
+  a member until the entry is restored or purged.
 
 ## Troubleshooting
 

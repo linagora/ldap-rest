@@ -1,0 +1,377 @@
+/**
+ * The trash API judges a caller against the organization an entry was deleted
+ * from, not against its place in the trash: an administrator of one
+ * organization can neither see, restore nor purge an entry deleted from
+ * another. A caller who may not manage an entry is answered as for one that is
+ * not there, so the trash is not an existence oracle.
+ *
+ * The scope is delegated to the authorization plugins (here `authzLinid1`, by
+ * attachment, in a flat `ou=users`), so this pins that the delegation holds
+ * for the normal linked-entry case.
+ */
+import { mkdtempSync, rmSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
+
+import { expect } from 'chai';
+import supertest from 'supertest';
+import type { Response } from 'express';
+
+import { DM } from '../../../src/bin';
+import type { AttributesList } from '../../../src/lib/ldapActions';
+import AuthBase, { type DmRequest } from '../../../src/lib/auth/base';
+import type { Role } from '../../../src/abstract/plugin';
+import AuthzLinid1 from '../../../src/plugins/auth/authzLinid1';
+import LdapEnterpriseRules from '../../../src/plugins/ldap/enterpriseRules';
+import LdapFlatGeneric from '../../../src/plugins/ldap/flatGeneric';
+import LdapGroups from '../../../src/plugins/ldap/groups';
+import LdapOrganizations from '../../../src/plugins/ldap/organizations';
+import Storage from '../../../src/plugins/storage';
+import TrashPlugin from '../../../src/plugins/ldap/trash';
+import TrashApi from '../../../src/plugins/ldap/trashApi';
+import { skipIfMissingEnvVars } from '../../helpers/env';
+
+class TestAuthPlugin extends AuthBase {
+  name = 'testAuth';
+  roles: Role[] = ['auth'] as const;
+  authMethod(req: DmRequest, res: Response, next: () => void): void {
+    const user = req.headers['x-test-user'];
+    if (typeof user === 'string' && user) {
+      req.user = user;
+      return next();
+    }
+    res.status(401).json({ error: 'Unauthorized' });
+  }
+}
+
+describe('Trash API scope (by organization)', function () {
+  let server: DM;
+  let storage: Storage;
+  let request: ReturnType<typeof supertest>;
+  let dir: string;
+  let base: string;
+  let userBranch: string;
+  let trashBase: string;
+  let orgA: string;
+  let orgB: string;
+
+  const tag = `tscope${Date.now()}`;
+  const ADMIN_A = `${tag}.admin.a`;
+  const ADMIN_B = `${tag}.admin.b`;
+  const IN_A = `${tag}.user.a`;
+  const IN_B = `${tag}.user.b`;
+  const LOOSE = `${tag}.user.loose`;
+  const users = [ADMIN_A, ADMIN_B, IN_A, IN_B, LOOSE];
+
+  const saved: Record<string, string | undefined> = {};
+  const set = (key: string, value: string): void => {
+    saved[key] = process.env[key];
+    process.env[key] = value;
+  };
+
+  const as = (uid: string): Record<string, string> => ({
+    'X-Test-User': uid,
+    Accept: 'application/json',
+  });
+  const dnOf = (uid: string): string => `uid=${uid},${userBranch}`;
+
+  before(function () {
+    skipIfMissingEnvVars(this, [
+      'DM_LDAP_DN',
+      'DM_LDAP_PWD',
+      'DM_LDAP_BASE',
+      'DM_LDAP_TOP_ORGANIZATION',
+    ]);
+  });
+
+  before(async function () {
+    this.timeout(25000);
+    base = process.env.DM_LDAP_BASE as string;
+    userBranch = `ou=users,${base}`;
+    trashBase = `ou=trash,${base}`;
+    orgA = `ou=${tag}OrgA,${process.env.DM_LDAP_TOP_ORGANIZATION}`;
+    orgB = `ou=${tag}OrgB,${process.env.DM_LDAP_TOP_ORGANIZATION}`;
+
+    dir = mkdtempSync(join(tmpdir(), 'trashscope-'));
+    set('DM_LDAP_FLAT_SCHEMA', './static/schemas/twake/users.json');
+    set('DM_STORAGE_BACKEND', 'file');
+    set('DM_STORAGE_FILE_DIRECTORY', dir);
+    set('DM_STORAGE_SWEEP_INTERVAL', '0');
+    set('DM_TRASH_BASE', trashBase);
+    set('DM_TRASH_WATCHED_BASES', userBranch);
+    set('DM_TRASH_PURGE_INTERVAL', '0');
+
+    server = new DM();
+    await server.ready;
+    const groupsPlugin = new LdapGroups(server);
+
+    const account = (uid: string, org: string | null): AttributesList => ({
+      objectClass: ['top', 'twakeAccount', 'twakeWhitePages'],
+      uid,
+      cn: uid,
+      sn: 'Scope',
+      givenName: 'Test',
+      displayName: 'Test Scope',
+      mail: `${uid}@example.com`,
+      ...(org ? { twakeDepartmentLink: org, twakeDepartmentPath: tag } : {}),
+    });
+
+    for (const [uid, org] of [
+      [ADMIN_A, orgA],
+      [ADMIN_B, orgB],
+      [IN_A, orgA],
+      [IN_B, orgB],
+      [LOOSE, null],
+    ] as [string, string | null][]) {
+      await server.ldap.delete(dnOf(uid)).catch(() => undefined);
+      await server.ldap.add(dnOf(uid), account(uid, org));
+    }
+
+    for (const [dn, ou, admin] of [
+      [orgA, `${tag}OrgA`, dnOf(ADMIN_A)],
+      [orgB, `${tag}OrgB`, dnOf(ADMIN_B)],
+    ] as [string, string, string][]) {
+      await server.ldap.delete(dn).catch(() => undefined);
+      await server.ldap.add(dn, {
+        objectClass: ['top', 'organizationalUnit', 'twakeDepartment'],
+        ou,
+        twakeDepartmentPath: ou,
+        twakeLocalAdminLink: admin,
+      });
+    }
+
+    await server.registerPlugin('testAuth', new TestAuthPlugin(server));
+    await server.registerPlugin('authzLinid1', new AuthzLinid1(server));
+    await server.registerPlugin('ldapFlatGeneric', new LdapFlatGeneric(server));
+    await server.registerPlugin('ldapGroups', groupsPlugin);
+    await server.registerPlugin(
+      'ldapOrganizations',
+      new LdapOrganizations(server)
+    );
+    // The restore delegates its uniqueness check to this plugin, as a
+    // Twake deployment loads it; registered before the trash so its delete
+    // guard sees the entry while it is still in place.
+    await server.registerPlugin(
+      'ldapEnterpriseRules',
+      new LdapEnterpriseRules(server)
+    );
+    storage = new Storage(server);
+    await server.registerPlugin('storage', storage);
+    await server.registerPlugin('trash', new TrashPlugin(server));
+    await server.registerPlugin('trashApi', new TrashApi(server));
+    server.setupErrorMiddleware();
+    request = supertest(server.app);
+
+    // Trash the three ordinary accounts, as the server
+    for (const uid of [IN_A, IN_B, LOOSE]) await server.ldap.delete(dnOf(uid));
+  });
+
+  after(async function () {
+    this.timeout(15000);
+    for (const uid of users) {
+      await server?.ldap.delete(dnOf(uid)).catch(() => undefined);
+      await server?.ldap
+        .delete(`uid=${uid},${trashBase}`)
+        .catch(() => undefined);
+    }
+    for (const dn of [orgA, orgB])
+      await server?.ldap.delete(dn).catch(() => undefined);
+    await storage?.close();
+    if (dir) rmSync(dir, { recursive: true, force: true });
+    for (const [key, value] of Object.entries(saved))
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+  });
+
+  const ids = (res: { body: { entries?: { id: string }[] } }): string[] =>
+    (res.body.entries ?? []).map(e => e.id);
+
+  it("lists only the caller's own organization", async () => {
+    const a = await request.get('/api/v1/trash').set(as(ADMIN_A));
+    expect(a.status).to.equal(200);
+    expect(ids(a)).to.include(`uid=${IN_A}`);
+    expect(ids(a)).to.not.include(`uid=${IN_B}`);
+
+    const b = await request.get('/api/v1/trash').set(as(ADMIN_B));
+    expect(b.status).to.equal(200);
+    expect(ids(b)).to.include(`uid=${IN_B}`);
+    expect(ids(b)).to.not.include(`uid=${IN_A}`);
+  });
+
+  it('answers 404, not 403, on another organization’s entry', async () => {
+    const restore = await request
+      .post(`/api/v1/trash/uid=${IN_B}/restore`)
+      .set(as(ADMIN_A));
+    expect(restore.status).to.equal(404);
+    const purge = await request
+      .delete(`/api/v1/trash/uid=${IN_B}`)
+      .set(as(ADMIN_A));
+    expect(purge.status).to.equal(404);
+  });
+
+  it('refuses a restore that would duplicate a mail held outside the caller scope', async () => {
+    // A live entry in organization B (which admin A cannot see) holds the mail
+    // that trashed IN_A is made to carry. The restore moves as the server and
+    // enforces no uniqueness, so the clash must be caught here, server-wide, or
+    // the directory ends with two accounts on one mail. The clash entry takes
+    // a free address and IN_A's trash copy is given it afterwards, past the
+    // rules that would refuse a live duplicate — the state a restore must
+    // still catch on its own.
+    const clash = `${tag}.clash`;
+    const clashDn = `uid=${clash},${userBranch}`;
+    const trashDn = `uid=${IN_A},${trashBase}`;
+    const shared = `${tag}.shared@example.com`;
+    await server.ldap.add(clashDn, {
+      objectClass: ['top', 'twakeAccount', 'twakeWhitePages'],
+      uid: clash,
+      cn: clash,
+      sn: 'Clash',
+      givenName: 'Test',
+      displayName: 'Clash',
+      mail: shared,
+      twakeDepartmentLink: orgB,
+      twakeDepartmentPath: tag,
+    });
+    await server.ldap.system.modify(trashDn, { replace: { mail: shared } });
+    try {
+      const res = await request
+        .post(`/api/v1/trash/uid=${IN_A}/restore`)
+        .set(as(ADMIN_A));
+      expect(res.status).to.equal(409);
+      expect(res.body).to.include({ code: 'unique', attribute: 'mail' });
+      // Still in the trash: the restore did not move it
+      const still = await request.get('/api/v1/trash').set(as(ADMIN_A));
+      expect(ids(still)).to.include(`uid=${IN_A}`);
+    } finally {
+      await server.ldap.delete(clashDn).catch(() => undefined);
+      // Put IN_A's own address back so the later restore test is unaffected.
+      await server.ldap.system
+        .modify(trashDn, { replace: { mail: `${IN_A}@example.com` } })
+        .catch(() => undefined);
+    }
+  });
+
+  it('refuses a restore whose alias clashes with a live mail (cross-attribute uniqueness)', async () => {
+    // mail and mailAlternateAddress are unique together across the base: a
+    // trashed entry whose alias is a live entry's primary mail must be refused,
+    // which the hand-written mail-only check could not see.
+    const live = `${tag}.aliaslive`;
+    const liveDn = `uid=${live},${userBranch}`;
+    const victim = `${tag}.aliasvictim`;
+    const victimUserDn = `uid=${victim},${userBranch}`;
+    const victimTrashDn = `uid=${victim},${trashBase}`;
+    const shared = `${tag}.aliasshared@example.com`;
+    await server.ldap.add(liveDn, {
+      objectClass: ['top', 'twakeAccount', 'twakeWhitePages'],
+      uid: live,
+      cn: live,
+      sn: 'Alias',
+      givenName: 'Live',
+      displayName: 'Alias Live',
+      mail: shared,
+      twakeDepartmentLink: orgA,
+      twakeDepartmentPath: tag,
+    });
+    await server.ldap.add(victimUserDn, {
+      objectClass: ['top', 'twakeAccount', 'twakeWhitePages'],
+      uid: victim,
+      cn: victim,
+      sn: 'Alias',
+      givenName: 'Victim',
+      displayName: 'Alias Victim',
+      mail: `${victim}@example.com`,
+      twakeDepartmentLink: orgA,
+      twakeDepartmentPath: tag,
+    });
+    await server.ldap.delete(victimUserDn);
+    // Give the trashed victim an alias equal to the live entry's mail, past
+    // the rules that would refuse it on a live entry.
+    await server.ldap.system.modify(victimTrashDn, {
+      add: { mailAlternateAddress: shared },
+    });
+    try {
+      const res = await request
+        .post(`/api/v1/trash/uid=${victim}/restore`)
+        .set(as(ADMIN_A));
+      expect(res.status).to.equal(409);
+      expect(res.body).to.include({ code: 'unique' });
+      const still = await request.get('/api/v1/trash').set(as(ADMIN_A));
+      expect(ids(still)).to.include(`uid=${victim}`);
+    } finally {
+      await server.ldap.delete(liveDn).catch(() => undefined);
+      await server.ldap.delete(victimUserDn).catch(() => undefined);
+      await server.ldap.delete(victimTrashDn).catch(() => undefined);
+    }
+  });
+
+  it('refuses a restore, failing closed, when uniqueness cannot be verified', async () => {
+    // Running as the server, a restore whose uniqueness cannot be checked must
+    // be refused, not let through. The uniqueness search is made to fail.
+    const victim = `${tag}.failclosed`;
+    const victimUserDn = `uid=${victim},${userBranch}`;
+    const victimTrashDn = `uid=${victim},${trashBase}`;
+    await server.ldap.add(victimUserDn, {
+      objectClass: ['top', 'twakeAccount', 'twakeWhitePages'],
+      uid: victim,
+      cn: victim,
+      sn: 'Fail',
+      givenName: 'Closed',
+      displayName: 'Fail Closed',
+      mail: `${victim}@example.com`,
+      twakeDepartmentLink: orgA,
+      twakeDepartmentPath: tag,
+    });
+    await server.ldap.delete(victimUserDn);
+
+    const original = server.ldap.system.search.bind(server.ldap.system);
+    // Fail only the uniqueness search (filtered on the mail attribute); the
+    // reads the restore makes beforehand must still answer.
+    server.ldap.system.search = ((
+      options: { filter?: string },
+      base: string
+    ) =>
+      options?.filter && /mail/i.test(options.filter)
+        ? Promise.reject(new Error('directory unavailable'))
+        : original(options, base)) as typeof server.ldap.system.search;
+    try {
+      const res = await request
+        .post(`/api/v1/trash/uid=${victim}/restore`)
+        .set(as(ADMIN_A));
+      expect(res.status).to.equal(503);
+    } finally {
+      server.ldap.system.search = original;
+    }
+    // Still in the trash: the restore did not move it.
+    const still = await request.get('/api/v1/trash').set(as(ADMIN_A));
+    expect(ids(still)).to.include(`uid=${victim}`);
+    await server.ldap.delete(victimUserDn).catch(() => undefined);
+    await server.ldap.delete(victimTrashDn).catch(() => undefined);
+  });
+
+  it('refuses, before moving, a restore into an organization the caller does not manage', async () => {
+    const res = await request
+      .post(`/api/v1/trash/uid=${IN_B}/restore`)
+      .set(as(ADMIN_B))
+      .send({ organization: orgA });
+    expect(res.status).to.equal(403);
+    // Still in the trash: the move did not happen
+    const still = await request.get('/api/v1/trash').set(as(ADMIN_B));
+    expect(ids(still)).to.include(`uid=${IN_B}`);
+  });
+
+  it('restores an entry of the caller’s own organization', async () => {
+    const res = await request
+      .post(`/api/v1/trash/uid=${IN_A}/restore`)
+      .set(as(ADMIN_A));
+    expect(res.status).to.equal(200);
+    expect(res.body).to.have.property('restored', dnOf(IN_A));
+  });
+
+  it('does not expose a link-less entry to an organization admin', async () => {
+    // Known limitation: a link-less entry is judged on its parent (the flat
+    // users branch), which an organization admin does not hold, so it is not
+    // listed. Restoring such entries into a transit branch is a follow-up.
+    const a = await request.get('/api/v1/trash').set(as(ADMIN_A));
+    expect(ids(a)).to.not.include(`uid=${LOOSE}`);
+  });
+});

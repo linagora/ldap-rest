@@ -1,0 +1,246 @@
+import { mkdtempSync, rmSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
+
+import { expect } from 'chai';
+import supertest from 'supertest';
+
+import { DM } from '../../../src/bin';
+import LdapGroups from '../../../src/plugins/ldap/groups';
+import Storage from '../../../src/plugins/storage';
+import TrashPlugin from '../../../src/plugins/ldap/trash';
+import TrashApi from '../../../src/plugins/ldap/trashApi';
+
+describe('Trash API (list, restore, purge)', function () {
+  let server: DM;
+  let storage: Storage;
+  let request: ReturnType<typeof supertest>;
+  let dir: string;
+
+  const base = process.env.DM_LDAP_BASE as string;
+  const groupBase = process.env.DM_LDAP_GROUP_BASE as string;
+  const trashBase = `ou=trash,${base}`;
+  const uid = `trashapi${Date.now()}`;
+  const userDn = `uid=${uid},ou=users,${base}`;
+  const trashDn = `uid=${uid},${trashBase}`;
+  const groupCn = `trashapigrp${Date.now()}`;
+  const groupDn = `cn=${groupCn},${groupBase}`;
+
+  const previous: Record<string, string | undefined> = {};
+
+  before(async function () {
+    if (!process.env.DM_LDAP_DN || !process.env.DM_LDAP_PWD || !base) {
+      console.warn('Skipping Trash API tests: LDAP not configured');
+      this.skip();
+      return;
+    }
+    this.timeout(15000);
+
+    dir = mkdtempSync(join(tmpdir(), 'trashapi-'));
+    for (const key of [
+      'DM_STORAGE_BACKEND',
+      'DM_STORAGE_FILE_DIRECTORY',
+      'DM_STORAGE_SWEEP_INTERVAL',
+      'DM_TRASH_BASE',
+      'DM_TRASH_WATCHED_BASES',
+      'DM_TRASH_PURGE_INTERVAL',
+    ])
+      previous[key] = process.env[key];
+    process.env.DM_STORAGE_BACKEND = 'file';
+    process.env.DM_STORAGE_FILE_DIRECTORY = dir;
+    process.env.DM_STORAGE_SWEEP_INTERVAL = '0';
+    process.env.DM_TRASH_BASE = trashBase;
+    process.env.DM_TRASH_WATCHED_BASES = `ou=users,${base}`;
+    // No periodic purge during the test: it is exercised through the endpoint
+    process.env.DM_TRASH_PURGE_INTERVAL = '0';
+
+    server = new DM();
+    await server.ready;
+
+    storage = new Storage(server);
+    await server.registerPlugin('storage', storage);
+    await server.registerPlugin('ldapGroups', new LdapGroups(server));
+    await server.registerPlugin('trash', new TrashPlugin(server));
+    await server.registerPlugin('trashApi', new TrashApi(server));
+
+    request = supertest(server.app);
+  });
+
+  after(async function () {
+    this.timeout(10000);
+    for (const dn of [userDn, trashDn, groupDn])
+      await server?.ldap.delete(dn).catch(() => undefined);
+    await storage?.close();
+    if (dir) rmSync(dir, { recursive: true, force: true });
+    for (const [key, value] of Object.entries(previous))
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+  });
+
+  const createUser = async (): Promise<void> => {
+    await server.ldap.add(userDn, {
+      objectClass: ['inetOrgPerson', 'organizationalPerson', 'person', 'top'],
+      cn: 'Trash API User',
+      sn: 'User',
+      uid,
+      mail: `${uid}@test.org`,
+    });
+  };
+
+  afterEach(async () => {
+    for (const dn of [userDn, trashDn])
+      await server?.ldap.delete(dn).catch(() => undefined);
+  });
+
+  it('lists a trashed entry with its original DN and records who deleted it', async () => {
+    await createUser();
+    await server.ldap.delete(userDn);
+
+    const res = await request.get('/api/v1/trash');
+    expect(res.status).to.equal(200);
+    const found = (
+      res.body.entries as { id: string; originalDn: string }[]
+    ).find(entry => entry.id === `uid=${uid}`);
+    expect(found, 'the trashed entry is listed').to.exist;
+    expect(found!.originalDn).to.equal(userDn);
+  });
+
+  it('restores a trashed entry to its original place', async () => {
+    await createUser();
+    await server.ldap.delete(userDn);
+
+    const res = await request.post(`/api/v1/trash/uid=${uid}/restore`);
+    expect(res.status).to.equal(200);
+    expect(res.body).to.have.property('restored', userDn);
+
+    const back = await server.ldap.search({ paged: false }, userDn);
+    // @ts-expect-error the search result is typed as a full entry
+    expect(back.searchEntries).to.have.lengthOf(1);
+    const gone = await server.ldap
+      .search({ paged: false }, trashDn)
+      .then(() => true)
+      .catch(() => false);
+    expect(gone, 'the entry left the trash').to.equal(false);
+  });
+
+  it('puts the group memberships back on restore', async function () {
+    if (!groupBase) this.skip();
+    await createUser();
+    await server.ldap.add(groupDn, {
+      objectClass: ['groupOfNames', 'top'],
+      cn: groupCn,
+      member: [userDn, `uid=john.doe,ou=users,${base}`],
+    });
+
+    await server.ldap.delete(userDn);
+    // The group plugin strips the member when the entry is trashed
+    const stripped = await server.ldap.search(
+      { paged: false, scope: 'base', attributes: ['member'] },
+      groupDn
+    );
+    // @ts-expect-error the search result is typed as a full entry
+    const members = ([] as string[]).concat(stripped.searchEntries[0].member);
+    expect(members).to.not.include(userDn);
+
+    const res = await request.post(`/api/v1/trash/uid=${uid}/restore`);
+    expect(res.status).to.equal(200);
+
+    const after = await server.ldap.search(
+      { paged: false, scope: 'base', attributes: ['member'] },
+      groupDn
+    );
+    // @ts-expect-error the search result is typed as a full entry
+    const restored = ([] as string[]).concat(after.searchEntries[0].member);
+    expect(restored).to.include(userDn);
+  });
+
+  it('purges a trashed entry through the endpoint', async () => {
+    await createUser();
+    await server.ldap.delete(userDn);
+
+    const res = await request.delete(`/api/v1/trash/uid=${uid}`);
+    expect(res.status).to.equal(200);
+    expect(res.body).to.have.property('purged', trashDn);
+
+    const gone = await server.ldap
+      .search({ paged: false }, trashDn)
+      .then(() => true)
+      .catch(() => false);
+    expect(gone, 'the entry left the trash').to.equal(false);
+  });
+
+  it('answers 404 for an unknown trashed entry', async () => {
+    const restore = await request.post('/api/v1/trash/uid=nobody-here/restore');
+    expect(restore.status).to.equal(404);
+    const purge = await request.delete('/api/v1/trash/uid=nobody-here');
+    expect(purge.status).to.equal(404);
+  });
+
+  it('refuses a restore when the identifier is already taken, naming the field', async () => {
+    await createUser();
+    await server.ldap.delete(userDn);
+    // Recreate an entry at the original DN behind the trash's back
+    await createUser();
+
+    const res = await request.post(`/api/v1/trash/uid=${uid}/restore`);
+    expect(res.status).to.equal(409);
+    expect(res.body).to.include({
+      code: 'unique',
+      attribute: 'uid',
+      value: uid,
+    });
+  });
+
+  it("restores the entry's own description, not the trash metadata", async () => {
+    await server.ldap.add(userDn, {
+      objectClass: ['inetOrgPerson', 'organizationalPerson', 'person', 'top'],
+      cn: 'Trash API User',
+      sn: 'User',
+      uid,
+      mail: `${uid}@test.org`,
+      description: 'An ordinary note',
+    });
+    await server.ldap.delete(userDn);
+
+    const res = await request.post(`/api/v1/trash/uid=${uid}/restore`);
+    expect(res.status).to.equal(200);
+    const back = await server.ldap.search(
+      { paged: false, scope: 'base', attributes: ['description'] },
+      userDn
+    );
+    // @ts-expect-error the search result is typed as a full entry
+    const description = back.searchEntries[0].description;
+    expect(String(description)).to.equal('An ordinary note');
+  });
+
+  it('lists the display name, kind and mail', async () => {
+    await server.ldap.add(userDn, {
+      objectClass: ['inetOrgPerson', 'organizationalPerson', 'person', 'top'],
+      cn: 'Trash API User',
+      sn: 'User',
+      uid,
+      displayName: 'Jane Doe',
+      mail: `${uid}@test.org`,
+    });
+    await server.ldap.delete(userDn);
+
+    const res = await request.get('/api/v1/trash');
+    expect(res.status).to.equal(200);
+    const found = (
+      res.body.entries as {
+        id: string;
+        kind?: string;
+        displayName?: string;
+        mail?: string;
+        deletedAt?: string;
+      }[]
+    ).find(entry => entry.id === `uid=${uid}`);
+    expect(found, 'the trashed entry is listed').to.exist;
+    expect(found!.kind).to.equal('account');
+    expect(found!.displayName).to.equal('Jane Doe');
+    expect(found!.mail).to.equal(`${uid}@test.org`);
+    expect(found!.deletedAt, 'deletedAt comes from the metadata').to.be.a(
+      'string'
+    );
+  });
+});

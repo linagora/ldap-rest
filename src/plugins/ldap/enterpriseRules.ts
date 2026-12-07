@@ -695,6 +695,26 @@ export default class LdapEnterpriseRules extends DmPlugin {
   }
 
   /**
+   * Take one lock, waiting for the write already holding it, and return the
+   * function that lets it go.
+   *
+   * @param key `attribute=value` pair
+   * @returns the release to call once the write is done
+   */
+  private async acquireLock(key: string): Promise<() => void> {
+    const previous = this.uniqueLocks.get(key) ?? Promise.resolve();
+    let release!: () => void;
+    const heldPromise = new Promise<void>(resolve => (release = resolve));
+    const tail = previous.then(() => heldPromise);
+    this.uniqueLocks.set(key, tail);
+    await previous.catch(() => undefined);
+    return () => {
+      release();
+      if (this.uniqueLocks.get(key) === tail) this.uniqueLocks.delete(key);
+    };
+  }
+
+  /**
    * Take the locks of the unique values a write is about to check, waiting
    * for the writes already holding them. Released by the end hook of the
    * operation that took them.
@@ -710,17 +730,8 @@ export default class LdapEnterpriseRules extends DmPlugin {
     if (op !== undefined && held) this.uniqueHeld.set(op, held);
     for (const key of keys) {
       if (held?.has(key)) continue;
-      const previous = this.uniqueLocks.get(key) ?? Promise.resolve();
-      let release!: () => void;
-      const heldPromise = new Promise<void>(resolve => (release = resolve));
-      const tail = previous.then(() => heldPromise);
-      this.uniqueLocks.set(key, tail);
       held?.add(key);
-      await previous.catch(() => undefined);
-      const done = (): void => {
-        release();
-        if (this.uniqueLocks.get(key) === tail) this.uniqueLocks.delete(key);
-      };
+      const done = await this.acquireLock(key);
       if (op === undefined) {
         // No write to release it later: the check runs outside one
         done();
@@ -730,6 +741,91 @@ export default class LdapEnterpriseRules extends DmPlugin {
       releases.push(done);
       this.uniqueReleases.set(op, releases);
     }
+  }
+
+  /**
+   * Take the locks for a set of keys outside any operation, returning a
+   * function that lets them all go.
+   *
+   * `lockUnique` ties a lock to the write that took it and drops it on that
+   * write's end hook; a privileged write that checks uniqueness before it
+   * writes — a trash restore — runs outside any such operation, so it holds
+   * the locks explicitly across its write and releases them itself.
+   *
+   * @param keys `attribute=value` pairs, in a stable order
+   * @returns the release for every lock taken
+   */
+  private async acquireUnique(keys: string[]): Promise<() => void> {
+    const releases: (() => void)[] = [];
+    for (const key of keys) releases.push(await this.acquireLock(key));
+    return () => {
+      for (const release of releases) release();
+    };
+  }
+
+  /**
+   * Check an entry against the schema's uniqueness constraints alone — not the
+   * domain or date rules — taking the same cross-attribute locks the write
+   * path takes and holding them until the returned function is called.
+   *
+   * A privileged write that moves an entry in past the hooks, a trash restore,
+   * writes as the server: the uniqueness a create is held to is never checked
+   * otherwise, and two concurrent restores could take one value (two users on
+   * one mail breaks routing). Driven by the schema's `unique` declarations, so
+   * it covers the alias attributes and cross-attribute groups the write path
+   * covers and cannot drift from them. Entries under `ignoreBranch` do not
+   * count as holders: the copy of the entry still sitting in the trash is not
+   * a clash with itself, nor is another trashed entry. The refusal names no
+   * holder, as {@link checkUnique} does not.
+   *
+   * @param dn DN the entry will have once written
+   * @param values its attributes, as read
+   * @param ignoreBranch a branch whose entries do not count as holders
+   * @returns a function releasing the locks; call it once the write has landed
+   * or failed, in a `finally`
+   * @throws ConflictError when a live entry already holds a unique value
+   */
+  async assertUnique(
+    dn: string,
+    values: AttributesList,
+    ignoreBranch?: string
+  ): Promise<() => void> {
+    const entity = this.resolveEntity(dn);
+    if (!entity) return () => undefined;
+    const submitted: AttributesList = { ...values };
+    respell(entity.schema, submitted);
+    const names = Object.keys(entity.schema.attributes);
+    const unique: { name: string; attr: SchemaAttribute; list: string[] }[] =
+      [];
+    for (const [key, value] of Object.entries(submitted)) {
+      const name = names.find(n => spells(key, n));
+      if (!name) continue;
+      const attr = entity.schema.attributes[name];
+      if (!attr.unique) continue;
+      const list = valueList(value);
+      if (list.length > 0) unique.push({ name, attr, list });
+    }
+    if (unique.length === 0) return () => undefined;
+
+    const keys = [
+      ...new Set(
+        unique.flatMap(({ name, attr, list }) =>
+          this.uniqueKeys(entity, name, attr, list, dn, null)
+        )
+      ),
+    ].sort();
+    const release = await this.acquireUnique(keys);
+    const ignore = ignoreBranch
+      ? (found: string): boolean => isDnInBranch(found, ignoreBranch)
+      : undefined;
+    try {
+      for (const { name, attr, list } of unique)
+        await this.checkUnique(entity, name, attr, list, dn, null, ignore);
+    } catch (error) {
+      release();
+      throw error;
+    }
+    return release;
   }
 
   /** Let go of the locks a write took, once it has ended */
@@ -962,6 +1058,7 @@ export default class LdapEnterpriseRules extends DmPlugin {
    * @param values values submitted for it
    * @param dn entry being written
    * @param current entry as stored, on a modification; its DN is excluded
+   * @param ignore holders this predicate accepts do not count as a clash
    * @throws ConflictError naming the entry that already holds the value
    */
   private async checkUnique(
@@ -970,7 +1067,8 @@ export default class LdapEnterpriseRules extends DmPlugin {
     attr: SchemaAttribute,
     values: string[],
     dn: string,
-    current: AttributesList | null
+    current: AttributesList | null,
+    ignore?: (foundDn: string) => boolean
   ): Promise<void> {
     const { attributes, toCheck, bases, selfDn, constraintFilter } =
       this.uniquePlan(entity, name, attr, values, dn, current);
@@ -992,6 +1090,7 @@ export default class LdapEnterpriseRules extends DmPlugin {
           const foundDn = String(found.dn);
           if (selfDn && foundDn.toLowerCase() === selfDn.toLowerCase())
             continue;
+          if (ignore?.(foundDn)) continue;
           // The search above runs with the server's own visibility, on
           // purpose: the question is about the directory, not about what this
           // caller may read. Naming the holder back would answer a question
