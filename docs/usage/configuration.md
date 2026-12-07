@@ -632,10 +632,10 @@ See [lifecycle events](plugins/integrations/lifecycle-events.md).
 
 #### `core/twake/lifecycleSchedule`
 
-| CLI                                   | Env                                    | Default | Description                                   |
-| ------------------------------------- | -------------------------------------- | ------- | --------------------------------------------- |
-| `--twake-lifecycle-schedule-enabled`  | `DM_TWAKE_LIFECYCLE_SCHEDULE_ENABLED`  | `false` | Run the scheduled task (off by default)       |
-| `--twake-lifecycle-schedule-interval` | `DM_TWAKE_LIFECYCLE_SCHEDULE_INTERVAL` | `86400` | Seconds between runs after the first midnight |
+| CLI                                   | Env                                    | Default | Description                               |
+| ------------------------------------- | -------------------------------------- | ------- | ----------------------------------------- |
+| `--twake-lifecycle-schedule-enabled`  | `DM_TWAKE_LIFECYCLE_SCHEDULE_ENABLED`  | `false` | Run the scheduled task (off by default)   |
+| `--twake-lifecycle-schedule-interval` | `DM_TWAKE_LIFECYCLE_SCHEDULE_INTERVAL` | `3600`  | Seconds between runs (an hour by default) |
 
 The disable date attribute is `--twake-lifecycle-disable-at-attribute`, or the
 `accountDisableDate` schema role; the deletion date attribute is the

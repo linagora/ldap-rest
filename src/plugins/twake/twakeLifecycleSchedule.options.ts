@@ -17,7 +17,7 @@ export const twakeLifecycleScheduleOptions = defineOptions({
   }),
   twake_lifecycle_schedule_interval: opt.number({
     env: 'DM_TWAKE_LIFECYCLE_SCHEDULE_INTERVAL',
-    default: 86400,
+    default: 3600,
     min: 60,
   }),
 });

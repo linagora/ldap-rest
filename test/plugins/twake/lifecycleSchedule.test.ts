@@ -77,6 +77,7 @@ describe('TwakeLifecycleSchedule', function () {
   const IN_B_SOON = 'lc.inb.soon';
   const POISON = 'lc.poison';
   const GOOD2 = 'lc.good2';
+  const DELETE_POISON = 'lc.delete.poison';
   const accounts = [
     ADMIN_A,
     ADMIN_B,
@@ -89,6 +90,7 @@ describe('TwakeLifecycleSchedule', function () {
     IN_B_SOON,
     POISON,
     GOOD2,
+    DELETE_POISON,
   ];
 
   let orgA: string;
@@ -435,6 +437,51 @@ describe('TwakeLifecycleSchedule', function () {
 
     it('counts only the writes that succeeded', () => {
       expect(result.disabled).to.equal(1);
+    });
+  });
+
+  describe('a failed delete keeps its date', () => {
+    let original: unknown;
+
+    before(async function () {
+      this.timeout(20000);
+      await server.ldap.delete(dn(DELETE_POISON)).catch(() => undefined);
+      await server.ldap.add(dn(DELETE_POISON), {
+        objectClass: ['top', 'twakeAccount', 'twakeWhitePages'],
+        uid: DELETE_POISON,
+        cn: DELETE_POISON,
+        sn: 'Schedule',
+        displayName: `Test ${DELETE_POISON}`,
+        mail: `${DELETE_POISON}@example.com`,
+        twakeDepartmentLink: orgA,
+        twakeDepartmentPath: 'LcOrg',
+        twakeAccountStatus: activeDn,
+        twakeDeletionDate: dayFromNow(-1),
+      });
+      // The delete is made to fail: the date must be put back for a later run.
+      const live = server.ldap as unknown as {
+        delete: (...a: unknown[]) => Promise<unknown>;
+      };
+      original = live.delete.bind(server.ldap);
+      live.delete = (target: unknown, ...rest: unknown[]): Promise<unknown> =>
+        target === dn(DELETE_POISON)
+          ? Promise.reject(new Error('delete blocked for test'))
+          : (original as (...a: unknown[]) => Promise<unknown>)(
+              target,
+              ...rest
+            );
+      await schedule.run();
+    });
+
+    after(() => {
+      (server.ldap as unknown as { delete: unknown }).delete = original;
+    });
+
+    it('leaves the entry carrying its deletion date', async () => {
+      expect(await exists(dn(DELETE_POISON))).to.equal(true);
+      expect(await attrOf(dn(DELETE_POISON), 'twakeDeletionDate')).to.not.equal(
+        undefined
+      );
     });
   });
 

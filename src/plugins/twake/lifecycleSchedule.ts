@@ -302,7 +302,7 @@ export default class TwakeLifecycleSchedule extends DmPlugin {
       statusAttr,
     ]);
     let disabled = 0;
-    for (const dn of due) {
+    for (const { dn } of due) {
       try {
         // Clear the date in the same modify: the account is no longer matched,
         // so re-enabling it by hand is not undone the next run.
@@ -342,36 +342,54 @@ export default class TwakeLifecycleSchedule extends DmPlugin {
       []
     );
     let deleted = 0;
-    for (const dn of due) {
+    for (const { dn, raw } of due) {
+      // Strip the date on the live entry first, so the copy that lands in the
+      // trash carries none: a later restore is not re-deleted at once.
       try {
-        // Strip the date on the live entry first, so the copy that lands in
-        // the trash carries none: a later restore is not re-deleted at once.
         await this.server.ldap.system.modify(dn, {
           delete: { [deletionAttr]: [] },
         });
+      } catch (err: unknown) {
+        this.logger.warn(
+          `${this.name}: could not clear the deletion date of ${dn}, not deleting it: ${String(err)}`
+        );
+        continue;
+      }
+      try {
         await this.server.ldap.system.delete(dn);
         deleted += 1;
         this.logger.info(`${this.name}: deleted ${dn}`);
       } catch (err: unknown) {
-        this.logger.warn(
-          `${this.name}: could not delete ${dn}: ${String(err)}`
-        );
+        // Put the date back so the next run retries; if even that fails, say
+        // the date is now gone so the account is not silently stranded.
+        try {
+          await this.server.ldap.system.modify(dn, {
+            add: { [deletionAttr]: raw },
+          });
+          this.logger.warn(
+            `${this.name}: could not delete ${dn}, its deletion date is kept for a later run: ${String(err)}`
+          );
+        } catch (restoreErr: unknown) {
+          this.logger.warn(
+            `${this.name}: could not delete ${dn} and could not restore its deletion date (now cleared): ${String(err)}; ${String(restoreErr)}`
+          );
+        }
       }
     }
     return deleted;
   }
 
   /**
-   * The DNs under an entity's branch whose date in `dateAttr` is today or
-   * earlier. Collected before any write, so the paged search is not disturbed
-   * by the deletes and modifies it drives.
+   * The entries under an entity's branch whose date in `dateAttr` is today or
+   * earlier, each with that raw date. Collected before any write, so the paged
+   * search is not disturbed by the deletes and modifies it drives.
    */
   private async dueEntries(
     entity: FlatEntity,
     dateAttr: string,
     filter: string,
     extra: string[]
-  ): Promise<string[]> {
+  ): Promise<{ dn: string; raw: string }[]> {
     const today = startOfUtcDay();
     // As the server: a scheduled task acts for nobody in particular and must
     // see every branch.
@@ -384,11 +402,14 @@ export default class TwakeLifecycleSchedule extends DmPlugin {
       },
       entity.base
     )) as AsyncGenerator<SearchResult>;
-    const due: string[] = [];
+    const due: { dn: string; raw: string }[] = [];
     for await (const page of pages) {
       for (const entry of page.searchEntries) {
-        const date = dateOf(entry, dateAttr);
-        if (date !== undefined && date <= today) due.push(entry.dn);
+        const row = entry as Record<string, AttributeValue>;
+        const raw = first(valueOf(row, dateAttr));
+        const date = dateOf(row, dateAttr);
+        if (raw !== undefined && date !== undefined && date <= today)
+          due.push({ dn: entry.dn, raw });
       }
     }
     return due;

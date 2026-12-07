@@ -51,9 +51,10 @@ task disables and deletes accounts. Set `--twake-lifecycle-schedule-enabled`
 (`DM_TWAKE_LIFECYCLE_SCHEDULE_ENABLED`) to `true` to turn it on.
 
 Once on, it runs on a plain interval, `--twake-lifecycle-schedule-interval`
-seconds apart (a day by default). The first run, one interval after start-up,
+seconds apart (an hour by default). The first run, one interval after start-up,
 catches up on every date that passed while the server was down, so enabling it
-acts on all the overdue accounts at that first run.
+acts on all the overdue accounts at that first run. The interval is kept short
+so a server restarted often (rolling updates) still runs the sweep.
 
 The task runs as the server, over every branch, so it does not depend on a
 signed-in administrator. It is idempotent: it disables only accounts still in
@@ -82,10 +83,10 @@ moving it, list the deletion-date attribute in
 tombstoned. The task already skips an account already marked a tombstone, but
 dropping the date also keeps it out of the sweep's search.
 
-| Option                                | Default | Meaning                                       |
-| ------------------------------------- | ------- | --------------------------------------------- |
-| `--twake-lifecycle-schedule-enabled`  | `false` | Run the task; off by default                  |
-| `--twake-lifecycle-schedule-interval` | `86400` | Seconds between runs after the first midnight |
+| Option                                | Default | Meaning                                   |
+| ------------------------------------- | ------- | ----------------------------------------- |
+| `--twake-lifecycle-schedule-enabled`  | `false` | Run the task; off by default              |
+| `--twake-lifecycle-schedule-interval` | `3600`  | Seconds between runs (an hour by default) |
 
 ## Upcoming view
 

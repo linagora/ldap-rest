@@ -1938,7 +1938,7 @@
   {
     "cli": "--twake-lifecycle-schedule-interval",
     "type": "number",
-    "default": 86400,
+    "default": 3600,
     "env": "DM_TWAKE_LIFECYCLE_SCHEDULE_INTERVAL"
   },
   {

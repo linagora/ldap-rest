@@ -29,7 +29,7 @@ only where the deployment adds the attribute to its own user schema.
 The task is **off by default**, because it disables and deletes accounts: load
 alone is not enough, turn it on with `--twake-lifecycle-schedule-enabled`
 (`DM_TWAKE_LIFECYCLE_SCHEDULE_ENABLED`). It then runs on a plain interval
-(`--twake-lifecycle-schedule-interval`, a day by default); the first run, one
+(`--twake-lifecycle-schedule-interval`, an hour by default); the first run, one
 interval after start-up, catches up on every date already past, so review the
 disable and deletion dates in the directory before enabling it.
 
