@@ -10,6 +10,9 @@ import LdapGroups from '../../../src/plugins/ldap/groups';
 import Storage from '../../../src/plugins/storage';
 import TrashPlugin from '../../../src/plugins/ldap/trash';
 import TrashApi from '../../../src/plugins/ldap/trashApi';
+import DmPlugin, { type Role } from '../../../src/abstract/plugin';
+import type { Hooks } from '../../../src/hooks';
+import { AuthzRefusedError } from '../../../src/lib/errors';
 import { trashDnFor, trashSlotId } from '../../../src/lib/trashSlot';
 import { encodeTrashMetadata } from '../../../src/lib/trashSnapshot';
 
@@ -351,6 +354,30 @@ describe('Trash API (list, restore, purge)', function () {
     expect(ids).to.not.include(trashId);
     const res = await request.post(`/api/v1/trash/${trashId}/restore`);
     expect(res.status).to.equal(404);
+  });
+
+  it('lists what it restores, under a judge refusing operational attributes', async () => {
+    class OperationalGuard extends DmPlugin {
+      name = 'operationalGuard';
+      roles: Role[] = ['authz'];
+      hooks: Hooks = {
+        ldapaddrequest: ([dn, entry, req]) => {
+          if (Object.keys(entry).some(k => /^modifytimestamp$/i.test(k)))
+            throw new AuthzRefusedError('operational attribute');
+          return [dn, entry, req];
+        },
+      };
+    }
+    await createUser();
+    await server.ldap.delete(userDn);
+    await server.registerPlugin(
+      'operationalGuard',
+      new OperationalGuard(server)
+    );
+    const ids = (
+      (await request.get('/api/v1/trash')).body.entries as { id: string }[]
+    ).map(entry => entry.id);
+    expect(ids).to.include(trashId);
   });
 
   it('answers 404 for an unknown trashed entry', async () => {

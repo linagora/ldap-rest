@@ -339,6 +339,9 @@ export default class TrashApi extends DmPlugin {
   ): Promise<boolean> {
     const attributes = { ...entry };
     delete attributes.dn;
+    // Only the listing reads it: without it, the listing, the restore and the
+    // purge judge the same entry
+    delete attributes[TRASHED_AT_ATTRIBUTE];
     try {
       await this.server.ldap.authorize('ldapaddrequest', [
         originalDn,
