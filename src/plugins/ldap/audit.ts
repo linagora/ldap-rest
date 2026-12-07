@@ -30,6 +30,7 @@ import {
   BadRequestError,
   ForbiddenError,
   ServiceUnavailableError,
+  isAuthzRefusal,
 } from '../../lib/errors.js';
 import { UnusableBackend } from '../../lib/storage/store.js';
 
@@ -461,7 +462,7 @@ export default class LdapAudit extends DmPlugin {
         scope = await plugin.readableScope(req as DmRequest);
       } catch (err) {
         // A caller the authorization layer refuses gets its 403, as anywhere.
-        if ((err as { authzRefusal?: boolean }).authzRefusal) throw err;
+        if (isAuthzRefusal(err)) throw err;
         this.logger.warn(
           `${this.name}: ${plugin.name} could not scope the request, ` +
             `hiding everything: ${String(err)}`

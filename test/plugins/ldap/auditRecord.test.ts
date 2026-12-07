@@ -489,6 +489,23 @@ describe('audit record builder', function () {
     expect([moved!.org, moved!.orgTo]).to.deep.equal([undefined, undefined]);
   });
 
+  it('keeps, org-less, a change whose link is not a DN', function () {
+    const guarded: AuditTopology = {
+      ...topology,
+      globalBranches: [`ou=restricted,${ORG_A}`],
+    };
+    const broken = user('jdoe', 'cn="unbalanced');
+    const created = buildAuditRecord(
+      String(broken.dn),
+      null,
+      broken,
+      context,
+      guarded
+    );
+    expect(created).to.not.equal(null);
+    expect(created!.org).to.equal(undefined);
+  });
+
   it('keeps a purge of an entry with no link org-less', function () {
     const trashDn = `uid=jdoe,${TRASH}`;
     const before = {

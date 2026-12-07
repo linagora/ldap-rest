@@ -309,6 +309,27 @@ describe('LdapAudit', function () {
       }
     });
 
+    it('resolves the caller through the shared resolution cache', async () => {
+      const linid1 = server.loadedPlugins.authzLinid1 as AuthzLinid1;
+      const real = linid1.resolveUser.bind(linid1);
+      let lookups = 0;
+      linid1.resolveUser = (uid: string): Promise<string | null> => {
+        lookups++;
+        return real(uid);
+      };
+      try {
+        for (let i = 0; i < 2; i++) {
+          const res = await request
+            .get('/api/v1/audit?limit=1')
+            .set(as(ADMIN_A));
+          expect(res.status).to.equal(200);
+        }
+        expect(lookups).to.be.at.most(1);
+      } finally {
+        linid1.resolveUser = real;
+      }
+    });
+
     it('refuses with 403 a caller no authorization plugin places', async () => {
       const res = await request
         .get('/api/v1/audit?limit=100')

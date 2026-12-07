@@ -269,7 +269,15 @@ function inGlobalBranch(entry: Entry | null, topology: AuditTopology): boolean {
     ...(link === undefined ? [] : toStrings(link)),
   ];
   return places.some(place =>
-    branches.some(branch => isDnInBranch(place, branch))
+    branches.some(branch => {
+      try {
+        return isDnInBranch(place, branch);
+      } catch {
+        // A link value that is not a DN: kept without an organization rather
+        // than losing the record
+        return true;
+      }
+    })
   );
 }
 
