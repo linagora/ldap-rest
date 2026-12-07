@@ -534,8 +534,6 @@ interface Config {
     // (undocumented)
     trash_base?: string;
     // (undocumented)
-    trash_metadata_attribute?: string;
-    // (undocumented)
     trash_watched_bases?: string;
     // (undocumented)
     trusted_proxy?: string[];
@@ -705,6 +703,7 @@ function enclosingOrganization(dn: string, top: string | undefined): string | un
 // @public
 function entryKind(dn: string, entry: Record<string, AttributeValue | undefined>, opts: {
     groupBase?: string;
+    groupClasses?: string[];
     orgClasses?: string[];
 }): string;
 

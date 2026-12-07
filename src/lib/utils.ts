@@ -1273,23 +1273,33 @@ export function organizationOfEntry(
     : undefined;
 }
 
+/** Group object classes recognised whatever `--group-classes` says, lowercased. */
+const STANDARD_GROUP_CLASSES = [
+  'groupofnames',
+  'groupofuniquenames',
+  'groupofmembers',
+  'groupofurls',
+  'posixgroup',
+];
+
 /**
  * Classify an entry as `organization`, `group` or `account`, so the trash and
  * the audit never disagree on what an entry is. An organization is told by an
  * organization object class (`--ldap-organization-class`) other than the
  * universal `top`, which every entry carries and so discriminates nothing; a
- * group by the group base (`--ldap-group-base`) when one is set, else by a
- * group object class — the branch cannot misfire the way an object-class guess
- * alone can.
+ * group by its place under the group base (`--ldap-group-base`), or by one of
+ * its object classes being exactly a group class (`--group-classes`, or a
+ * standard one) — groups may sit under their organization rather than under
+ * one group base.
  *
  * @param dn the entry's DN (its original DN for a trashed entry)
  * @param entry the entry, read for its `objectClass`
- * @param opts the group base and the organization classes
+ * @param opts the group base, the group classes and the organization classes
  */
 export function entryKind(
   dn: string,
   entry: Record<string, AttributeValue | undefined>,
-  opts: { groupBase?: string; orgClasses?: string[] }
+  opts: { groupBase?: string; groupClasses?: string[]; orgClasses?: string[] }
 ): string {
   let classes: string[] = [];
   for (const key of Object.keys(entry))
@@ -1304,12 +1314,14 @@ export function entryKind(
     .map(c => c.toLowerCase())
     .filter(c => c !== 'top');
   if (orgClasses.some(c => classes.includes(c))) return 'organization';
-  // A group by its branch OR its object class. The branch alone misses the
-  // per-organization layout (`ou=groups,ou=<org>`), where a group sits under
-  // its organization and not under one fixed `--ldap-group-base`: without the
-  // class fallback a trashed group would be filed as an account.
   if (opts.groupBase && isDnInBranch(dn, opts.groupBase)) return 'group';
-  return classes.some(c => c.includes('group')) ? 'group' : 'account';
+  const groupClasses = new Set([
+    ...STANDARD_GROUP_CLASSES,
+    ...(opts.groupClasses ?? [])
+      .map(c => c.toLowerCase())
+      .filter(c => c !== 'top'),
+  ]);
+  return classes.some(c => groupClasses.has(c)) ? 'group' : 'account';
 }
 
 /**

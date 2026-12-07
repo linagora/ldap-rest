@@ -282,15 +282,14 @@ at `0` otherwise.
 
 #### `core/ldap/trash`
 
-| CLI                          | Env                           | Default | Description                                                                                                                      |
-| ---------------------------- | ----------------------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `--trash-base`               | `DM_TRASH_BASE`               |         | Trash container DN                                                                                                               |
-| `--trash-watched-bases`      | `DM_TRASH_WATCHED_BASES`      |         | `;`-separated DNs to watch                                                                                                       |
-| `--trash-add-metadata`       | `DM_TRASH_ADD_METADATA`       | `true`  | Add deletion metadata                                                                                                            |
-| `--trash-metadata-attribute` | `DM_TRASH_METADATA_ATTRIBUTE` |         | Server-only attribute holding the deletion metadata, instead of `description` ([details](plugins/ldap/trash.md#metadata-format)) |
-| `--trash-auto-create`        | `DM_TRASH_AUTO_CREATE`        | `true`  | Auto-create trash container                                                                                                      |
-| `--trash-retention-days`     | `DM_TRASH_RETENTION_DAYS`     | `30`    | Days before a trashed entry is purged                                                                                            |
-| `--trash-purge-interval`     | `DM_TRASH_PURGE_INTERVAL`     | `3600`  | Seconds between purge passes (`0` disables)                                                                                      |
+| CLI                      | Env                       | Default | Description                                 |
+| ------------------------ | ------------------------- | ------- | ------------------------------------------- |
+| `--trash-base`           | `DM_TRASH_BASE`           |         | Trash container DN                          |
+| `--trash-watched-bases`  | `DM_TRASH_WATCHED_BASES`  |         | `;`-separated DNs to watch                  |
+| `--trash-add-metadata`   | `DM_TRASH_ADD_METADATA`   | `true`  | Add deletion metadata                       |
+| `--trash-auto-create`    | `DM_TRASH_AUTO_CREATE`    | `true`  | Auto-create trash container                 |
+| `--trash-retention-days` | `DM_TRASH_RETENTION_DAYS` | `30`    | Days before a trashed entry is purged       |
+| `--trash-purge-interval` | `DM_TRASH_PURGE_INTERVAL` | `3600`  | Seconds between purge passes (`0` disables) |
 
 #### `core/ldap/trashApi`
 

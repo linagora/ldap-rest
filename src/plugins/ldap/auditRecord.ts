@@ -14,7 +14,6 @@ import type { Entry } from 'ldapts';
 import type { AttributeValue } from '../../lib/ldapActions.js';
 import type { ChangeContext } from '../../lib/changeContext.js';
 import { isSecretAttribute } from '../../lib/secretAttributes.js';
-import { findTrashOrigin } from '../../lib/trashSnapshot.js';
 import {
   entryKind,
   isDnInBranch,
@@ -84,10 +83,15 @@ export interface AuditTopology {
   topOrg?: string;
   /** `--ldap-group-base`, to tell a group from an account. */
   groupBase?: string;
+  /** `--group-classes`, to tell a group from an account by its class. */
+  groupClasses?: string[];
   /** `--trash-base`, so a move into/out of it reads as a delete/restore. */
   trashBase?: string;
-  /** `--trash-metadata-attribute`, the server-only origin, read for a purge. */
-  trashMetadataAttr?: string;
+  /**
+   * `--authz-global-branches`: what lies there is read by its location, not
+   * its link, so its records are org-less whatever link they carry.
+   */
+  globalBranches?: string[];
   /** `--ldap-organization-class`, lowercased, to tell an organization. */
   orgClasses?: string[];
   /** Schema-aware binary test, so a binary value surfaced as text is redacted. */
@@ -202,9 +206,8 @@ interface Placed {
 /**
  * Classify the change and name the side the record is keyed on. A move into
  * the trash reads as a `deleted` keyed on the original DN; a move out of it as
- * a `restored` keyed on the original DN; a native delete of a trashed entry (a
- * purge) as a `deleted` re-keyed onto the original DN recovered from the trash
- * metadata, so `?dn=<original>` finds the whole life of the entry.
+ * a `restored` keyed on the original DN; a native delete of a trashed entry
+ * as a `purged` keyed on the trash DN.
  */
 function place(
   before: Entry | null,
@@ -214,29 +217,21 @@ function place(
   const inTrash = (dn: string): boolean =>
     Boolean(topology.trashBase) && isDnInBranch(dn, topology.trashBase!);
   const orgFor = (dn: string, entry: Entry): string | undefined =>
-    organizationOfEntry(
-      { ...entry, dn },
-      { linkAttr: topology.linkAttr, topOrg: topology.topOrg }
-    );
+    topology.globalBranches?.some(branch => isDnInBranch(dn, branch))
+      ? undefined
+      : organizationOfEntry(
+          { ...entry, dn },
+          { linkAttr: topology.linkAttr, topOrg: topology.topOrg }
+        );
 
   if (!before) return placedOne('created', String(after!.dn), after!, orgFor);
   if (!after) {
     const beforeDn = String(before.dn);
     if (inTrash(beforeDn)) {
-      // A purge: the permanent removal of an already-trashed entry, stated as
-      // its own operation so the console can tell it from the soft delete that
-      // put it there. Re-keyed onto the original DN, read from the server-only
-      // metadata attribute the trash wrote (falling back to the legacy
-      // `description`, whose planted lines the trash strips) — so the origin is
-      // not forgeable. The organization comes from `orgFor`, which prefers the
-      // entry's own link over the DN; only when the origin is unknown does the
-      // record stay keyed on the trash DN rather than claim a place.
-      const original = findTrashOrigin(
-        before,
-        topology.trashMetadataAttr
-      )?.originalDn;
-      const dn = original ?? beforeDn;
-      return placedOne('purged', dn, before, orgFor);
+      // A purge: the permanent removal of an already-trashed entry, kept on
+      // the trash DN. The trash's metadata is user-writable, so it is not read:
+      // the `deleted` record with the same entryUUID names the original DN.
+      return placedOne('purged', beforeDn, before, orgFor);
     }
     return placedOne('deleted', beforeDn, before, orgFor);
   }
@@ -311,6 +306,7 @@ export function buildAuditRecord(
     ...(entryUUID ? { entryUUID } : {}),
     type: entryKind(placed.dn, placed.entry, {
       groupBase: topology.groupBase,
+      groupClasses: topology.groupClasses,
       orgClasses: topology.orgClasses,
     }),
     operation: placed.operation,

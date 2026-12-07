@@ -46,16 +46,13 @@ export interface AuditQuery {
 }
 
 /**
- * The branches a caller may read, from the authorization layer. A record end —
- * its organization, or a move's far end — is visible when it is under one of
- * `branches` (or, for `global`, anywhere) AND NOT under one of `excluded` (a
- * `read:false` sub-branch of a granted one). A record is shown when either end
- * is visible. `global` lifts the branch restriction and shows the org-less
- * records too.
+ * What a caller reads, from the authorization layer: a record is shown when
+ * either end's organization — its own, or a move's far end — is one of
+ * `branches` or under one. `global` also shows the records that carry no
+ * organization.
  */
 export interface AuditScope {
   branches: string[];
-  excluded: string[];
   global: boolean;
 }
 
@@ -257,33 +254,18 @@ export default class AuditStore {
   }
 
   /**
-   * The scope as a WHERE fragment, or null when the caller reads the whole tree
-   * with nothing denied (no restriction, org-less rows included). A record is
-   * shown when either end is visible: the end exists, is under an allowed
-   * branch (or anywhere, for `global`), and is NOT under a denied one. A
-   * non-global caller with no branch sees nothing — the scope fails closed,
-   * never open.
+   * The scope as a WHERE fragment. A caller with no branch sees nothing, not
+   * even the org-less records: the scope fails closed, never open.
    */
-  private scopeClause(scope: AuditScope, args: unknown[]): string | null {
+  private scopeClause(scope: AuditScope, args: unknown[]): string {
     const branches = scope.branches
       .map(normalizeDn)
       .filter(branch => branch.length > 0);
-    const excluded = scope.excluded
-      .map(normalizeDn)
-      .filter(branch => branch.length > 0);
-    if (scope.global && excluded.length === 0) return null;
-    if (!scope.global && branches.length === 0) return 'FALSE';
-    const endVisible = (column: string): string => {
-      const allowed = scope.global
-        ? `${column} IS NOT NULL`
-        : this.underAny(column, branches, args);
-      const denied = excluded.length
-        ? ` AND NOT ${this.underAny(column, excluded, args)}`
-        : '';
-      return `(${allowed}${denied})`;
-    };
-    const terms = [endVisible('org_key'), endVisible('org_to_key')];
-    // An org-less record (both ends null) is the whole tree's, shown to global.
+    if (branches.length === 0) return 'FALSE';
+    const terms = [
+      this.underAny('org_key', branches, args),
+      this.underAny('org_to_key', branches, args),
+    ];
     if (scope.global) terms.push('(org_key IS NULL AND org_to_key IS NULL)');
     return `(${terms.join(' OR ')})`;
   }
@@ -307,8 +289,7 @@ export default class AuditStore {
     const pool = await this.pool();
     const args: unknown[] = [];
     const where = this.filterClauses(filters, args);
-    const clause = this.scopeClause(scope, args);
-    if (clause) where.push(clause);
+    where.push(this.scopeClause(scope, args));
     if (cursor !== undefined) {
       args.push(cursor);
       where.push(`id < $${args.length}`);

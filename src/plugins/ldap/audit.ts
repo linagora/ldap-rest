@@ -31,9 +31,7 @@ import {
   ForbiddenError,
   ServiceUnavailableError,
 } from '../../lib/errors.js';
-import { isBinaryAttributeName } from '../../lib/ldapSchema.js';
 import { UnusableBackend } from '../../lib/storage/store.js';
-import { isDnInBranch } from '../../lib/utils.js';
 
 import {
   buildAuditRecord,
@@ -125,20 +123,16 @@ export default class LdapAudit extends DmPlugin {
       context
     );
   // Whether an attribute holds octets, resolved once from the live schema and
-  // cached. Until then — and should the schema never load — the static
-  // name-based test stands in, so a known binary value is never emitted as
-  // text; only a custom binary attribute known by its syntax alone could slip
-  // through before the schema resolves.
-  private binaryTest: (name: string) => boolean = isBinaryAttributeName;
+  // cached. Until then — and should the schema never load — every value is
+  // recorded as changed only: a deployment's own binary attribute is known by
+  // its syntax alone, so a guess by name could leak it as text.
+  private binaryTest: (name: string) => boolean = () => true;
   private binaryResolved = false;
   // One schema read in flight at a time, retried at most once a minute, so a
   // burst of writes during an outage does not fan out into a search per write.
   private binaryInFlight?: Promise<void>;
   private binaryNextTry = 0;
   private closed = false;
-  // The server-only attribute the trash records the origin in, read when
-  // re-keying a purge; empty when none is configured (legacy description).
-  private trashMetadataAttr = '';
   private dailyTimer?: ReturnType<typeof setInterval>;
   private dropWarnTimer?: ReturnType<typeof setTimeout>;
   private dropped = 0;
@@ -157,9 +151,6 @@ export default class LdapAudit extends DmPlugin {
       return;
     }
     this.retentionDays = opts.audit_retention_days;
-    this.trashMetadataAttr = (
-      this.config.trash_metadata_attribute ?? ''
-    ).trim();
     // Read into `before`/`after` so a card keeps its history across move and
     // rename, not only its DN.
     this.followedOperationalAttributes = ['entryUUID'];
@@ -208,9 +199,10 @@ export default class LdapAudit extends DmPlugin {
    * {@link history} enforces at request time, surfaced at startup.
    */
   afterLoad(): void {
-    if (this.enabled && this.store && !this.hookBus.has('ldapsearchfilter'))
+    if (this.enabled && this.store && this.scopers().length === 0)
       this.logger.warn(
-        `${this.name}: nothing filters searches (no ldapsearchfilter hook), ` +
+        `${this.name}: no authorization plugin scopes the History (one ` +
+          `implementing readableScope, such as authzLinid1), ` +
           `${this.config.api_prefix}/v1/audit will refuse every request`
       );
   }
@@ -279,12 +271,13 @@ export default class LdapAudit extends DmPlugin {
       linkAttr: this.config.ldap_organization_link_attribute,
       topOrg: this.config.ldap_top_organization,
       groupBase: this.config.ldap_group_base,
+      groupClasses: this.config.group_class,
       trashBase: this.config.trash_base,
+      globalBranches: this.config.authz_global_branch,
       orgClasses: (this.config.ldap_organization_class ?? [])
         .map(c => c.toLowerCase())
         .filter(c => c !== 'top'),
       isBinaryAttribute: this.binaryTest,
-      trashMetadataAttr: this.trashMetadataAttr || undefined,
       ignoreDeltaAttributes: this.followedOperationalAttributes,
     };
   }
@@ -308,20 +301,6 @@ export default class LdapAudit extends DmPlugin {
       return;
     }
     if (!rec) return;
-    // A purge the trash could not place (no metadata: `--trash-add-metadata`
-    // off, a soft-failed stamp, or an entry trashed out of band) is kept but
-    // stays keyed on the trash DN and carries no organization, so only a global
-    // caller sees it; say so once, rather than let it look mis-scoped.
-    const trashBase = this.config.trash_base;
-    if (
-      rec.operation === 'purged' &&
-      trashBase &&
-      isDnInBranch(rec.dn, trashBase)
-    )
-      this.logger.warn(
-        `${this.name}: purge origin unknown for ${rec.dn}, kept keyed on the ` +
-          'trash DN and visible to a global administrator only'
-      );
     // The winston stream is the source of truth, so it is written first.
     this.emitLogger?.info({ message: 'ldap.audit', ...rec });
     this.storeRecord(rec);
@@ -431,13 +410,13 @@ export default class LdapAudit extends DmPlugin {
   ): Promise<Static<typeof AuditHistoryResponse>> {
     const store = this.store;
     if (!store || this.closed) return { entries: [] };
-    // Without a search-filtering authorization plugin, scope would resolve
-    // open and the History would disclose every tenant's records. Refuse
-    // rather than serve unscoped, as the lifecycle "upcoming" read does.
-    if (!this.hookBus.has('ldapsearchfilter'))
+    // Without an authorization plugin able to scope it, the History would
+    // disclose every tenant's records. Refuse rather than serve unscoped.
+    const scopers = this.scopers();
+    if (scopers.length === 0)
       throw new ServiceUnavailableError(
-        `${this.name}: ${this.config.api_prefix}/v1/audit needs a ` +
-          'search-filtering authorization plugin'
+        `${this.name}: ${this.config.api_prefix}/v1/audit needs an ` +
+          'authorization plugin that scopes it'
       );
     const limit = query.limit ?? DEFAULT_LIMIT;
     const { filters, cursor } = parseHistoryQuery(query);
@@ -445,7 +424,7 @@ export default class LdapAudit extends DmPlugin {
     // Scope is derived from the authorization layer, once — the branches the
     // caller may read — not from the rows: the History never enumerates its own
     // organizations (no cap), and the scope is pushed whole into the query.
-    const scope = await this.scopeFor(req);
+    const scope = await this.scopeFor(scopers, req);
     const rows = await store.page(filters, scope, limit + 1, cursor);
     const hasMore = rows.length > limit;
     const page = rows.slice(0, limit);
@@ -455,25 +434,36 @@ export default class LdapAudit extends DmPlugin {
     };
   }
 
+  /** The loaded authorization plugins that implement the History scope. */
+  private scopers(): { name: string; readableScope: ScopingAuthz }[] {
+    return Object.values(this.server.loadedPlugins).filter(
+      plugin =>
+        plugin.roles?.includes('authz') &&
+        typeof (plugin as { readableScope?: unknown }).readableScope ===
+          'function'
+    ) as unknown as { name: string; readableScope: ScopingAuthz }[];
+  }
+
   /**
-   * The caller's read scope, from the first authorization plugin that places
-   * them. Fails CLOSED: an anonymous or unplaceable caller is refused rather
-   * than shown everything, and a plugin that cannot answer hides the rows it
-   * governs rather than disclosing them.
+   * The caller's read scope, from the first plugin that places them: under
+   * composition a single authorization model judges a given request. Fails
+   * CLOSED: a caller none places is refused (403), and a plugin that cannot
+   * answer hides everything rather than disclosing it.
    */
-  private async scopeFor(req: Request): Promise<AuditScope> {
-    for (const plugin of Object.values(this.server.loadedPlugins)) {
-      const scoper = plugin as { readableScope?: ScopingAuthz };
-      if (!plugin.roles?.includes('authz') || !scoper.readableScope) continue;
+  private async scopeFor(
+    scopers: { name: string; readableScope: ScopingAuthz }[],
+    req: Request
+  ): Promise<AuditScope> {
+    for (const plugin of scopers) {
       let scope;
       try {
-        scope = await scoper.readableScope(req as DmRequest);
+        scope = await plugin.readableScope(req as DmRequest);
       } catch (err) {
         this.logger.warn(
           `${this.name}: ${plugin.name} could not scope the request, ` +
-            `hiding its branches: ${String(err)}`
+            `hiding everything: ${String(err)}`
         );
-        return { branches: [], excluded: [], global: false };
+        return { branches: [], global: false };
       }
       if (scope) return scope;
     }
@@ -483,16 +473,8 @@ export default class LdapAudit extends DmPlugin {
   }
 }
 
-/**
- * The scope method the History reads from an authorization plugin. Composition
- * keeps a single authorization model judging a given hook, so the first plugin
- * that places the caller is the one that governs them.
- */
-type ScopingAuthz = (
-  req: DmRequest
-) => Promise<
-  { branches: string[]; excluded: string[]; global: boolean } | undefined
->;
+/** The scope an authorization plugin opts in to give the History. */
+type ScopingAuthz = (req: DmRequest) => Promise<AuditScope | undefined>;
 
 /**
  * The parsed, validated filters. An unparseable `from`/`to` or a non-numeric

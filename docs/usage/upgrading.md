@@ -18,27 +18,10 @@ the server refuses to start with a URL configured. Leave `--audit-postgres-url`
 empty to run with the stream alone — then `pg` is not needed, and the console
 hides the History tab.
 
-The History endpoint scopes every read to the branches the caller may
-**read**, derived from the authorization plugin. A deployment that enables the
-queryable History must therefore load a search-scoping authorization plugin
-(`authzLinid1` or `authzPerBranch`); without one the endpoint refuses every
-request with `503`, rather than disclose every tenant's records, and a caller
-that plugin cannot place is refused with `403`. See
-[audit](plugins/ldap/audit.md).
-
-### Trash metadata attribute
-
-**Who is affected:** a deployment loading `core/ldap/trash` that wants the
-origin of trashed entries out of the clients' reach.
-
-By default nothing changes: the trash still records the original DN and the
-deletion date in `description`. To keep them where no client write through the
-API can reach, add to the schema an attribute every trashed entry may hold and
-name it with `--trash-metadata-attribute`; a client add or modify naming it is
-then refused with `403`. Entries already in the trash carry only the
-`description` line; they are still read from it, so they stay restorable and
-are purged on time. See
-[trash](plugins/ldap/trash.md#metadata-format).
+The History endpoint is scoped by `authzLinid1`, the only authorization
+plugin that implements it: load it, or the endpoint refuses every request with
+`503` rather than disclose every tenant's records. A caller it cannot place is
+refused with `403`. See [audit](plugins/ldap/audit.md#scope-and-the-live-search).
 
 ### Helpdesk and reader roles need a schema amendment
 

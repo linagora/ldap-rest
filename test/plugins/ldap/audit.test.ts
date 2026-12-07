@@ -14,10 +14,14 @@ import { Pool } from 'pg';
 import type { Response } from 'express';
 
 import { DM } from '../../../src/bin';
-import type { SearchResult } from '../../../src/lib/ldapActions';
+import type {
+  AttributesList,
+  SearchResult,
+} from '../../../src/lib/ldapActions';
 import AuthBase, { type DmRequest } from '../../../src/lib/auth/base';
 import type { Role } from '../../../src/abstract/plugin';
 import AuthzLinid1 from '../../../src/plugins/auth/authzLinid1';
+import AuthzPerBranch from '../../../src/plugins/auth/authzPerBranch';
 import AuthzScope from '../../../src/plugins/auth/authzScope';
 import ConfigApi from '../../../src/plugins/configApi';
 import OnLdapChange from '../../../src/plugins/ldap/onChange';
@@ -27,6 +31,7 @@ import LdapAudit from '../../../src/plugins/ldap/audit';
 import type { AuditRecord } from '../../../src/plugins/ldap/auditRecord';
 import type AuditStore from '../../../src/plugins/ldap/auditStore';
 import type { AuditScope } from '../../../src/plugins/ldap/auditStore';
+import { isDnInBranch } from '../../../src/lib/utils';
 import { skipIfMissingEnvVars } from '../../helpers/env';
 
 class TestAuthPlugin extends AuthBase {
@@ -123,6 +128,7 @@ describe('LdapAudit', function () {
     keep('DM_TRASH_WATCHED_BASES', top);
     keep('DM_TRASH_AUTO_CREATE', 'true');
     keep('DM_TRASH_PURGE_INTERVAL', '0');
+    keep('DM_AUTHZ_GLOBAL_BRANCHES', `ou=audglobal,${base}`);
 
     server = new DM();
     await server.ready;
@@ -188,6 +194,33 @@ describe('LdapAudit', function () {
     });
     expect(res.body.features.audit.endpoints.history).to.equal('/api/v1/audit');
   });
+
+  const uuidOf = async (dn: string): Promise<string> => {
+    const res = (await server.ldap.system.search(
+      { paged: false, scope: 'base', attributes: ['entryUUID'] },
+      dn
+    )) as SearchResult;
+    return String(res.searchEntries[0]?.entryUUID);
+  };
+
+  // A scope wide enough to read back whatever the writes under test produced.
+  const everything = (): AuditScope => ({
+    branches: [base],
+    global: true,
+  });
+
+  const recordFor = async (
+    uuid: string,
+    operation: string
+  ): Promise<AuditRecord | undefined> =>
+    waitFor(async () => {
+      const rows = await store.page(
+        { entryUuid: uuid, operation },
+        everything(),
+        50
+      );
+      return rows[0];
+    });
 
   describe('History read', function () {
     before(async () => {
@@ -298,7 +331,7 @@ describe('LdapAudit', function () {
 
       it('takes the scope of the first plugin that places the caller', async () => {
         answer = (): ReturnType<Answer> =>
-          Promise.resolve({ branches: [orgB], excluded: [], global: false });
+          Promise.resolve({ branches: [orgB], global: false });
         expect([...(await orgsOf(ADMIN_A))]).to.deep.equal([orgB]);
       });
 
@@ -321,35 +354,164 @@ describe('LdapAudit', function () {
     });
   });
 
-  describe('actor attribution of a trash restore and purge', function () {
-    const uuidOf = async (dn: string): Promise<string> => {
-      const res = (await server.ldap.system.search(
-        { paged: false, scope: 'base', attributes: ['entryUUID'] },
-        dn
-      )) as SearchResult;
-      return String(res.searchEntries[0]?.entryUUID);
-    };
+  /**
+   * The History scope must never show a record the live search filter of
+   * authzLinid1 hides from the same caller. Each fixture is written once, then
+   * read both ways, for an organization administrator and for the holder of
+   * the top organization.
+   */
+  describe('scope against the live search filter (authzLinid1)', function () {
+    const TOP_ADMIN = 'aud.admin.top';
+    let topAdminDn: string;
+    let fixtures: Record<string, string>;
+    const uuids: Record<string, string> = {};
 
-    // A scope wide enough to read back whatever the writes under test produced.
-    const everything = (): AuditScope => ({
-      branches: [],
-      excluded: [],
-      global: true,
+    before(async function () {
+      this.timeout(30000);
+      const users = `ou=users,${base}`;
+      const globalBranch = `ou=audglobal,${base}`;
+      topAdminDn = `uid=${TOP_ADMIN},${users}`;
+      fixtures = {
+        linkedA: `uid=aud.eq.a,${users}`,
+        linkedB: `uid=aud.eq.b,${users}`,
+        linkless: `uid=aud.eq.loose,${users}`,
+        inOrgA: `uid=aud.eq.inorg,${orgA}`,
+        outsideTop: `ou=aud.eq.out,${base}`,
+        inGlobal: `ou=aud.eq.g,${globalBranch}`,
+        linkedInGlobal: `uid=aud.eq.gl,${globalBranch}`,
+      };
+      const account = (uid: string, link?: string): AttributesList => ({
+        objectClass: ['top', 'twakeAccount', 'twakeWhitePages'],
+        uid,
+        cn: uid,
+        sn: 'Eq',
+        mail: `${uid}@example.com`,
+        ...(link ? { twakeDepartmentLink: link } : {}),
+      });
+      const unit = (ou: string): AttributesList => ({
+        objectClass: ['top', 'organizationalUnit'],
+        ou,
+      });
+      const cleanup = [...Object.values(fixtures), globalBranch, topAdminDn];
+      for (const dn of cleanup)
+        await server.ldap.system.delete(dn).catch(() => undefined);
+      await server.ldap.add(topAdminDn, account(TOP_ADMIN));
+      await server.ldap.system.modify(top, {
+        add: {
+          objectClass: 'twakeDepartment',
+          twakeLocalAdminLink: topAdminDn,
+        },
+      });
+      await server.ldap.add(globalBranch, unit('audglobal'));
+      const entries: Record<string, AttributesList> = {
+        linkedA: account('aud.eq.a', orgA),
+        linkedB: account('aud.eq.b', orgB),
+        linkless: account('aud.eq.loose'),
+        inOrgA: account('aud.eq.inorg'),
+        outsideTop: unit('aud.eq.out'),
+        inGlobal: unit('aud.eq.g'),
+        linkedInGlobal: account('aud.eq.gl', orgA),
+      };
+      for (const [name, dn] of Object.entries(fixtures)) {
+        await server.ldap.add(dn, entries[name]);
+        uuids[name] = await uuidOf(dn);
+        await recordFor(uuids[name], 'created');
+      }
     });
 
-    const recordFor = async (
-      uuid: string,
-      operation: string
-    ): Promise<AuditRecord | undefined> =>
-      waitFor(async () => {
-        const rows = await store.page(
-          { entryUuid: uuid, operation },
-          everything(),
-          50
-        );
-        return rows[0];
-      });
+    after(async function () {
+      this.timeout(30000);
+      await server.ldap.system
+        .modify(top, {
+          delete: {
+            twakeLocalAdminLink: topAdminDn,
+            objectClass: 'twakeDepartment',
+          },
+        })
+        .catch(() => undefined);
+      for (const dn of [
+        ...Object.values(fixtures),
+        `ou=audglobal,${base}`,
+        topAdminDn,
+      ])
+        await server.ldap.system.delete(dn).catch(() => undefined);
+    });
 
+    const live = async (uid: string, dn: string): Promise<boolean> => {
+      try {
+        const res = (await server.ldap.search(
+          { paged: false, scope: 'base', attributes: ['*'] },
+          dn,
+          { user: uid, headers: {} } as unknown as DmRequest
+        )) as SearchResult;
+        return res.searchEntries.length > 0;
+      } catch {
+        return false;
+      }
+    };
+    const inHistory = async (uid: string, uuid: string): Promise<boolean> => {
+      const res = await request
+        .get(`/api/v1/audit?entryUuid=${uuid}`)
+        .set(as(uid));
+      expect(res.status).to.equal(200);
+      return res.body.entries.length > 0;
+    };
+    const both = async (
+      uid: string
+    ): Promise<Record<string, [boolean, boolean]>> => {
+      const seen: Record<string, [boolean, boolean]> = {};
+      for (const [name, dn] of Object.entries(fixtures))
+        seen[name] = [await live(uid, dn), await inHistory(uid, uuids[name])];
+      return seen;
+    };
+
+    it('shows an organization administrator nothing live hides', async () => {
+      // [live, History]: the History is narrower on entries that carry no
+      // organization, which live are reference data every administrator reads.
+      expect(await both(ADMIN_A)).to.deep.equal({
+        linkedA: [true, true],
+        linkedB: [false, false],
+        linkless: [true, false],
+        inOrgA: [true, true],
+        outsideTop: [true, false],
+        inGlobal: [false, false],
+        linkedInGlobal: [false, false],
+      });
+    });
+
+    it('shows the holder of the top organization what it reads live', async () => {
+      expect(await both(TOP_ADMIN)).to.deep.equal({
+        linkedA: [true, true],
+        linkedB: [true, true],
+        linkless: [true, true],
+        inOrgA: [true, true],
+        outsideTop: [true, true],
+        inGlobal: [true, true],
+        linkedInGlobal: [true, true],
+      });
+    });
+
+    it('shows no org-less record to a holder of the tree who cannot read a global branch', async () => {
+      // As when --authz-global-organization lies outside what they hold.
+      const linid1 = server.loadedPlugins.authzLinid1 as AuthzLinid1;
+      const real = linid1.getUserPermissions.bind(linid1);
+      linid1.getUserPermissions = (
+        user,
+        branch
+      ): ReturnType<AuthzLinid1['getUserPermissions']> =>
+        isDnInBranch(branch, `ou=audglobal,${base}`)
+          ? Promise.resolve({ read: false, write: false, delete: false })
+          : real(user, branch);
+      try {
+        expect(await inHistory(TOP_ADMIN, uuids.linkless)).to.equal(false);
+        expect(await inHistory(TOP_ADMIN, uuids.linkedB)).to.equal(true);
+      } finally {
+        linid1.getUserPermissions = real;
+      }
+    });
+  });
+
+  describe('actor attribution of a trash restore and purge', function () {
     it('records a restore as a first-class event, attributed to the caller', async () => {
       const dn = `uid=aud.restore,${orgA}`;
       await server.ldap.system
@@ -375,7 +537,7 @@ describe('LdapAudit', function () {
         undefined
       );
       expect(rec!.actor).to.equal(ADMIN_A);
-      // Re-keyed onto the live DN, not the trash DN, so it sits with the rest
+      // Keyed on the live DN, not the trash DN, so it sits with the rest
       // of the entry's history.
       expect(rec!.dn).to.equal(dn);
       await server.ldap.system.delete(dn).catch(() => undefined);
@@ -399,7 +561,9 @@ describe('LdapAudit', function () {
       const rec = await recordFor(uuid, 'purged');
       expect(rec, 'a purge is recorded as "purged"').to.not.equal(undefined);
       expect(rec!.actor).to.equal(ADMIN_A);
-      expect(rec!.dn).to.equal(dn);
+      // Kept on the trash DN; the `deleted` record of the same entryUUID names
+      // the original one.
+      expect(rec!.dn).to.equal(`uid=aud.purge,${trashBase}`);
     });
 
     it('records a trashed group as "deleted" on the original DN, typed group', async () => {
@@ -432,7 +596,7 @@ describe('LdapAudit', function () {
   });
 });
 
-describe('LdapAudit, without a search-filtering authorization plugin', function () {
+describe('LdapAudit, with no authorization plugin that scopes the History', function () {
   let server: DM;
   let request: ReturnType<typeof supertest>;
   let admin: Pool;
@@ -470,9 +634,19 @@ describe('LdapAudit, without a search-filtering authorization plugin', function 
     keep('DM_AUDIT_ENABLED', 'true');
     keep('DM_AUDIT_POSTGRES_URL', process.env.DM_TEST_POSTGRES_URL);
     keep('DM_AUDIT_TABLE', table);
+    // Filters searches, but does not implement the History scope.
+    keep(
+      'DM_AUTHZ_PER_BRANCH_CONFIG',
+      JSON.stringify({
+        users: {
+          someone: { [process.env.DM_LDAP_BASE as string]: { read: true } },
+        },
+      })
+    );
     server = new DM();
     await server.ready;
     await server.registerPlugin('testAuth', new TestAuthPlugin(server));
+    await server.registerPlugin('authzPerBranch', new AuthzPerBranch(server));
     await server.registerPlugin('onLdapChange', new OnLdapChange(server));
     await server.registerPlugin('ldapAudit', new LdapAudit(server));
     server.setupErrorMiddleware();

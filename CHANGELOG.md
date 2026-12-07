@@ -8,9 +8,9 @@
   default** (enable with `--audit-enabled`). Every write is emitted as one
   structured winston line (stdout by default). With `--audit-postgres-url` set,
   each record is also stored in an indexed PostgreSQL table and `GET /v1/audit`
-  serves a cursor-paged History scoped to the branches the caller may read; it
-  refuses (503) unless an authorization plugin scopes searches, and refuses
-  (403) a caller no authorization plugin places.
+  serves a cursor-paged History scoped to the organizations the caller
+  administers. Scoping needs `authzLinid1`: without it the History refuses
+  every request (503).
   Writes are attributed to the administrator who made them, and password-like
   and binary values are never recorded. Pruned at `--audit-retention-days` (365
   by default). See [audit](docs/usage/plugins/ldap/audit.md) and the
@@ -51,14 +51,6 @@
 
 ### Security
 
-- `trash`: the original DN and deletion date of a trashed entry can be kept in
-  a server-only attribute named by `--trash-metadata-attribute`, which a
-  client write through the API cannot set (403), instead of the user-writable
-  `description`. Restore, listing, retention and the audit read it first. In
-  any case, a `description` line planted before the deletion to look like
-  trash metadata is removed when the entry is trashed, so it can no longer
-  redirect a restore. See [trash](docs/usage/plugins/ldap/trash.md#metadata-format)
-  and the [upgrade note](docs/usage/upgrading.md#trash-metadata-attribute).
 - Password redaction now also matches a credential attribute named by its
   numeric OID (`2.5.4.35`, `{2.5.4.35}`, `1.3.6.1.4.1.4203.1.3.4`), so a client
   that writes `userPassword` or `authPassword` under its OID no longer slips

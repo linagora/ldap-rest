@@ -52,47 +52,12 @@ export function encodeSnapshot(snapshot: TrashSnapshot): string {
 }
 
 /**
- * The original DN and the deletion time the trash records on a moved entry,
- * in one line. Written to the dedicated metadata attribute when one is
- * configured (server-only, non-forgeable), and — for backward compatibility
- * with entries trashed before it, and deployments that configure none — to the
- * free-text `description` otherwise.
+ * The free-text `description` the trash writes on a moved entry, holding the
+ * original DN and the deletion time. It survives the snapshot's retention in
+ * the store, so the purge and the listing read the deletion time from it.
  */
 export function encodeTrashMetadata(originalDn: string, date: Date): string {
   return `Deleted on ${date.toISOString()} from ${originalDn}`;
-}
-
-/** An attribute's values read case-insensitively, as a list of strings. */
-function attributeValues(
-  entry: Record<string, unknown>,
-  attribute: string
-): string[] {
-  const want = attribute.toLowerCase();
-  for (const key of Object.keys(entry))
-    if (key.toLowerCase() === want) return descriptionValues(entry[key]);
-  return [];
-}
-
-/**
- * Where a trashed entry came from and when, read authoritatively. The
- * configured metadata attribute is server-only — a client write to it is
- * refused — so it cannot be forged; `description` is read only as a fallback,
- * for an entry trashed before the attribute was configured. A planted
- * `description` line can therefore never win over the real origin.
- *
- * @param entry the trashed entry
- * @param metadataAttr the configured metadata attribute, when any
- */
-export function findTrashOrigin(
-  entry: Record<string, unknown>,
-  metadataAttr?: string
-): { originalDn: string; deletedAt: string } | undefined {
-  if (metadataAttr)
-    for (const text of attributeValues(entry, metadataAttr)) {
-      const parsed = parseTrashMetadata(text);
-      if (parsed) return parsed;
-    }
-  return findTrashMetadata(entry.description);
 }
 
 const TRASH_METADATA = /^Deleted on (\S+) from (.+)$/;

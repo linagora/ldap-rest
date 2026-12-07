@@ -61,20 +61,16 @@ interval, and dropped — the stream still has it.
 
 `GET ${api-prefix}/v1/audit` returns audit records, newest first.
 
-- **Scope**: the branches the caller may **read** come from the authorization
-  layer, resolved once and pushed whole into the query, so the History never
-  enumerates its own organizations and never caps them. A record is shown when
-  either end — its organization, or a move's far end — is one of those
-  branches or sits under it, and is not under a branch the caller's rules deny
-  read on (a `read: false` below a granted parent, with
-  `core/auth/authzPerBranch`). A rule granting read again below such a deny is
-  not honoured: that subtree stays hidden. A global caller (one who reads a
-  branch holding the whole tree) also sees the records that carry no
-  organization. The first authorization plugin that places the caller decides
-  the scope. The endpoint **fails closed**: without an authorization plugin
-  that scopes searches it refuses with **503**; a caller no authorization
-  plugin places is refused with **403**; a plugin that fails while scoping
-  yields an empty page.
+- **Scope**: a record is shown when either end — its organization, or a
+  move's far end — is one of the branches the caller reads or sits under one.
+  The branches come from an authorization plugin that implements the History
+  scope, currently `core/auth/authzLinid1` only; they are resolved once and
+  pushed whole into the query, so the History never enumerates its
+  organizations. The endpoint **fails closed**: with no such plugin loaded it
+  refuses with **503** (`authzPerBranch` alone does not scope it); a caller the
+  plugin cannot place is refused with **403**; a plugin that fails while
+  scoping yields an empty page. See [Scope and the live
+  search](#scope-and-the-live-search).
 - **Time limit**: one read runs for at most 10 seconds, then fails, so a slow
   read cannot hold the connections the audit writes need.
 - **Paging**: `limit` (default 100, max 1000) and an opaque `cursor`. When a
@@ -98,20 +94,20 @@ and the attribute deltas.
   differ; the scope resolves on the stored organization, because a deleted
   entry no longer has a place of its own.
 - **type** (`account`, `group` or `organization`) is read from the entry's
-  object class (an organization class, else a group class or a place under
-  `--ldap-group-base`, else an account), by the same rule the trash uses, so
-  the two never disagree.
+  object class (an organization class; else a place under `--ldap-group-base`
+  or a class that is exactly a standard group class or one of
+  `--group-classes`; else an account), by the same rule the trash uses, so the
+  two never disagree.
 - **Operation** states what the write was, so a console needs no knowledge of
   where the trash is: `created` (no before), `changed`, `moved` (a plain
   modifyDN), `deleted` (a delete, including the move into the trash),
   `restored` (a move back out of the trash), or `purged` (the permanent
-  removal of a trashed entry). A delete, restore and purge are **re-keyed onto
-  the original DN** and scoped by the entry's real organization, not the trash
-  branch, so `?dn=` finds the whole life of an entry. A purge reads the
-  original DN from the [trash metadata](trash.md#metadata-format); when the
-  entry carries none (`--trash-add-metadata=false`, or a failed stamp), the
-  `purged` record is kept on the trash DN with no organization — visible to a
-  global caller only — and a warning is logged. A restore's follow-up
+  removal of a trashed entry). A delete and a restore are keyed on the
+  original DN and scoped by the entry's organization, not the trash branch. A
+  purge stays on the **trash DN**: the trash metadata is user-writable, so the
+  audit never reads it. Its organization is the link the trashed entry still
+  carries, else none; `?entryUuid=` finds the whole life of an entry. A
+  restore's follow-up
   writes — references reapplied on other entries — carry the restore's
   `requestId`, so a console can group them. A bare modifyDN (a trashing, a
   restore, an out-of-band move) carries no attribute change and so is not an
@@ -130,7 +126,27 @@ A password-like or binary attribute is only ever recorded as having
 types (`userPassword`, the Samba, Kerberos and AD spellings…) and any
 attribute that is binary by its schema syntax, by the `;binary` option, or by
 name among the standard binary types (certificates, `jpegPhoto`…) — under any
-of its names or its OID.
+of its names or its OID. Until the server has read the directory schema, every
+value is recorded as changed only.
+
+## Scope and the live search
+
+The History must not show a record of an entry the caller cannot search live
+through `authzLinid1`. It scopes by the organization a record carries; the
+live filter judges an entry by its link, its place and the global branches.
+Where they differ, the History is the narrower one:
+
+- An **organization administrator** sees the records of the entries linked to,
+  or placed in, an organization they administer. Live, they also read the
+  link-less reference data — accounts in the users branch, entries outside
+  the top organization, groups — and entries whose link is in transit; the
+  History carries no organization for those, so it does not show them. A
+  multi-valued link is placed by its first value.
+- A **global** caller holds the directory base or the top organization and
+  reads every `--authz-global-branches` branch. Only a global caller sees the
+  records with no organization.
+- An entry in a **global branch** is recorded with no organization, whatever
+  link it carries: live it is read by its place, never by its link.
 
 ## Retention
 

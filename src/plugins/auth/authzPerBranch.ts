@@ -229,25 +229,6 @@ export default class AuthzPerBranch extends AuthzBase {
   }
 
   /**
-   * The branches a rule of the user's or their groups' denies read on
-   * (`read: false`). {@link AuthzBase.readableScope} subtracts them so a deny
-   * below a granted parent hides that subtree in the History, as the live
-   * search filter hides it per entry.
-   */
-  protected async deniedBranches(uid: string): Promise<string[]> {
-    if (!this.authConfig) return [];
-    const denied: string[] = [];
-    const scan = (rules?: { [branch: string]: BranchPermissions }): void => {
-      for (const [branch, perms] of Object.entries(rules ?? {}))
-        if (perms.read === false) denied.push(branch);
-    };
-    scan(this.authConfig.users?.[uid]);
-    for (const groupDn of await this.getUserGroups(uid))
-      scan(this.groupRules(groupDn) ?? undefined);
-    return [...new Set(denied)];
-  }
-
-  /**
    * The branches named by the user's rules and their groups'
    */
   async ruleBranches(uid: string): Promise<string[]> {

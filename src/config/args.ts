@@ -487,7 +487,6 @@ export interface Config {
   trash_base?: string;
   trash_watched_bases?: string;
   trash_add_metadata?: string;
-  trash_metadata_attribute?: string;
   trash_auto_create?: string;
 
   // Audit history plugin
