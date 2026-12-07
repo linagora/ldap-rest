@@ -108,6 +108,14 @@ class TrashPlugin extends DmPlugin {
     return this.retentionMs;
   }
 
+  /**
+   * The bases whose deletes go to the trash, as configured. Empty means every
+   * branch but the trash's own.
+   */
+  get watched(): readonly string[] {
+    return [...this.watchedBases];
+  }
+
   init(): void {
     this.startPurging();
   }

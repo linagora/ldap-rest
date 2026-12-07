@@ -53,6 +53,7 @@ import {
 import type Storage from '../storage.js';
 
 import type LdapEnterpriseRules from './enterpriseRules.js';
+import type TrashPlugin from './trash.js';
 import { trashOptionsOf } from './ldap.options.js';
 
 export const TrashIdParams = Type.Object({
@@ -165,6 +166,10 @@ export default class TrashApi extends DmPlugin {
       // Restore can only put memberships back when a snapshot was recorded,
       // which needs the storage plugin loaded.
       membershipRestore: this.snapshotStore() !== null,
+      // Read off the trash plugin itself, so the console's promise of a
+      // restore follows the very list the delete hook judges by
+      base: this.trashBase,
+      watchedBases: (this.server.loadedPlugins.trash as TrashPlugin).watched,
       endpoints: {
         list: `${this.config.api_prefix}/v1/trash`,
         restore: `${this.config.api_prefix}/v1/trash/:id/restore`,
