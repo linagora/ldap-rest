@@ -3493,6 +3493,36 @@
           },
           "500": {
             "description": "Internal server error"
+          },
+          "503": {
+            "description": "Uniqueness could not be verified",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "description": "e.g. 'unique'.",
+                      "type": "string"
+                    },
+                    "attribute": {
+                      "description": "The field at fault, e.g. uid or mail.",
+                      "type": "string"
+                    },
+                    "value": {
+                      "description": "The value at fault.",
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
           }
         },
         "tags": [

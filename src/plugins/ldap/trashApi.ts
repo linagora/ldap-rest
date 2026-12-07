@@ -26,6 +26,7 @@ import DmPlugin, {
   ConflictError,
   ForbiddenError,
   NotFoundError,
+  ServiceUnavailableError,
 } from '../../abstract/plugin.js';
 import type { DM } from '../../bin/index.js';
 import type { AttributesList, SearchResult } from '../../lib/ldapActions.js';
@@ -41,7 +42,6 @@ import {
   parseTrashMetadata,
 } from '../../lib/trashSnapshot.js';
 import {
-  escapeLdapFilter,
   getRdn,
   isDnInBranch,
   normalizeDn,
@@ -50,6 +50,7 @@ import {
 } from '../../lib/utils.js';
 import type Storage from '../storage.js';
 
+import type LdapEnterpriseRules from './enterpriseRules.js';
 import { trashOptionsOf } from './ldap.options.js';
 
 export const TrashIdParams = Type.Object({
@@ -195,6 +196,10 @@ export default class TrashApi extends DmPlugin {
         403: { schema: TrashError, description: 'Organization not allowed' },
         404: { schema: TrashError, description: 'No such trashed entry' },
         409: { schema: TrashError, description: 'Identifier or mail retaken' },
+        503: {
+          schema: TrashError,
+          description: 'Uniqueness could not be verified',
+        },
       },
       summary: 'Restore a trashed entry to its organization',
       tags: ['Trash'],
@@ -448,32 +453,37 @@ export default class TrashApi extends DmPlugin {
         req
       );
 
-    await this.assertFree(originalDn, entry);
+    // Held until the entry is back in place, so a concurrent restore or write
+    // cannot take a value this one just found free (the move enforces none).
+    const releaseUnique = await this.assertFree(originalDn, entry);
+    try {
+      const snapshot = await this.snapshotOf(trashDn);
 
-    const snapshot = await this.snapshotOf(trashDn);
+      // Restore is privileged and already judged above; the move and the
+      // writes below are the server's, like the strip that trashing did.
+      // eslint-disable-next-line no-restricted-syntax
+      await this.server.ldap.system.move(trashDn, originalDn);
 
-    // Restore is privileged and already judged above; the move and the writes
-    // below are the server's, like the strip that trashing did.
-    // eslint-disable-next-line no-restricted-syntax
-    await this.server.ldap.system.move(trashDn, originalDn);
+      if (organization && linkAttr)
+        await this.server.ldap.system.modify(originalDn, {
+          replace: { [linkAttr]: organization },
+        });
 
-    if (organization && linkAttr)
-      await this.server.ldap.system.modify(originalDn, {
-        replace: { [linkAttr]: organization },
-      });
+      await this.stripTrashMetadata(originalDn, entry);
 
-    await this.stripTrashMetadata(originalDn, entry);
+      if (snapshot) await this.reapplyReferences(snapshot, originalDn);
 
-    if (snapshot) await this.reapplyReferences(snapshot, originalDn);
+      const store = this.snapshotStore();
+      if (store)
+        await store
+          .delete(TRASH_SNAPSHOT_NAMESPACE, normalizeDn(trashDn))
+          .catch(() => undefined);
 
-    const store = this.snapshotStore();
-    if (store)
-      await store
-        .delete(TRASH_SNAPSHOT_NAMESPACE, normalizeDn(trashDn))
-        .catch(() => undefined);
-
-    this.logger.info(`Trash: restored ${originalDn}`);
-    return { restored: originalDn };
+      this.logger.info(`Trash: restored ${originalDn}`);
+      return { restored: originalDn };
+    } finally {
+      releaseUnique();
+    }
   }
 
   /**
@@ -560,14 +570,30 @@ export default class TrashApi extends DmPlugin {
   }
 
   /**
-   * Refuse a restore that would clash: an entry already at the original DN, or
-   * another entry holding the same mail. Read as the server — a name is taken
-   * whoever may read the entry holding it.
+   * Refuse a restore that would clash, and hold the uniqueness locks until the
+   * restore is done so a concurrent write cannot take a value found free.
+   *
+   * Two clashes are refused. The identifier — an entry already at the original
+   * DN — is checked here. Every value the schema declares unique (mail and its
+   * aliases together, an employee id…) is delegated to `ldapEnterpriseRules`,
+   * which drives the check off the same `unique` declarations the write path
+   * enforces, with its locks, so a restore grants nothing a create could not
+   * and the check cannot drift from the schema. The move writes as the server
+   * and never meets those rules otherwise. A trashed entry is not counted as a
+   * holder, so the entry's own copy still in the trash is not a clash with
+   * itself. Without that plugin, nothing enforces the schema's uniqueness on
+   * any write path, so the restore matches it and checks only the identifier.
+   *
+   * @returns a function releasing the uniqueness locks; call it once the
+   * restore has written the entry, or failed to, in a `finally`
+   * @throws ConflictError when a value is already taken (409, no holder named)
+   * @throws ServiceUnavailableError when the uniqueness check cannot run (503):
+   * running as the server, an unverifiable restore is refused, not let through
    */
   private async assertFree(
     originalDn: string,
     entry: AttributesList
-  ): Promise<void> {
+  ): Promise<() => void> {
     try {
       const existing = (await this.server.ldap.system.search(
         { paged: false, scope: 'base', attributes: ['1.1'] },
@@ -590,45 +616,23 @@ export default class TrashApi extends DmPlugin {
       // Not there: the DN is free, which is what a restore needs
     }
 
-    const mailAttr = this.config.mail_attribute || 'mail';
-    const mails = entry[mailAttr];
-    const base = this.config.ldap_base;
-    if (!base || mails === undefined || mails === null) return;
-    const values = (Array.isArray(mails) ? mails : [mails]).map(String);
-    for (const mail of values) {
-      if (!mail) continue;
-      // As the server, across the whole base: a mail held anywhere, even in an
-      // organization the caller cannot see, would become a duplicate once the
-      // restore moves the entry back (the move enforces no uniqueness), and a
-      // duplicate mail breaks routing. This is not an oracle: the clash is
-      // reported without naming where the mail is held, and creating an account
-      // with that mail already tells the caller it is taken.
-      let holders: { dn: unknown }[];
-      try {
-        const found = (await this.server.ldap.system.search(
-          {
-            paged: false,
-            scope: 'sub',
-            filter: `(${mailAttr}=${escapeLdapFilter(mail)})`,
-            attributes: ['1.1'],
-          },
-          base
-        )) as SearchResult;
-        holders = found.searchEntries ?? [];
-      } catch {
-        holders = [];
-      }
-      // A live entry holds the mail: the trash does not count — the entry
-      // being restored, and any other trashed entry, keep the address they
-      // carried.
-      const clash = holders.some(
-        other => !isDnInBranch(String(other.dn), this.trashBase)
+    const rules = this.requirePlugin<LdapEnterpriseRules>(
+      'ldapEnterpriseRules'
+    );
+    if (!rules) return () => undefined;
+    try {
+      return await rules.assertUnique(originalDn, entry, this.trashBase);
+    } catch (error) {
+      if (error instanceof ConflictError) throw error;
+      // The uniqueness search could not run (directory unavailable, size
+      // limit). As the server, a restore that cannot be verified is refused
+      // rather than let a duplicate value in.
+      this.logger.warn(
+        `Trash: refusing restore of ${originalDn}, uniqueness unverifiable: ${String(error)}`
       );
-      if (clash)
-        throw new ConflictError(
-          `Cannot restore ${originalDn}: the mail ${mail} is already in use`,
-          { code: 'unique', attribute: mailAttr, value: mail }
-        );
+      throw new ServiceUnavailableError(
+        'could not verify uniqueness, restore refused'
+      );
     }
   }
 

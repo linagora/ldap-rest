@@ -22,6 +22,7 @@ import type { AttributesList } from '../../../src/lib/ldapActions';
 import AuthBase, { type DmRequest } from '../../../src/lib/auth/base';
 import type { Role } from '../../../src/abstract/plugin';
 import AuthzLinid1 from '../../../src/plugins/auth/authzLinid1';
+import LdapEnterpriseRules from '../../../src/plugins/ldap/enterpriseRules';
 import LdapFlatGeneric from '../../../src/plugins/ldap/flatGeneric';
 import LdapGroups from '../../../src/plugins/ldap/groups';
 import LdapOrganizations from '../../../src/plugins/ldap/organizations';
@@ -147,6 +148,13 @@ describe('Trash API scope (by organization)', function () {
       'ldapOrganizations',
       new LdapOrganizations(server)
     );
+    // The restore delegates its uniqueness check to this plugin, as a
+    // Twake deployment loads it; registered before the trash so its delete
+    // guard sees the entry while it is still in place.
+    await server.registerPlugin(
+      'ldapEnterpriseRules',
+      new LdapEnterpriseRules(server)
+    );
     storage = new Storage(server);
     await server.registerPlugin('storage', storage);
     await server.registerPlugin('trash', new TrashPlugin(server));
@@ -203,11 +211,16 @@ describe('Trash API scope (by organization)', function () {
 
   it('refuses a restore that would duplicate a mail held outside the caller scope', async () => {
     // A live entry in organization B (which admin A cannot see) holds the mail
-    // that trashed IN_A carries. The restore moves as the server and enforces
-    // no uniqueness, so the clash must be caught here, server-wide, or the
-    // directory ends with two accounts on one mail.
+    // that trashed IN_A is made to carry. The restore moves as the server and
+    // enforces no uniqueness, so the clash must be caught here, server-wide, or
+    // the directory ends with two accounts on one mail. The clash entry takes
+    // a free address and IN_A's trash copy is given it afterwards, past the
+    // rules that would refuse a live duplicate — the state a restore must
+    // still catch on its own.
     const clash = `${tag}.clash`;
     const clashDn = `uid=${clash},${userBranch}`;
+    const trashDn = `uid=${IN_A},${trashBase}`;
+    const shared = `${tag}.shared@example.com`;
     await server.ldap.add(clashDn, {
       objectClass: ['top', 'twakeAccount', 'twakeWhitePages'],
       uid: clash,
@@ -215,10 +228,11 @@ describe('Trash API scope (by organization)', function () {
       sn: 'Clash',
       givenName: 'Test',
       displayName: 'Clash',
-      mail: `${IN_A}@example.com`,
+      mail: shared,
       twakeDepartmentLink: orgB,
       twakeDepartmentPath: tag,
     });
+    await server.ldap.system.modify(trashDn, { replace: { mail: shared } });
     try {
       const res = await request
         .post(`/api/v1/trash/uid=${IN_A}/restore`)
@@ -230,7 +244,108 @@ describe('Trash API scope (by organization)', function () {
       expect(ids(still)).to.include(`uid=${IN_A}`);
     } finally {
       await server.ldap.delete(clashDn).catch(() => undefined);
+      // Put IN_A's own address back so the later restore test is unaffected.
+      await server.ldap.system
+        .modify(trashDn, { replace: { mail: `${IN_A}@example.com` } })
+        .catch(() => undefined);
     }
+  });
+
+  it('refuses a restore whose alias clashes with a live mail (cross-attribute uniqueness)', async () => {
+    // mail and mailAlternateAddress are unique together across the base: a
+    // trashed entry whose alias is a live entry's primary mail must be refused,
+    // which the hand-written mail-only check could not see.
+    const live = `${tag}.aliaslive`;
+    const liveDn = `uid=${live},${userBranch}`;
+    const victim = `${tag}.aliasvictim`;
+    const victimUserDn = `uid=${victim},${userBranch}`;
+    const victimTrashDn = `uid=${victim},${trashBase}`;
+    const shared = `${tag}.aliasshared@example.com`;
+    await server.ldap.add(liveDn, {
+      objectClass: ['top', 'twakeAccount', 'twakeWhitePages'],
+      uid: live,
+      cn: live,
+      sn: 'Alias',
+      givenName: 'Live',
+      displayName: 'Alias Live',
+      mail: shared,
+      twakeDepartmentLink: orgA,
+      twakeDepartmentPath: tag,
+    });
+    await server.ldap.add(victimUserDn, {
+      objectClass: ['top', 'twakeAccount', 'twakeWhitePages'],
+      uid: victim,
+      cn: victim,
+      sn: 'Alias',
+      givenName: 'Victim',
+      displayName: 'Alias Victim',
+      mail: `${victim}@example.com`,
+      twakeDepartmentLink: orgA,
+      twakeDepartmentPath: tag,
+    });
+    await server.ldap.delete(victimUserDn);
+    // Give the trashed victim an alias equal to the live entry's mail, past
+    // the rules that would refuse it on a live entry.
+    await server.ldap.system.modify(victimTrashDn, {
+      add: { mailAlternateAddress: shared },
+    });
+    try {
+      const res = await request
+        .post(`/api/v1/trash/uid=${victim}/restore`)
+        .set(as(ADMIN_A));
+      expect(res.status).to.equal(409);
+      expect(res.body).to.include({ code: 'unique' });
+      const still = await request.get('/api/v1/trash').set(as(ADMIN_A));
+      expect(ids(still)).to.include(`uid=${victim}`);
+    } finally {
+      await server.ldap.delete(liveDn).catch(() => undefined);
+      await server.ldap.delete(victimUserDn).catch(() => undefined);
+      await server.ldap.delete(victimTrashDn).catch(() => undefined);
+    }
+  });
+
+  it('refuses a restore, failing closed, when uniqueness cannot be verified', async () => {
+    // Running as the server, a restore whose uniqueness cannot be checked must
+    // be refused, not let through. The uniqueness search is made to fail.
+    const victim = `${tag}.failclosed`;
+    const victimUserDn = `uid=${victim},${userBranch}`;
+    const victimTrashDn = `uid=${victim},${trashBase}`;
+    await server.ldap.add(victimUserDn, {
+      objectClass: ['top', 'twakeAccount', 'twakeWhitePages'],
+      uid: victim,
+      cn: victim,
+      sn: 'Fail',
+      givenName: 'Closed',
+      displayName: 'Fail Closed',
+      mail: `${victim}@example.com`,
+      twakeDepartmentLink: orgA,
+      twakeDepartmentPath: tag,
+    });
+    await server.ldap.delete(victimUserDn);
+
+    const original = server.ldap.system.search.bind(server.ldap.system);
+    // Fail only the uniqueness search (filtered on the mail attribute); the
+    // reads the restore makes beforehand must still answer.
+    server.ldap.system.search = ((
+      options: { filter?: string },
+      base: string
+    ) =>
+      options?.filter && /mail/i.test(options.filter)
+        ? Promise.reject(new Error('directory unavailable'))
+        : original(options, base)) as typeof server.ldap.system.search;
+    try {
+      const res = await request
+        .post(`/api/v1/trash/uid=${victim}/restore`)
+        .set(as(ADMIN_A));
+      expect(res.status).to.equal(503);
+    } finally {
+      server.ldap.system.search = original;
+    }
+    // Still in the trash: the restore did not move it.
+    const still = await request.get('/api/v1/trash').set(as(ADMIN_A));
+    expect(ids(still)).to.include(`uid=${victim}`);
+    await server.ldap.delete(victimUserDn).catch(() => undefined);
+    await server.ldap.delete(victimTrashDn).catch(() => undefined);
   });
 
   it('refuses, before moving, a restore into an organization the caller does not manage', async () => {

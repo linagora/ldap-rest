@@ -77,6 +77,17 @@ write it in the organization it was deleted from, judged by the authorization
 plugins on its original DN. A caller who may not manage it is answered as for
 an entry that is not there.
 
+**Refusing a clash.** The move back enforces no uniqueness, so a restore is
+checked first. It is refused with `409` when another entry already holds the
+original DN, or, with
+[`core/ldap/enterpriseRules`](enterprise-rules.md) loaded, when a value the
+schema declares unique — a mail address or one of its aliases, an employee
+id — is already used by a live entry anywhere in the directory; the clash does
+not name where the value is held. The same locks the normal write path takes
+are held across the move, so two concurrent restores cannot take one value. A
+restore whose uniqueness cannot be verified (the directory is unavailable) is
+refused with `503` rather than risk a duplicate.
+
 **Restoring the links.** A move to the trash frees the entry's DN, so the
 group and organization plugins strip every reference to it. Before the move,
 the trash records those references in the
