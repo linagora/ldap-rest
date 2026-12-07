@@ -145,8 +145,11 @@ Where they differ, the History is the narrower one:
 - A **global** caller holds the directory base or the top organization and
   reads every `--authz-global-branches` branch. Only a global caller sees the
   records with no organization.
-- An entry in a **global branch** is recorded with no organization, whatever
-  link it carries: live it is read by its place, never by its link.
+- A change with either end in an `--authz-global-branches` branch — by DN or
+  by link, before or after — is recorded with no organization, so only a
+  global caller sees it. One gap remains: such an entry whose link points
+  outside the top organization is refused live to a caller who holds the top
+  organization but not the base, yet shown in the History.
 
 ## Retention
 

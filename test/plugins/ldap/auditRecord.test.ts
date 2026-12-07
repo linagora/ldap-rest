@@ -460,6 +460,35 @@ describe('audit record builder', function () {
     expect(deltas.title).to.not.equal(undefined);
   });
 
+  it('records org-less a change touching a global branch, by DN or by link', function () {
+    const restricted = `ou=restricted,${ORG_A}`;
+    const guarded: AuditTopology = {
+      ...topology,
+      globalBranches: [restricted],
+    };
+    const linked = user('jdoe', restricted);
+    const created = buildAuditRecord(
+      String(linked.dn),
+      null,
+      linked,
+      context,
+      guarded
+    );
+    expect(created!.org).to.equal(undefined);
+    // A move out of an organization into it: neither end is kept.
+    const before = user('jdoe', ORG_A);
+    const after = { ...before, dn: `uid=jdoe,${restricted}` } as Entry;
+    const moved = buildAuditRecord(
+      String(after.dn),
+      before,
+      after,
+      context,
+      guarded
+    );
+    expect(moved!.operation).to.equal('moved');
+    expect([moved!.org, moved!.orgTo]).to.deep.equal([undefined, undefined]);
+  });
+
   it('keeps a purge of an entry with no link org-less', function () {
     const trashDn = `uid=jdoe,${TRASH}`;
     const before = {

@@ -18,7 +18,7 @@ import type {
   SearchResult,
 } from '../../lib/ldapActions.js';
 import type { BranchPermissions } from '../../config/args.js';
-import { identityFor, type DmRequest } from '../../lib/auth/base.js';
+import type { DmRequest } from '../../lib/auth/base.js';
 import AuthzBase, { mostSpecificBranchRule } from '../../lib/authz/base.js';
 import { AuthzRefusedError } from '../../lib/errors.js';
 import { filterAttributeKey } from '../../lib/ldapFilter.js';
@@ -1399,26 +1399,24 @@ export default class AuthzLinid1 extends AuthzBase {
 
   /**
    * The organizations a caller reads, for the audit History, which scopes its
-   * records by the organization each one carries: the same judgement the
-   * search filter makes of an account by its link. Every branch this plugin
-   * grants is read in full, with no narrower rule refusing part of it, so the
-   * list of branches is the whole answer.
+   * records by the organization each one carries: the judgement the search
+   * filter makes of an account by its link. The global branches are the
+   * exception, judged by their own rules wherever they sit: the audit records
+   * any change touching one with no organization.
    *
-   * `global` lets the caller also read the records that carry no organization
-   * (link-less entries outside an organization, entries in a global branch,
-   * purges of link-less entries). Live, some of those are global branches, so
-   * only a caller holding the base or the top organization, and reading every
-   * global branch, is shown them. See `docs/usage/plugins/ldap/audit.md`.
+   * `global` lets the caller also read the records that carry no
+   * organization. Only a caller holding the base or the top organization, and
+   * reading every global branch, is global. See
+   * `docs/usage/plugins/ldap/audit.md`.
    *
    * @returns undefined when this plugin does not place the caller
+   * @throws AuthzRefusedError when the caller is refused, as by every hook
    */
   async readableScope(
     req: DmRequest
   ): Promise<{ branches: string[]; global: boolean } | undefined> {
     if (this.shouldSkipAuthorization(req)) return undefined;
-    const user = await this.resolveUser(
-      identityFor(req, this.config).value as string
-    );
+    const user = await this.resolveCaller(req);
     if (!user) return undefined;
     const branches = await this.getAuthorizedBranches(user);
     const top = this.config.ldap_top_organization;

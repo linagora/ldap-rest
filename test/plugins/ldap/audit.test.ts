@@ -31,6 +31,7 @@ import LdapAudit from '../../../src/plugins/ldap/audit';
 import type { AuditRecord } from '../../../src/plugins/ldap/auditRecord';
 import type AuditStore from '../../../src/plugins/ldap/auditStore';
 import type { AuditScope } from '../../../src/plugins/ldap/auditStore';
+import { AuthzRefusedError } from '../../../src/lib/errors';
 import { isDnInBranch } from '../../../src/lib/utils';
 import { skipIfMissingEnvVars } from '../../helpers/env';
 
@@ -289,14 +290,44 @@ describe('LdapAudit', function () {
       ).to.equal(true);
     });
 
+    it('refuses with 403 a caller the authorization layer refuses', async () => {
+      // As a disabled account: refused by every hook, so by the History too.
+      const linid1 = server.loadedPlugins.authzLinid1 as AuthzLinid1;
+      const real = linid1.resolveUser.bind(linid1);
+      linid1.resolveUser = (uid: string): Promise<string | null> =>
+        uid === 'aud.disabled'
+          ? Promise.reject(new AuthzRefusedError(`User ${uid} is not enabled`))
+          : real(uid);
+      try {
+        const res = await request
+          .get('/api/v1/audit?limit=100')
+          .set(as('aud.disabled'));
+        expect(res.status).to.equal(403);
+        expect(res.body.entries).to.equal(undefined);
+      } finally {
+        linid1.resolveUser = real;
+      }
+    });
+
     it('refuses with 403 a caller no authorization plugin places', async () => {
       const res = await request
         .get('/api/v1/audit?limit=100')
         .set(as('aud.nobody.anywhere'));
       expect(res.status).to.equal(403);
       expect(res.body.entries).to.equal(undefined);
-      // Refused by the History's own scoping, not earlier on the way
-      expect(JSON.stringify(res.body)).to.match(/can scope this request/);
+      // Even where the operator lets an unresolved identity through the
+      // hooks, the History does not serve it unscoped.
+      const policy = server.config.authz_unresolved_user;
+      server.config.authz_unresolved_user = 'allow';
+      try {
+        const allowed = await request
+          .get('/api/v1/audit?limit=100')
+          .set(as('aud.nobody.elsewhere'));
+        expect(allowed.status).to.equal(403);
+        expect(JSON.stringify(allowed.body)).to.match(/can scope this request/);
+      } finally {
+        server.config.authz_unresolved_user = policy;
+      }
     });
 
     describe('with several scoping plugins', function () {
@@ -449,9 +480,16 @@ describe('LdapAudit', function () {
         return false;
       }
     };
-    const inHistory = async (uid: string, uuid: string): Promise<boolean> => {
+    const inHistory = async (
+      uid: string,
+      uuid: string,
+      operation?: string
+    ): Promise<boolean> => {
       const res = await request
-        .get(`/api/v1/audit?entryUuid=${uuid}`)
+        .get(
+          `/api/v1/audit?entryUuid=${uuid}` +
+            (operation ? `&operation=${operation}` : '')
+        )
         .set(as(uid));
       expect(res.status).to.equal(200);
       return res.body.entries.length > 0;
@@ -507,6 +545,37 @@ describe('LdapAudit', function () {
         expect(await inHistory(TOP_ADMIN, uuids.linkedB)).to.equal(true);
       } finally {
         linid1.getUserPermissions = real;
+      }
+    });
+
+    it('hides a move into a global branch from the organization it left', async () => {
+      const from = `uid=aud.eq.mv,ou=users,${base}`;
+      const to = `uid=aud.eq.mv,ou=audglobal,${base}`;
+      for (const dn of [from, to])
+        await server.ldap.system.delete(dn).catch(() => undefined);
+      await server.ldap.add(from, {
+        objectClass: ['top', 'twakeAccount', 'twakeWhitePages'],
+        uid: 'aud.eq.mv',
+        cn: 'aud.eq.mv',
+        sn: 'Eq',
+        mail: 'aud.eq.mv@example.com',
+        twakeDepartmentLink: orgA,
+      });
+      try {
+        const uuid = await uuidOf(from);
+        await server.ldap.system.move(from, to);
+        await recordFor(uuid, 'moved');
+        expect([
+          await live(ADMIN_A, to),
+          await inHistory(ADMIN_A, uuid, 'moved'),
+        ]).to.deep.equal([false, false]);
+        expect([
+          await live(TOP_ADMIN, to),
+          await inHistory(TOP_ADMIN, uuid, 'moved'),
+        ]).to.deep.equal([true, true]);
+      } finally {
+        for (const dn of [from, to])
+          await server.ldap.system.delete(dn).catch(() => undefined);
       }
     });
   });
