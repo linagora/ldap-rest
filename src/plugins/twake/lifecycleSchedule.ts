@@ -147,16 +147,31 @@ export default class TwakeLifecycleSchedule extends DmPlugin {
   }
 
   afterLoad(): void {
-    if (!this.authzLoaded())
+    if (!this.searchesFiltered())
       this.logger.warn(
-        `${this.name}: no authorization plugin loaded, ${this.config.api_prefix}/v1/lifecycle/upcoming will refuse every request`
+        `${this.name}: nothing filters searches (no ldapsearchfilter hook), ${this.config.api_prefix}/v1/lifecycle/upcoming will refuse every request`
       );
+    for (const entity of this.userEntities()) {
+      const slots = this.slotsOf(entity);
+      if (
+        slots &&
+        slots.disableAttr &&
+        slots.disabledValue &&
+        !slots.enabledValue
+      )
+        this.logger.warn(
+          `${this.name}: ${entity.pluralName} declare no enabled state, so no account there is ever disabled`
+        );
+    }
   }
 
-  private authzLoaded(): boolean {
-    return Object.values(this.server.loadedPlugins).some(plugin =>
-      (plugin as { roles?: Role[] }).roles?.includes('authz')
-    );
+  /**
+   * Whether a hook actually narrows searches to the caller. The `upcoming`
+   * read is only safe behind one; an authorization plugin's mere presence is
+   * not it (one loaded without its config scopes nothing).
+   */
+  private searchesFiltered(): boolean {
+    return this.hookBus.has('ldapsearchfilter');
   }
 
   getConfigApiData(): Record<string, unknown> {
@@ -186,10 +201,10 @@ export default class TwakeLifecycleSchedule extends DmPlugin {
      * @openapi
      * summary: Scheduled lifecycle actions due soon
      * description: |
-     *   Lists the accounts the caller administers whose disable date or
-     *   deletion date falls within the coming `days` (7 by default). The
-     *   listing is scoped like any other read: an account the caller may not
-     *   read is not shown.
+     *   Lists accounts whose disable date or deletion date falls within the
+     *   coming `days` (7 by default). Requires an authorization plugin that
+     *   filters searches (answers `503` with none); the listing is only as
+     *   scoped to the caller as that plugin is configured to be.
      * tags:
      *   - Twake
      * parameters:
@@ -209,12 +224,12 @@ export default class TwakeLifecycleSchedule extends DmPlugin {
       query: UpcomingQuery,
       responses: { 200: UpcomingResponse },
       handler: async ({ req, res, query }) => {
-        // The window reads across every branch and is kept to the caller's own
-        // by an authorization plugin's search scoping. With none loaded the
-        // read would be unscoped, so it is refused rather than served open.
-        if (!this.authzLoaded())
+        // The window reads across every branch; only an ldapsearchfilter hook
+        // keeps a result to the caller's own. Without one the read would be
+        // unscoped, so it is refused rather than served open.
+        if (!this.searchesFiltered())
           throw new ServiceUnavailableError(
-            `${this.name}: ${this.config.api_prefix}/v1/lifecycle/upcoming needs an authorization plugin`
+            `${this.name}: ${this.config.api_prefix}/v1/lifecycle/upcoming needs a search-filtering authorization plugin`
           );
         const days = query.days ?? DEFAULT_DAYS;
         const limit = query.limit ?? DEFAULT_LIMIT;
@@ -332,10 +347,19 @@ export default class TwakeLifecycleSchedule extends DmPlugin {
     { deletionAttr }: LifecycleSlots
   ): Promise<number> {
     if (!deletionAttr) return 0;
+    // When `twake/tombstone` soft-deletes in place and keeps the deletion
+    // date, a tombstone would match again every run and its delete replay a
+    // no-op; skipping the already-marked keeps that out of the sweep.
+    const { deleted: tombstoneAttr, deletedValue } = lifecycleAttributes(
+      this.config
+    );
+    const notTombstoned = tombstoneAttr
+      ? `(!(${tombstoneAttr}=${escapeLdapFilter(deletedValue)}))`
+      : '';
     const due = await this.dueEntries(
       entity,
       deletionAttr,
-      `(${deletionAttr}=*)`,
+      `(&(${deletionAttr}=*)${notTombstoned})`,
       []
     );
     let deleted = 0;
@@ -407,8 +431,8 @@ export default class TwakeLifecycleSchedule extends DmPlugin {
       if (dateAttrs.length === 0) continue;
       const displayAttr = roleAttribute(entity.schema, 'displayName');
       const filter = `(|${dateAttrs.map(a => `(${a}=*)`).join('')})`;
-      // Scoped to the caller: the request-bound search filters out what the
-      // caller may not read, and refuses a caller administering nothing.
+      // Request-bound, so an ldapsearchfilter hook narrows the result to the
+      // caller; how much it narrows is the authorization plugin's to decide.
       const pages = (await this.server.ldap.search(
         {
           scope: 'sub',
@@ -454,10 +478,7 @@ export default class TwakeLifecycleSchedule extends DmPlugin {
 
 /**
  * Midnight UTC of the date in `attr`, in ms, or undefined when unreadable.
- *
- * Read with the strict parser the erase guard uses, not the loose directory
- * reader: a sweep that disables and deletes must refuse a value it cannot
- * read as a canonical date rather than coerce `1` or `Jan 1` into one.
+ * Parsed strictly, see `docs/usage/plugins/twake/lifecycle-schedule.md`.
  */
 function dateOf(
   entry: Record<string, AttributeValue>,

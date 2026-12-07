@@ -74,6 +74,12 @@ Keep the trash base (`--trash-base`) **outside** the branches the task sweeps.
 A tombstone left under a swept branch still carries its deletion date, so the
 next run would try to delete it again.
 
+With `core/twake/tombstone`, which soft-deletes an account in place instead of
+moving it, list the deletion-date attribute in
+`--twake-tombstone-clear-attributes` so the date is dropped when the account is
+tombstoned. The task already skips an account already marked a tombstone, but
+dropping the date also keeps it out of the sweep's search.
+
 | Option                                | Default | Meaning                                       |
 | ------------------------------------- | ------- | --------------------------------------------- |
 | `--twake-lifecycle-schedule-enabled`  | `false` | Run the task; off by default                  |
@@ -81,15 +87,17 @@ next run would try to delete it again.
 
 ## Upcoming view
 
-`GET ${api_prefix}/v1/lifecycle/upcoming?days=N` lists the accounts whose
-disable date or deletion date falls within the coming `N` days (7 by default,
-`limit` entries at most). The listing is scoped like any other read: an account
-the caller may not read is not shown, and a caller administering nothing is
-refused.
+`GET ${api_prefix}/v1/lifecycle/upcoming?days=N` lists accounts whose disable
+date or deletion date falls within the coming `N` days (7 by default, `limit`
+entries at most).
 
-The scoping is an authorization plugin's work, so the endpoint **needs one
-loaded**. With none, it would read across every branch unscoped; it answers
-`503` to every caller instead, and the plugin logs a warning at start-up.
+The window reads across every branch; narrowing a result to the caller is an
+`ldapsearchfilter` hook's work. The endpoint therefore **requires an
+authorization plugin that filters searches**: with none it reads unscoped, so
+it answers `503` to every caller instead (and the plugin logs a warning at
+start-up). How much the listing is narrowed is that plugin's to decide — the
+endpoint is only as scoped as the plugin is configured to be. An authorization
+plugin loaded without its configuration may scope nothing.
 
 ```json
 {

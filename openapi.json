@@ -6264,7 +6264,7 @@
     "/api/v1/lifecycle/upcoming": {
       "get": {
         "summary": "Scheduled lifecycle actions due soon",
-        "description": "Lists the accounts the caller administers whose disable date or\ndeletion date falls within the coming `days` (7 by default). The\nlisting is scoped like any other read: an account the caller may not\nread is not shown.\n",
+        "description": "Lists accounts whose disable date or deletion date falls within the\ncoming `days` (7 by default). Requires an authorization plugin that\nfilters searches (answers `503` with none); the listing is only as\nscoped to the caller as that plugin is configured to be.\n",
         "parameters": [
           {
             "in": "query",

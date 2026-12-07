@@ -24,8 +24,10 @@ It needs the disable date in its own directory attribute, `twakeDisableDate`
 [`twake-disable-date-schema-amendment.ldif`](../client-development/examples/ldif/twake-disable-date-schema-amendment.ldif),
 or name an existing attribute with `--twake-lifecycle-disable-at-attribute`.
 
-`GET ${api_prefix}/v1/lifecycle/upcoming` answers `503` unless an authorization
-plugin is loaded, so it is never served unscoped.
+`GET ${api_prefix}/v1/lifecycle/upcoming` requires an authorization plugin that
+filters searches (one registering an `ldapsearchfilter` hook); with none it
+answers `503` rather than read unscoped. It is only as scoped to the caller as
+that plugin is configured to be.
 
 ## From 2.9.0
 
