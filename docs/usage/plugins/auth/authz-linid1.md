@@ -336,6 +336,16 @@ only applies to a caller who holds the helpdesk role there and not write.
 Both roles are scoped to their own organization; neither reaches another
 tenant.
 
+Roles naming the same account on the **same** organization combine: it keeps
+the union of their permissions and the strongest role. Across depths, the
+most specific branch wins, as everywhere
+([inheritance](#permission-inheritance)): naming an account reader or
+helpdesk of a sub-organization it already
+administers through a parent narrows it to the sub-organization — the reader
+or helpdesk rule shadows the inherited administrator write there. Name the
+narrower role only where the account does not already administer the branch
+above.
+
 `GET /api/v1/authz/scope` reports each branch's `role` (`admin`, `helpdesk`
 or `reader`) and its permissions, so a client offers only what the role
 allows ([scope](authz-scope.md)). The roles are read from the organization,

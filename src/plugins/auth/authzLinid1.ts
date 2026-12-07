@@ -976,11 +976,14 @@ export default class AuthzLinid1 extends AuthzBase {
     };
     const same = (name: string, attr?: string): boolean =>
       Boolean(attr) && name.split(';')[0].toLowerCase() === attr!.toLowerCase();
+    // The allowed state values are DNs (the schema's `enabled`/`disabled`
+    // nomenclature entries); a submitted value that is not a DN normalizes to
+    // nothing and matches none, so it is refused rather than compared as text.
     const sameValue = (a: string, b: string): boolean => {
       try {
         return normalizeDn(a) === normalizeDn(b);
       } catch {
-        return a.trim().toLowerCase() === b.trim().toLowerCase();
+        return false;
       }
     };
     const valuesOf = (value: unknown): string[] =>

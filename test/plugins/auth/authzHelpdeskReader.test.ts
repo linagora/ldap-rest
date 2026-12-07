@@ -392,24 +392,35 @@ describe('AuthzLinid1 helpdesk and reader roles', function () {
   });
 
   describe('tenant isolation and the existence oracle', () => {
-    it('does not let a helpdesk see or change an account of another tenant', async () => {
+    // A helpdesk of one tenant must not learn, from the answer, whether an
+    // account of another tenant exists: a write on an existing sibling-tenant
+    // account, on an absent one, and on an existing but unlinked one must all
+    // answer the same — status and body — and so must a read.
+    it('answers a cross-tenant account exactly as an absent one', async () => {
+      const pw = (id: string): supertest.Test =>
+        request
+          .post(`/api/v1/ldap/users/${id}/password`)
+          .set(as(HELPDESK_A))
+          .send({ password: 'taken-over' });
+
+      const sibling = await pw(IN_B); // exists, attached to orgB
+      const absent = await pw('hr.user.absent'); // no such entry
+      expect(sibling.status).to.equal(403);
+      expect(sibling.status).to.equal(absent.status);
+      // The body, not only the status: the refusal names no branch to the
+      // client, so it cannot be read as an existence oracle.
+      expect(sibling.body).to.deep.equal(absent.body);
+      expect(await read(IN_B, 'userPassword')).to.not.equal('taken-over');
+
       const seen = await request
         .get(`/api/v1/ldap/users/${IN_B}`)
         .set(as(HELPDESK_A));
+      const unseen = await request
+        .get('/api/v1/ldap/users/hr.user.absent')
+        .set(as(HELPDESK_A));
       expect(seen.status).to.equal(404);
-
-      const write = await request
-        .post(`/api/v1/ldap/users/${IN_B}/password`)
-        .set(as(HELPDESK_A))
-        .send({ password: 'taken-over' });
-      // Hidden, not refused: the refusal must not tell the helpdesk the
-      // account exists. A missing account answers the same 404.
-      const missing = await request
-        .post('/api/v1/ldap/users/hr.user.absent/password')
-        .set(as(HELPDESK_A))
-        .send({ password: 'taken-over' });
-      expect(write.status).to.equal(missing.status);
-      expect(await read(IN_B, 'userPassword')).to.not.equal('taken-over');
+      expect(seen.status).to.equal(unseen.status);
+      expect(seen.body).to.deep.equal(unseen.body);
     });
   });
 
@@ -451,11 +462,14 @@ describe('AuthzLinid1 helpdesk and reader roles', function () {
         .send({ state: 'disabled' });
       expect(before.status, JSON.stringify(before.body)).to.equal(200);
 
-      await server.ldap.system.modify(orgA, {
+      // Removed through the server's write path (as the directory owner would,
+      // since a local administrator may not edit their own organization's
+      // roles): the write fires `ldapmodifydone`, and the role attribute is
+      // watched, so the permission cache is dropped — the next token is read
+      // afresh, with no manual cache clear here.
+      await server.ldap.modify(orgA, {
         delete: { twakeHelpdeskLink: [dnOf(HELPDESK_A)] },
       });
-      // The next token reads the organization afresh.
-      authz.forgetPermissions();
 
       const after = await request
         .post(`/api/v1/ldap/users/${IN_A}/status`)
