@@ -29,6 +29,7 @@ import LdapOrganizations from '../../../src/plugins/ldap/organizations';
 import Storage from '../../../src/plugins/storage';
 import TrashPlugin from '../../../src/plugins/ldap/trash';
 import TrashApi from '../../../src/plugins/ldap/trashApi';
+import { trashDnFor, trashSlotId } from '../../../src/lib/trashSlot';
 import { skipIfMissingEnvVars } from '../../helpers/env';
 
 class TestAuthPlugin extends AuthBase {
@@ -74,6 +75,8 @@ describe('Trash API scope (by organization)', function () {
     Accept: 'application/json',
   });
   const dnOf = (uid: string): string => `uid=${uid},${userBranch}`;
+  const trashDnOf = (uid: string): string => trashDnFor(dnOf(uid), trashBase);
+  const idOf = (uid: string): string => trashSlotId(trashDnOf(uid), trashBase)!;
 
   before(function () {
     skipIfMissingEnvVars(this, [
@@ -170,9 +173,7 @@ describe('Trash API scope (by organization)', function () {
     this.timeout(15000);
     for (const uid of users) {
       await server?.ldap.delete(dnOf(uid)).catch(() => undefined);
-      await server?.ldap
-        .delete(`uid=${uid},${trashBase}`)
-        .catch(() => undefined);
+      await server?.ldap.delete(trashDnOf(uid)).catch(() => undefined);
     }
     for (const dn of [orgA, orgB])
       await server?.ldap.delete(dn).catch(() => undefined);
@@ -189,22 +190,22 @@ describe('Trash API scope (by organization)', function () {
   it("lists only the caller's own organization", async () => {
     const a = await request.get('/api/v1/trash').set(as(ADMIN_A));
     expect(a.status).to.equal(200);
-    expect(ids(a)).to.include(`uid=${IN_A}`);
-    expect(ids(a)).to.not.include(`uid=${IN_B}`);
+    expect(ids(a)).to.include(idOf(IN_A));
+    expect(ids(a)).to.not.include(idOf(IN_B));
 
     const b = await request.get('/api/v1/trash').set(as(ADMIN_B));
     expect(b.status).to.equal(200);
-    expect(ids(b)).to.include(`uid=${IN_B}`);
-    expect(ids(b)).to.not.include(`uid=${IN_A}`);
+    expect(ids(b)).to.include(idOf(IN_B));
+    expect(ids(b)).to.not.include(idOf(IN_A));
   });
 
   it('answers 404, not 403, on another organization’s entry', async () => {
     const restore = await request
-      .post(`/api/v1/trash/uid=${IN_B}/restore`)
+      .post(`/api/v1/trash/${idOf(IN_B)}/restore`)
       .set(as(ADMIN_A));
     expect(restore.status).to.equal(404);
     const purge = await request
-      .delete(`/api/v1/trash/uid=${IN_B}`)
+      .delete(`/api/v1/trash/${idOf(IN_B)}`)
       .set(as(ADMIN_A));
     expect(purge.status).to.equal(404);
   });
@@ -219,7 +220,7 @@ describe('Trash API scope (by organization)', function () {
     // still catch on its own.
     const clash = `${tag}.clash`;
     const clashDn = `uid=${clash},${userBranch}`;
-    const trashDn = `uid=${IN_A},${trashBase}`;
+    const trashDn = trashDnOf(IN_A);
     const shared = `${tag}.shared@example.com`;
     await server.ldap.add(clashDn, {
       objectClass: ['top', 'twakeAccount', 'twakeWhitePages'],
@@ -235,13 +236,13 @@ describe('Trash API scope (by organization)', function () {
     await server.ldap.system.modify(trashDn, { replace: { mail: shared } });
     try {
       const res = await request
-        .post(`/api/v1/trash/uid=${IN_A}/restore`)
+        .post(`/api/v1/trash/${idOf(IN_A)}/restore`)
         .set(as(ADMIN_A));
       expect(res.status).to.equal(409);
       expect(res.body).to.include({ code: 'unique', attribute: 'mail' });
       // Still in the trash: the restore did not move it
       const still = await request.get('/api/v1/trash').set(as(ADMIN_A));
-      expect(ids(still)).to.include(`uid=${IN_A}`);
+      expect(ids(still)).to.include(idOf(IN_A));
     } finally {
       await server.ldap.delete(clashDn).catch(() => undefined);
       // Put IN_A's own address back so the later restore test is unaffected.
@@ -259,7 +260,7 @@ describe('Trash API scope (by organization)', function () {
     const liveDn = `uid=${live},${userBranch}`;
     const victim = `${tag}.aliasvictim`;
     const victimUserDn = `uid=${victim},${userBranch}`;
-    const victimTrashDn = `uid=${victim},${trashBase}`;
+    const victimTrashDn = trashDnOf(victim);
     const shared = `${tag}.aliasshared@example.com`;
     await server.ldap.add(liveDn, {
       objectClass: ['top', 'twakeAccount', 'twakeWhitePages'],
@@ -291,12 +292,12 @@ describe('Trash API scope (by organization)', function () {
     });
     try {
       const res = await request
-        .post(`/api/v1/trash/uid=${victim}/restore`)
+        .post(`/api/v1/trash/${idOf(victim)}/restore`)
         .set(as(ADMIN_A));
       expect(res.status).to.equal(409);
       expect(res.body).to.include({ code: 'unique' });
       const still = await request.get('/api/v1/trash').set(as(ADMIN_A));
-      expect(ids(still)).to.include(`uid=${victim}`);
+      expect(ids(still)).to.include(idOf(victim));
     } finally {
       await server.ldap.delete(liveDn).catch(() => undefined);
       await server.ldap.delete(victimUserDn).catch(() => undefined);
@@ -309,7 +310,7 @@ describe('Trash API scope (by organization)', function () {
     // be refused, not let through. The uniqueness search is made to fail.
     const victim = `${tag}.failclosed`;
     const victimUserDn = `uid=${victim},${userBranch}`;
-    const victimTrashDn = `uid=${victim},${trashBase}`;
+    const victimTrashDn = trashDnOf(victim);
     await server.ldap.add(victimUserDn, {
       objectClass: ['top', 'twakeAccount', 'twakeWhitePages'],
       uid: victim,
@@ -335,7 +336,7 @@ describe('Trash API scope (by organization)', function () {
         : original(options, base)) as typeof server.ldap.system.search;
     try {
       const res = await request
-        .post(`/api/v1/trash/uid=${victim}/restore`)
+        .post(`/api/v1/trash/${idOf(victim)}/restore`)
         .set(as(ADMIN_A));
       expect(res.status).to.equal(503);
     } finally {
@@ -343,25 +344,25 @@ describe('Trash API scope (by organization)', function () {
     }
     // Still in the trash: the restore did not move it.
     const still = await request.get('/api/v1/trash').set(as(ADMIN_A));
-    expect(ids(still)).to.include(`uid=${victim}`);
+    expect(ids(still)).to.include(idOf(victim));
     await server.ldap.delete(victimUserDn).catch(() => undefined);
     await server.ldap.delete(victimTrashDn).catch(() => undefined);
   });
 
   it('refuses, before moving, a restore into an organization the caller does not manage', async () => {
     const res = await request
-      .post(`/api/v1/trash/uid=${IN_B}/restore`)
+      .post(`/api/v1/trash/${idOf(IN_B)}/restore`)
       .set(as(ADMIN_B))
       .send({ organization: orgA });
     expect(res.status).to.equal(403);
     // Still in the trash: the move did not happen
     const still = await request.get('/api/v1/trash').set(as(ADMIN_B));
-    expect(ids(still)).to.include(`uid=${IN_B}`);
+    expect(ids(still)).to.include(idOf(IN_B));
   });
 
   it('restores an entry of the caller’s own organization', async () => {
     const res = await request
-      .post(`/api/v1/trash/uid=${IN_A}/restore`)
+      .post(`/api/v1/trash/${idOf(IN_A)}/restore`)
       .set(as(ADMIN_A));
     expect(res.status).to.equal(200);
     expect(res.body).to.have.property('restored', dnOf(IN_A));
@@ -372,6 +373,6 @@ describe('Trash API scope (by organization)', function () {
     // users branch), which an organization admin does not hold, so it is not
     // listed. Restoring such entries into a transit branch is a follow-up.
     const a = await request.get('/api/v1/trash').set(as(ADMIN_A));
-    expect(ids(a)).to.not.include(`uid=${LOOSE}`);
+    expect(ids(a)).to.not.include(idOf(LOOSE));
   });
 });

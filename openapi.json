@@ -3565,7 +3565,7 @@
                         ],
                         "properties": {
                           "id": {
-                            "description": "The RDN, to pass to restore and purge.",
+                            "description": "The entry within the trash (RDN and container), to pass to restore and purge.",
                             "type": "string"
                           },
                           "originalDn": {
@@ -3636,10 +3636,10 @@
             "required": true,
             "schema": {
               "minLength": 1,
-              "description": "The RDN of the trashed entry, e.g. uid=jdoe",
+              "description": "The trashed entry, as the listing gives it, e.g. uid=jdoe,ou=<key>",
               "type": "string"
             },
-            "description": "The RDN of the trashed entry, e.g. uid=jdoe"
+            "description": "The trashed entry, as the listing gives it, e.g. uid=jdoe,ou=<key>"
           }
         ],
         "responses": {
@@ -3823,10 +3823,10 @@
             "required": true,
             "schema": {
               "minLength": 1,
-              "description": "The RDN of the trashed entry, e.g. uid=jdoe",
+              "description": "The trashed entry, as the listing gives it, e.g. uid=jdoe,ou=<key>",
               "type": "string"
             },
-            "description": "The RDN of the trashed entry, e.g. uid=jdoe"
+            "description": "The trashed entry, as the listing gives it, e.g. uid=jdoe,ou=<key>"
           }
         ],
         "responses": {

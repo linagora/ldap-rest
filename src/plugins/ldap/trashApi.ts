@@ -34,6 +34,7 @@ import { changeContext, type ChangeContext } from '../../lib/changeContext.js';
 import { AuthzRefusedError } from '../../lib/errors.js';
 import { extractLdapCode } from '../../lib/ldapCodes.js';
 import type Store from '../../lib/storage/store.js';
+import { trashDnOfId, trashSlotId } from '../../lib/trashSlot.js';
 import {
   TRASH_SNAPSHOT_NAMESPACE,
   type TrashSnapshot,
@@ -48,7 +49,6 @@ import {
   isDnInBranch,
   normalizeDn,
   organizationLink,
-  parseDn,
 } from '../../lib/utils.js';
 import type Storage from '../storage.js';
 
@@ -59,7 +59,8 @@ import { trashOptionsOf } from './ldap.options.js';
 export const TrashIdParams = Type.Object({
   id: Type.String({
     minLength: 1,
-    description: 'The RDN of the trashed entry, e.g. uid=jdoe',
+    description:
+      'The trashed entry, as the listing gives it, e.g. uid=jdoe,ou=<key>',
   }),
 });
 
@@ -91,7 +92,10 @@ export const TrashRestoreBody = Type.Object(
 );
 
 export const TrashEntry = Type.Object({
-  id: Type.String({ description: 'The RDN, to pass to restore and purge.' }),
+  id: Type.String({
+    description:
+      'The entry within the trash (RDN and container), to pass to restore and purge.',
+  }),
   originalDn: Type.String({ description: 'Where the entry will be restored.' }),
   kind: Type.Optional(
     Type.String({ description: "'account' or 'group', for the view's icon." })
@@ -239,16 +243,14 @@ export default class TrashApi extends DmPlugin {
     return this.storage ? this.storage.store : null;
   }
 
-  /** The trash DN an id names, or a 400 when the id is not a single RDN. */
+  /** The trash DN an id names, or a 400 when the id names no slot. */
   private trashDnOf(id: string): string {
-    // parseDn honours escaping, so an RDN holding an escaped comma
-    // (cn=Doe\, John) is one part, while uid=x,ou=y is two and refused: the
-    // id cannot step out of the trash branch.
-    if (parseDn(id).length !== 1)
+    const trashDn = trashDnOfId(id, this.trashBase);
+    if (!trashDn)
       throw new BadRequestError(
-        `Trash id ${id} is not a single RDN, e.g. uid=jdoe`
+        `Trash id ${id} names no trashed entry: pass an id the listing gives`
       );
-    return `${id},${this.trashBase}`;
+    return trashDn;
   }
 
   /** Read a trashed entry's user attributes, or null when it is not there. */
@@ -362,7 +364,7 @@ export default class TrashApi extends DmPlugin {
     try {
       // As the server: the trash is nobody's branch; each entry is judged below
       result = (await this.server.ldap.system.search(
-        { paged: false, scope: 'one', attributes: ['*'] },
+        { paged: false, scope: 'sub', attributes: ['*'] },
         this.trashBase
       )) as SearchResult;
     } catch {
@@ -373,6 +375,8 @@ export default class TrashApi extends DmPlugin {
     let truncated = false;
     for (const entry of result.searchEntries ?? []) {
       const trashDn = String(entry.dn);
+      const id = trashSlotId(trashDn, this.trashBase);
+      if (id === undefined) continue;
       let view: TrashSnapshotView | undefined;
       try {
         const metadata = this.metadataOf(entry);
@@ -385,7 +389,7 @@ export default class TrashApi extends DmPlugin {
         // the storage plugin.
         const snapshot = await this.snapshotOf(trashDn);
         view = {
-          id: this.idOf(trashDn),
+          id,
           originalDn: metadata.originalDn,
           kind: this.kindOf(entry, metadata.originalDn),
           deletedAt: metadata.deletedAt,
@@ -420,12 +424,6 @@ export default class TrashApi extends DmPlugin {
   /** The entry's displayName, or its cn. */
   private displayNameOf(entry: AttributesList): string | undefined {
     return this.firstOf(entry, 'displayName') ?? this.firstOf(entry, 'cn');
-  }
-
-  /** The id (RDN) a trash DN carries. */
-  private idOf(trashDn: string): string {
-    // getRdn honours escaping, so an RDN holding an escaped comma keeps it
-    return getRdn(trashDn);
   }
 
   private async restore(

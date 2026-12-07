@@ -14,10 +14,12 @@ Two plugins answer a delete at the `ldapdeleterequest` hook, and a deployment
 picks one per branch:
 
 - **`core/ldap/trash`** moves the entry, by an atomic `modifyDN`, to a trash
-  branch under `--trash-base`, overwriting an earlier entry with the same RDN
-  there; unless `--trash-add-metadata=false`, it then replaces `description`
-  with the deletion date and the original DN, a failure there being logged
-  and not fatal. The native delete is cancelled. `--trash-watched-bases`
+  branch under `--trash-base`, in a container keyed by its original parent
+  DN, overwriting an earlier deletion of the same DN there: keyed by the RDN
+  alone, one organization's delete would destroy another's trashed entry.
+  Unless `--trash-add-metadata=false`, it then replaces `description` with
+  the deletion date and the original DN, a failure there being logged and
+  not fatal. The native delete is cancelled. `--trash-watched-bases`
   selects the branches; an empty list watches every branch.
 - **`core/twake/tombstone`** keeps the entry in place: one modify sets the
   deleted attribute and the lock, the deletion date and the reason when their

@@ -915,13 +915,16 @@ class ldapActions {
   async add(
     dn: string,
     entry: AttributesList,
-    req?: Request
+    req?: Request,
+    options: Pick<ModifyOptions, 'context'> = {}
   ): Promise<boolean> {
     req ??= currentRequest();
     const op = this.opNumber();
     const done: Promise<void>[] = [];
     try {
-      return await runOperation(op, () => this.applyAdd(dn, entry, req, done));
+      return await runOperation(op, () =>
+        this.applyAdd(dn, entry, req, options, done)
+      );
     } finally {
       this.endOperation(done, 'ldapaddend', op);
     }
@@ -931,6 +934,7 @@ class ldapActions {
     dn: string,
     entry: AttributesList,
     req: Request | undefined,
+    options: Pick<ModifyOptions, 'context'>,
     done: Promise<void>[]
   ): Promise<boolean> {
     dn = this.setDn(dn);
@@ -1001,7 +1005,12 @@ class ldapActions {
       // otherwise keep answering the entry that used to carry this DN.
       this.cache.invalidate(dn);
       for (const member of members) this.cache.invalidate(member);
-      this.parent.hookBus.notify('ldapadddone', dn, entry, changeContext(req));
+      this.parent.hookBus.notify(
+        'ldapadddone',
+        dn,
+        entry,
+        options.context ?? changeContext(req)
+      );
     } catch (error) {
       throw ldapAddError(dn, error, secretValuesOf(entry));
     } finally {
@@ -1013,7 +1022,7 @@ class ldapActions {
       'ldapaddafter',
       dn,
       entry,
-      changeContext(req)
+      options.context ?? changeContext(req)
     );
     done.push(after);
     await after;

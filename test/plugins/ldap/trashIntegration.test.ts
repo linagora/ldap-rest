@@ -2,6 +2,7 @@ import { expect } from 'chai';
 
 import { DM } from '../../../src/bin';
 import TrashPlugin from '../../../src/plugins/ldap/trash';
+import { trashDnFor } from '../../../src/lib/trashSlot';
 
 describe('Trash Plugin - Integration Tests', function () {
   let server: DM;
@@ -11,7 +12,7 @@ describe('Trash Plugin - Integration Tests', function () {
   const userDn = `uid=${testUser},${process.env.DM_LDAP_BASE}`;
   const trashBase =
     process.env.DM_TRASH_BASE || `ou=trash,${process.env.DM_LDAP_BASE}`;
-  const trashDn = `uid=${testUser},${trashBase}`;
+  const trashDn = trashDnFor(userDn, trashBase);
 
   before(async function () {
     this.timeout(10000);
@@ -52,8 +53,8 @@ describe('Trash Plugin - Integration Tests', function () {
       const testUser2 = `${testUser}2`;
       const userDn1 = `uid=${testUser1},${process.env.DM_LDAP_BASE}`;
       const userDn2 = `uid=${testUser2},${process.env.DM_LDAP_BASE}`;
-      const trashDn1 = `uid=${testUser1},${trashBase}`;
-      const trashDn2 = `uid=${testUser2},${trashBase}`;
+      const trashDn1 = trashDnFor(userDn1, trashBase);
+      const trashDn2 = trashDnFor(userDn2, trashBase);
 
       try {
         // Create two test users
@@ -117,7 +118,7 @@ describe('Trash Plugin - Integration Tests', function () {
       // Create a new server with metadata disabled
       const testUser2 = `${testUser}_nometa`;
       const userDn2 = `uid=${testUser2},${process.env.DM_LDAP_BASE}`;
-      const trashDn2 = `uid=${testUser2},${trashBase}`;
+      const trashDn2 = trashDnFor(userDn2, trashBase);
 
       process.env.DM_TRASH_ADD_METADATA = 'false';
 
@@ -215,7 +216,7 @@ describe('Trash Plugin - Integration Tests', function () {
         }
 
         // Verify it's NOT in trash
-        const trashDn3 = `uid=${testUser3},${trashBase}`;
+        const trashDn3 = trashDnFor(userDn3, trashBase);
         try {
           const trashResult = await server3.ldap.search(
             { paged: false },

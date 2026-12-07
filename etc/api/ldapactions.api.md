@@ -1005,7 +1005,7 @@ type HookValue<K extends keyof Hooks = keyof Hooks> = Hooks[K] | Function[] | un
 class ldapActions {
     constructor(server: DM);
     // (undocumented)
-    add(dn: string, entry: AttributesList, req?: Request_2): Promise<boolean>;
+    add(dn: string, entry: AttributesList, req?: Request_2, options?: Pick<ModifyOptions, 'context'>): Promise<boolean>;
     authorize<H extends AuthorizedHook>(hook: H, args: Parameters<NonNullable<Hooks[H]>>[0]): Promise<void>;
     // (undocumented)
     base: string;
