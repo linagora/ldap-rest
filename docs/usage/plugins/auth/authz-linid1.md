@@ -337,15 +337,22 @@ Both roles are scoped to their own organization; neither reaches another
 tenant.
 
 Roles naming the same account on the **same** organization combine: it keeps
-the union of their permissions and the strongest role. Across depths, a reader
-or helpdesk role only ever **widens** access, never narrows it: an
-administrator of a parent keeps every right on a sub-organization it
-administers through that parent even when it is also named reader or helpdesk
-of the sub-organization, and the sub-organization then reports the `admin`
-role in the scope. The narrower role adds access only where the account does
-not already hold it above: a reader of a parent named reader of a child stays
-a reader there, and a helpdesk of a parent does not gain full write on a
-child. See [inheritance](#permission-inheritance).
+the union of their permissions and the strongest role. Across depths, an
+administrator of a branch keeps read, write and delete on its whole subtree,
+every sub-organization included. A reader or helpdesk link only ever **adds**
+a role to a caller who does not already hold more from an enclosing branch; it
+never lowers the rights an enclosing administrator holds. So it cannot be used
+to hold a parent's administrator to read-only on a sub-organization: named
+reader or helpdesk of a branch they already administer through a parent, they
+keep every right there, and the sub-organization reports the `admin` role,
+`write: true`, in the scope.
+
+This floor only raises a caller to what an enclosing branch already grants
+them: a reader or helpdesk of a parent that is not an administrator of it is
+not lifted on a child. A helpdesk of a parent keeps exactly its narrow
+helpdesk write on a read-only child — the password, lock and lifecycle state,
+nothing more — reached through the same [inheritance](#permission-inheritance)
+as its read.
 
 `GET /api/v1/authz/scope` reports each branch's `role` (`admin`, `helpdesk`
 or `reader`) and its permissions, so a client offers only what the role

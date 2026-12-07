@@ -10,7 +10,9 @@
   a **helpdesk** (`--authz-helpdesk-attribute`) reads the branch and may only
   reset a password, lock or unlock, and switch an account between the enabled
   and disabled state — every other write is refused. `GET /authz/scope`
-  reports each branch's role so a console can hide what it disallows
+  reports each branch's role so a console can hide what it disallows. A reader
+  or helpdesk link never lowers the rights an administrator already holds on an
+  enclosing branch
   ([details](docs/usage/plugins/auth/authz-linid1.md#helpdesk-and-reader-roles),
   #866).
 

@@ -1274,6 +1274,10 @@ export default class AuthzLinid1 extends AuthzBase {
     // hold above it, and its role rises to match. Enclosing read-only grants
     // add nothing, so a reader of a parent stays a reader of the child.
     for (const [dn, permissions] of branches) {
+      // Only a reader or helpdesk branch can be widened: an administrator
+      // branch already holds every right, so nothing above raises it.
+      const role = roles.get(dn);
+      if (role !== 'reader' && role !== 'helpdesk') continue;
       for (const [enclosing, enclosingPermissions] of branches) {
         if (enclosing === dn || !this.within(dn, enclosing)) continue;
         const widened =
