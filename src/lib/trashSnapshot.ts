@@ -10,9 +10,10 @@
  *
  * It holds only what the trashed entry itself no longer carries: the links,
  * and who deleted it. Where the entry came from and when are read back from
- * the entry (`lib/trashSlot`), so they live in one place, not two. It is kept in the `storage` plugin, keyed by the trash
- * DN; the purge and the explicit delete drop it with the entry, so it carries
- * no deadline of its own beyond a far horizon against an orphaned record.
+ * the entry (`lib/trashSlot`), so they live in one place, not two. It is kept
+ * in the `storage` plugin, keyed by the trash DN; the purge and the explicit
+ * delete drop it with the entry, so it carries no deadline of its own beyond
+ * a far horizon against an orphaned record.
  * Restore re-applies the references it names and skips those already present,
  * so it is correct whether or not they were stripped.
  *

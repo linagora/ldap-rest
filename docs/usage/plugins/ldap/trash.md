@@ -107,9 +107,9 @@ With `core/ldap/enterpriseRules` loaded it records every reference the schemas
 know — the same set deletion strips, group memberships and ownerships,
 delegations, administrator roles, managers — otherwise a narrower built-in
 set. Restore puts them all back, skipping any already present, and takes the
-trash's line back out of `description`. Without `core/storage` loaded an entry is still
-trashed and restored, but those cannot be recovered; `GET /api/v1/config`
-reports this as `features.trash.membershipRestore`.
+trash's line back out of `description`. Without `core/storage` loaded an entry
+is still trashed and restored, but those cannot be recovered;
+`GET /api/v1/config` reports this as `features.trash.membershipRestore`.
 
 **Which deletes are trashed.** `GET /api/v1/config` also reports
 `features.trash.base` (`--trash-base`) and `features.trash.watchedBases`
@@ -130,13 +130,14 @@ without `core/storage`; only `deletedBy` needs it.
   under the trash base by an earlier version is held to its RDN only, and one
   whose lines name different origins is neither listed nor restored.
 - **Deletion time:** the entry's `modifyTimestamp`, which the move into the
-  trash sets and no client can write. A later write to an entry in the trash
-  restarts its retention.
+  trash sets and no client can write.
 
 **Retention.** A trashed entry is purged `--trash-retention-days` days (30 by
 default) after its deletion. A purge pass runs every `--trash-purge-interval`
-seconds (`0` disables it, leaving only the explicit `DELETE`). An entry
-without a readable `modifyTimestamp` is left in place.
+seconds (`0` disables it, leaving only the explicit `DELETE`). The age is
+counted from the entry's last write, so any write to an entry in the trash
+restarts its retention; an entry without a readable `modifyTimestamp` is left
+in place.
 
 **One slot per DN.** The trash keeps the last deletion of each DN: deleting
 `uid=jdoe,ou=users,…` again replaces the copy already in the trash, which can
