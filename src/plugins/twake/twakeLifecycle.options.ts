@@ -35,6 +35,10 @@ export const twakeLifecycleOptions = defineOptions({
     env: 'DM_TWAKE_LIFECYCLE_DELETED_AT_ATTRIBUTE',
     default: '',
   }),
+  twake_lifecycle_disable_at_attribute: opt.string({
+    env: 'DM_TWAKE_LIFECYCLE_DISABLE_AT_ATTRIBUTE',
+    default: '',
+  }),
   twake_lifecycle_deleted_at_format: opt.string({
     env: 'DM_TWAKE_LIFECYCLE_DELETED_AT_FORMAT',
     default: 'iso8601',

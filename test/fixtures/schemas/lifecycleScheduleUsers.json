@@ -1,0 +1,48 @@
+{
+  "strict": false,
+  "entity": {
+    "name": "lcUser",
+    "mainAttribute": "uid",
+    "objectClass": ["top", "twakeAccount", "twakeWhitePages"],
+    "singularName": "lcUser",
+    "pluralName": "lcusers",
+    "base": "ou=lcschedule,__ldap_base__"
+  },
+  "attributes": {
+    "objectClass": {
+      "type": "array",
+      "required": true,
+      "default": ["top", "twakeAccount", "twakeWhitePages"]
+    },
+    "uid": {
+      "type": "string",
+      "required": true,
+      "role": "identifier",
+      "test": "^[a-zA-Z0-9._-]{1,255}$"
+    },
+    "cn": { "type": "string" },
+    "sn": { "type": "string", "required": true },
+    "displayName": { "type": "string", "role": "displayName" },
+    "mail": { "type": "string" },
+    "twakeDepartmentLink": {
+      "type": "pointer",
+      "branch": ["__LDAP_BASE__"],
+      "role": "organizationLink"
+    },
+    "twakeDepartmentPath": {
+      "type": "string",
+      "role": "organizationPath"
+    },
+    "twakeAccountStatus": {
+      "type": "pointer",
+      "role": "accountStatus",
+      "states": {
+        "enabled": "cn=active,ou=twakeAccountStatus,ou=nomenclature,__LDAP_BASE__",
+        "disabled": "cn=disabled,ou=twakeAccountStatus,ou=nomenclature,__LDAP_BASE__",
+        "toDelete": "cn=todelete,ou=twakeAccountStatus,ou=nomenclature,__LDAP_BASE__"
+      }
+    },
+    "twakeDeletionDate": { "type": "date", "role": "accountExpiry" },
+    "twakeDisableDate": { "type": "date", "role": "accountDisableDate" }
+  }
+}

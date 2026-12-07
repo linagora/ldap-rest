@@ -6265,6 +6265,105 @@
         ]
       }
     },
+    "/api/v1/lifecycle/upcoming": {
+      "get": {
+        "summary": "Scheduled lifecycle actions due soon",
+        "description": "Lists accounts whose disable date or deletion date falls within the\ncoming `days` (7 by default). Requires an authorization plugin that\nfilters searches (answers `503` with none); the listing is only as\nscoped to the caller as that plugin is configured to be.\n",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "days",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 3660,
+              "default": 7
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000,
+              "default": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The scheduled actions due in the window.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "days",
+                    "upcoming",
+                    "truncated"
+                  ],
+                  "properties": {
+                    "days": {
+                      "type": "integer"
+                    },
+                    "upcoming": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "dn",
+                          "id",
+                          "entity"
+                        ],
+                        "properties": {
+                          "dn": {
+                            "type": "string"
+                          },
+                          "id": {
+                            "type": "string"
+                          },
+                          "entity": {
+                            "type": "string"
+                          },
+                          "displayName": {
+                            "type": "string"
+                          },
+                          "disableOn": {
+                            "type": "string"
+                          },
+                          "deletionDate": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "truncated": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal server error"
+          }
+        },
+        "tags": [
+          "Twake"
+        ]
+      }
+    },
     "/api/v1/users/{user}/mail-migration": {
       "get": {
         "summary": "Where the migration proxy routes a user",

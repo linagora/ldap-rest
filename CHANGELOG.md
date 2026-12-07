@@ -15,8 +15,18 @@
   enclosing branch
   ([details](docs/usage/plugins/auth/authz-linid1.md#helpdesk-and-reader-roles),
   #866).
-
-## v2.9.2 (2026-12-06)
+- `twake/lifecycleSchedule`: a task disables an account on its disable date and
+  removes it on its deletion date (to the trash when `ldap/trash` is loaded),
+  clearing the date once it has acted. It is **off by default**; enable it with
+  `--twake-lifecycle-schedule-enabled`. The disable date lives in a directory
+  attribute carrying the `accountDisableDate` role (`twakeDisableDate` in the
+  amendment), which a deployment adds to its own schema; it is not in the stock
+  schema. Set it, the schedule options and the schema role per
+  [scheduled lifecycle actions](docs/usage/plugins/twake/lifecycle-schedule.md).
+  `GET /v1/lifecycle/upcoming?days=N` lists the accounts due to be disabled or
+  removed in the coming days; it requires a search-filtering authorization
+  plugin and is only as scoped as that plugin is configured to be. See the
+  [upgrade note](docs/usage/upgrading.md#scheduled-lifecycle-task).
 
 ### Security
 
