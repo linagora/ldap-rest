@@ -1304,8 +1304,11 @@ export function entryKind(
     .map(c => c.toLowerCase())
     .filter(c => c !== 'top');
   if (orgClasses.some(c => classes.includes(c))) return 'organization';
-  if (opts.groupBase)
-    return isDnInBranch(dn, opts.groupBase) ? 'group' : 'account';
+  // A group by its branch OR its object class. The branch alone misses the
+  // per-organization layout (`ou=groups,ou=<org>`), where a group sits under
+  // its organization and not under one fixed `--ldap-group-base`: without the
+  // class fallback a trashed group would be filed as an account.
+  if (opts.groupBase && isDnInBranch(dn, opts.groupBase)) return 'group';
   return classes.some(c => c.includes('group')) ? 'group' : 'account';
 }
 

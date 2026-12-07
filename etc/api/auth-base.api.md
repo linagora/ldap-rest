@@ -595,6 +595,8 @@ interface Config {
     // (undocumented)
     trash_base?: string;
     // (undocumented)
+    trash_metadata_attribute?: string;
+    // (undocumented)
     trash_watched_bases?: string;
     // (undocumented)
     trusted_proxy?: string[];

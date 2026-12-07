@@ -14,7 +14,7 @@ import type { Entry } from 'ldapts';
 import type { AttributeValue } from '../../lib/ldapActions.js';
 import type { ChangeContext } from '../../lib/changeContext.js';
 import { isSecretAttribute } from '../../lib/secretAttributes.js';
-import { findTrashMetadata } from '../../lib/trashSnapshot.js';
+import { findTrashOrigin } from '../../lib/trashSnapshot.js';
 import {
   entryKind,
   isDnInBranch,
@@ -41,8 +41,10 @@ export const AuditDeltaSchema = Type.Object({
   addedCount: Type.Optional(Type.Integer()),
   /** Total removed, present with a bounded `removed` sample when capped. */
   removedCount: Type.Optional(Type.Integer()),
-  /** Set when the lists were capped to a sample. */
+  /** Set when the value list was sampled (more values than the count cap). */
   truncated: Type.Optional(Type.Boolean()),
+  /** Set when a single value was shortened (longer than the length cap). */
+  valueTruncated: Type.Optional(Type.Boolean()),
   /** Set, with no value, for a redacted (password-like or binary) attribute. */
   changed: Type.Optional(Type.Boolean()),
 });
@@ -84,6 +86,8 @@ export interface AuditTopology {
   groupBase?: string;
   /** `--trash-base`, so a move into/out of it reads as a delete/restore. */
   trashBase?: string;
+  /** `--trash-metadata-attribute`, the server-only origin, read for a purge. */
+  trashMetadataAttr?: string;
   /** `--ldap-organization-class`, lowercased, to tell an organization. */
   orgClasses?: string[];
   /** Schema-aware binary test, so a binary value surfaced as text is redacted. */
@@ -141,14 +145,15 @@ function deltaFor(
   const countCap = topology.maxDeltaValues ?? DEFAULT_MAX_DELTA_VALUES;
   const lengthCap = topology.maxValueLength ?? DEFAULT_MAX_VALUE_LENGTH;
   const delta: AttributeDelta = {};
-  let truncated = false;
+  let listTruncated = false;
+  let valueTruncated = false;
   const cap = (values: string[]): string[] => {
     const kept = values.slice(0, countCap).map(v => {
       if (v.length <= lengthCap) return v;
-      truncated = true;
+      valueTruncated = true;
       return v.slice(0, lengthCap);
     });
-    if (values.length > countCap) truncated = true;
+    if (values.length > countCap) listTruncated = true;
     return kept;
   };
   if (added.length) {
@@ -159,7 +164,8 @@ function deltaFor(
     delta.removed = cap(removed);
     if (removed.length > countCap) delta.removedCount = removed.length;
   }
-  if (truncated) delta.truncated = true;
+  if (listTruncated) delta.truncated = true;
+  if (valueTruncated) delta.valueTruncated = true;
   return delta;
 }
 
@@ -170,9 +176,9 @@ export function auditDeltas(
   topology: AuditTopology = {}
 ): Record<string, AttributeDelta> {
   const diff = diffEntries(before, after);
-  // `entryUUID` and the like are followed only so a card keeps its identity
-  // across a move; they change value or read as "touched" on every write, and
-  // would otherwise fill every record's deltas with meaningless noise.
+  // `entryUUID` and the like are read only to key a card across a move. Not
+  // edits: diffed, they would show as added on every creation and removed on
+  // every deletion.
   const ignore = new Set(
     (topology.ignoreDeltaAttributes ?? []).map(name => name.toLowerCase())
   );
@@ -219,14 +225,16 @@ function place(
     if (inTrash(beforeDn)) {
       // A purge: the permanent removal of an already-trashed entry, stated as
       // its own operation so the console can tell it from the soft delete that
-      // put it there. Re-keyed onto the original DN, so it sits with the rest
-      // of the entry's history. The DN is the one line the trash canonicalises
-      // on the entry when it moves it there — not any `description` a caller
-      // could plant, which the trash strips first — so the origin is not
-      // forgeable. The organization still comes from `orgFor`, which prefers
-      // the entry's own link over the DN; only when the origin is unknown does
-      // the record stay keyed on the trash DN rather than claim a place.
-      const original = findTrashMetadata(before.description)?.originalDn;
+      // put it there. Re-keyed onto the original DN, read from the server-only
+      // metadata attribute the trash wrote (falling back to the legacy
+      // `description`, whose planted lines the trash strips) — so the origin is
+      // not forgeable. The organization comes from `orgFor`, which prefers the
+      // entry's own link over the DN; only when the origin is unknown does the
+      // record stay keyed on the trash DN rather than claim a place.
+      const original = findTrashOrigin(
+        before,
+        topology.trashMetadataAttr
+      )?.originalDn;
       const dn = original ?? beforeDn;
       return placedOne('purged', dn, before, orgFor);
     }

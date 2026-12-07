@@ -33,6 +33,7 @@ import {
 } from '../../lib/errors.js';
 import { isBinaryAttributeName } from '../../lib/ldapSchema.js';
 import { UnusableBackend } from '../../lib/storage/store.js';
+import { isDnInBranch } from '../../lib/utils.js';
 
 import {
   buildAuditRecord,
@@ -54,6 +55,8 @@ const DEFAULT_LIMIT = 100;
 const MAX_INFLIGHT_WRITES = 200;
 /** How long drops are counted before a single aggregated warning. */
 const DROP_WARN_INTERVAL = 5000;
+/** How long a failed schema read waits before the binary test is retried. */
+const BINARY_RETRY_INTERVAL = 60000;
 
 export const AuditHistoryQuery = Type.Object({
   entryUuid: Type.Optional(Type.String()),
@@ -107,9 +110,8 @@ export default class LdapAudit extends DmPlugin {
     after: Entry | null,
     context: ChangeContext
   ): void => this.record(dn, before, after, context);
-  // A bare modifyDN (trash in/out, out-of-band move) reaches the audit alone,
-  // on its own hook: the moved entry reads the same on both ends, so it is
-  // recorded as a move from the old DN to the new.
+  // See the onLdapMove declaration in hooks.ts. The moved entry reads the same
+  // on both ends, so it is recorded as a move from the old DN to the new.
   private onMove = (
     oldDn: string,
     newDn: string,
@@ -129,8 +131,14 @@ export default class LdapAudit extends DmPlugin {
   // through before the schema resolves.
   private binaryTest: (name: string) => boolean = isBinaryAttributeName;
   private binaryResolved = false;
+  // One schema read in flight at a time, retried at most once a minute, so a
+  // burst of writes during an outage does not fan out into a search per write.
+  private binaryInFlight?: Promise<void>;
+  private binaryNextTry = 0;
   private closed = false;
-  private midnightTimer?: ReturnType<typeof setTimeout>;
+  // The server-only attribute the trash records the origin in, read when
+  // re-keying a purge; empty when none is configured (legacy description).
+  private trashMetadataAttr = '';
   private dailyTimer?: ReturnType<typeof setInterval>;
   private dropWarnTimer?: ReturnType<typeof setTimeout>;
   private dropped = 0;
@@ -149,6 +157,9 @@ export default class LdapAudit extends DmPlugin {
       return;
     }
     this.retentionDays = opts.audit_retention_days;
+    this.trashMetadataAttr = (
+      this.config.trash_metadata_attribute ?? ''
+    ).trim();
     // Read into `before`/`after` so a card keeps its history across move and
     // rename, not only its DN.
     this.followedOperationalAttributes = ['entryUUID'];
@@ -210,27 +221,44 @@ export default class LdapAudit extends DmPlugin {
     this.closed = true;
     this.hookBus.unsubscribe('onLdapEntryChange', this.onChange);
     this.hookBus.unsubscribe('onLdapMove', this.onMove);
-    if (this.midnightTimer) clearTimeout(this.midnightTimer);
     if (this.dailyTimer) clearInterval(this.dailyTimer);
     if (this.dropWarnTimer) clearTimeout(this.dropWarnTimer);
-    this.midnightTimer = undefined;
     this.dailyTimer = undefined;
     this.dropWarnTimer = undefined;
+    // Drain writes and any in-flight sweep, then report what the drain dropped
+    // (its warning timer was just cleared, so it would otherwise go unsaid).
     await Promise.allSettled([...this.pending]);
+    if (this.dropped)
+      this.logger.warn(
+        `${this.name}: ${this.dropped} record(s) not stored (the stream still ` +
+          `has them); last reason: ${this.lastDropError}`
+      );
     await this.store?.close();
   }
 
-  /** Resolve the binary-attribute test from the live schema, once. */
-  private async resolveBinaryTest(): Promise<void> {
-    if (this.binaryResolved) return;
-    try {
-      const index = await this.server.ldap.schemaIndex();
-      this.binaryTest = (name: string): boolean =>
-        index.isBinaryAttribute(name);
-      this.binaryResolved = true;
-    } catch {
-      // Keep the static fallback and try again on the next write.
-    }
+  /**
+   * Resolve the binary-attribute test from the live schema, once. One read is
+   * in flight at a time and a failed one is not retried for a minute, so a
+   * burst of writes while the schema is unreachable does not fan out into a
+   * schema search per write. The static fallback holds until it resolves.
+   */
+  private resolveBinaryTest(): Promise<void> {
+    if (this.binaryResolved) return Promise.resolve();
+    if (this.binaryInFlight) return this.binaryInFlight;
+    if (Date.now() < this.binaryNextTry) return Promise.resolve();
+    this.binaryInFlight = (async (): Promise<void> => {
+      try {
+        const index = await this.server.ldap.schemaIndex();
+        this.binaryTest = (name: string): boolean =>
+          index.isBinaryAttribute(name);
+        this.binaryResolved = true;
+      } catch {
+        this.binaryNextTry = Date.now() + BINARY_RETRY_INTERVAL;
+      } finally {
+        this.binaryInFlight = undefined;
+      }
+    })();
+    return this.binaryInFlight;
   }
 
   getConfigApiData(): Record<string, unknown> | undefined {
@@ -256,8 +284,7 @@ export default class LdapAudit extends DmPlugin {
         .map(c => c.toLowerCase())
         .filter(c => c !== 'top'),
       isBinaryAttribute: this.binaryTest,
-      // entryUUID is read to follow an entry across move and rename, not to be
-      // diffed: every rename would otherwise show a spurious entryUUID delta.
+      trashMetadataAttr: this.trashMetadataAttr || undefined,
       ignoreDeltaAttributes: this.followedOperationalAttributes,
     };
   }
@@ -281,6 +308,20 @@ export default class LdapAudit extends DmPlugin {
       return;
     }
     if (!rec) return;
+    // A purge the trash could not place (no metadata: `--trash-add-metadata`
+    // off, a soft-failed stamp, or an entry trashed out of band) is kept but
+    // stays keyed on the trash DN and carries no organization, so only a global
+    // caller sees it; say so once, rather than let it look mis-scoped.
+    const trashBase = this.config.trash_base;
+    if (
+      rec.operation === 'purged' &&
+      trashBase &&
+      isDnInBranch(rec.dn, trashBase)
+    )
+      this.logger.warn(
+        `${this.name}: purge origin unknown for ${rec.dn}, kept keyed on the ` +
+          'trash DN and visible to a global administrator only'
+      );
     // The winston stream is the source of truth, so it is written first.
     this.emitLogger?.info({ message: 'ldap.audit', ...rec });
     this.storeRecord(rec);
@@ -321,35 +362,32 @@ export default class LdapAudit extends DmPlugin {
   }
 
   /**
-   * Catch up on retention now, then prune at the next local midnight and once
-   * a day after. Unreferenced timers, so a server with nothing else to do
-   * still exits.
+   * Sweep now, then once a day. The sweep deletes against an absolute cutoff,
+   * so the time of day it runs at does not matter. The timer is unreferenced,
+   * so a server with nothing else to do still exits.
    */
   private armRetention(): void {
+    if (this.closed) return;
     this.sweepSafely();
-    const now = new Date();
-    const nextMidnight = new Date(
-      now.getFullYear(),
-      now.getMonth(),
-      now.getDate() + 1
-    );
-    this.midnightTimer = setTimeout(() => {
-      this.sweepSafely();
-      this.dailyTimer = setInterval(() => this.sweepSafely(), DAY_MS);
-      this.dailyTimer.unref?.();
-    }, nextMidnight.getTime() - now.getTime());
-    this.midnightTimer.unref?.();
+    this.dailyTimer = setInterval(() => this.sweepSafely(), DAY_MS);
+    this.dailyTimer.unref?.();
   }
 
   private sweepSafely(): void {
-    this.store
-      ?.sweep(this.retentionDays)
+    if (this.closed || !this.store) return;
+    // Tracked in `pending` so close() awaits an in-flight sweep.
+    const sweep: Promise<void> = this.store
+      .sweep(this.retentionDays)
       .then(gone => {
         if (gone) this.logger.info(`${this.name}: pruned ${gone} records`);
       })
-      .catch((err: unknown) =>
-        this.logger.warn(`${this.name}: retention sweep failed: ${String(err)}`)
-      );
+      .catch((err: unknown) => {
+        this.logger.warn(
+          `${this.name}: retention sweep failed: ${String(err)}`
+        );
+      })
+      .finally(() => this.pending.delete(sweep));
+    this.pending.add(sweep);
   }
 
   api(app: Express): void {
@@ -392,7 +430,7 @@ export default class LdapAudit extends DmPlugin {
     query: Static<typeof AuditHistoryQuery>
   ): Promise<Static<typeof AuditHistoryResponse>> {
     const store = this.store;
-    if (!store) return { entries: [] };
+    if (!store || this.closed) return { entries: [] };
     // Without a search-filtering authorization plugin, scope would resolve
     // open and the History would disclose every tenant's records. Refuse
     // rather than serve unscoped, as the lifecycle "upcoming" read does.
@@ -435,7 +473,7 @@ export default class LdapAudit extends DmPlugin {
           `${this.name}: ${plugin.name} could not scope the request, ` +
             `hiding its branches: ${String(err)}`
         );
-        return { branches: [], global: false };
+        return { branches: [], excluded: [], global: false };
       }
       if (scope) return scope;
     }
@@ -445,10 +483,16 @@ export default class LdapAudit extends DmPlugin {
   }
 }
 
-/** The scope method the History reads from an authorization plugin. */
+/**
+ * The scope method the History reads from an authorization plugin. Composition
+ * keeps a single authorization model judging a given hook, so the first plugin
+ * that places the caller is the one that governs them.
+ */
 type ScopingAuthz = (
   req: DmRequest
-) => Promise<{ branches: string[]; global: boolean } | undefined>;
+) => Promise<
+  { branches: string[]; excluded: string[]; global: boolean } | undefined
+>;
 
 /**
  * The parsed, validated filters. An unparseable `from`/`to` or a non-numeric

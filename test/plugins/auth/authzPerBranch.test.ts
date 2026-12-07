@@ -213,6 +213,47 @@ describe('AuthzPerBranch', function () {
     });
   });
 
+  describe('Readable scope (the audit History)', () => {
+    const secret = (): string => `ou=secret,${getUserBranch()}`;
+    const shared = (): string => `ou=shared,${getUserBranch()}`;
+
+    before(() => {
+      plugin.authConfig!.users!.denyuser = {
+        [getUserBranch()]: { read: true, write: false, delete: false },
+        [secret()]: { read: false, write: false, delete: false },
+      };
+      plugin.authConfig!.users!.bothuser = {
+        [getUserBranch()]: { read: true, write: false, delete: false },
+        [shared()]: { read: true, write: false, delete: false },
+      };
+    });
+
+    after(() => {
+      delete plugin.authConfig!.users!.denyuser;
+      delete plugin.authConfig!.users!.bothuser;
+    });
+
+    it('excludes a branch denied below a granted one', async function () {
+      this.timeout(5000);
+      const scope = await plugin.readableScope({
+        user: 'denyuser',
+        headers: {},
+      } as unknown as DmRequest);
+      expect(scope!.branches).to.include(getUserBranch());
+      expect(scope!.branches).to.not.include(secret());
+      expect(scope!.excluded).to.deep.equal([secret()]);
+    });
+
+    it('excludes nothing when no rule denies read', async function () {
+      this.timeout(5000);
+      const scope = await plugin.readableScope({
+        user: 'bothuser',
+        headers: {},
+      } as unknown as DmRequest);
+      expect(scope!.excluded).to.deep.equal([]);
+    });
+  });
+
   describe('Group caching', () => {
     it('should cache group memberships', async function () {
       this.timeout(5000);

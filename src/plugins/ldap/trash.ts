@@ -14,8 +14,12 @@ import type { Request } from 'express';
 import DmPlugin, { type Role } from '../../abstract/plugin.js';
 import { roleAttribute, type Schema } from '../../config/schema.js';
 import type { Hooks } from '../../hooks.js';
-import type { SearchResult } from '../../lib/ldapActions.js';
-import { BadRequestError } from '../../lib/errors.js';
+import type {
+  AttributesList,
+  ModifyRequest,
+  SearchResult,
+} from '../../lib/ldapActions.js';
+import { BadRequestError, ForbiddenError } from '../../lib/errors.js';
 import { changeContext } from '../../lib/changeContext.js';
 import {
   escapeLdapFilter,
@@ -24,6 +28,7 @@ import {
   parseDirectoryDate,
   parseDn,
 } from '../../lib/utils.js';
+import { attributeNameParts } from '../../lib/ldapSchema.js';
 import type Store from '../../lib/storage/store.js';
 import {
   TRASH_SNAPSHOT_NAMESPACE,
@@ -33,7 +38,7 @@ import {
   descriptionValues,
   encodeSnapshot,
   encodeTrashMetadata,
-  findTrashMetadata,
+  findTrashOrigin,
   parseTrashMetadata,
 } from '../../lib/trashSnapshot.js';
 import type Storage from '../storage.js';
@@ -52,6 +57,8 @@ class TrashPlugin extends DmPlugin {
   private watchedBases: string[] = [];
   private trashBase: string = '';
   private addMetadata: boolean = true;
+  /** The server-only attribute the origin is written to, when configured. */
+  private metadataAttr: string = '';
   private autoCreateTrash: boolean = true;
   private trashInitialized: boolean = false;
   private retentionMs: number = 30 * 86400_000;
@@ -96,6 +103,7 @@ class TrashPlugin extends DmPlugin {
     }
 
     this.addMetadata = settings.trash_add_metadata !== 'false';
+    this.metadataAttr = settings.trash_metadata_attribute.trim();
     this.autoCreateTrash = settings.trash_auto_create !== 'false';
     this.retentionMs = settings.trash_retention_days * 86400_000;
     this.purgeIntervalSeconds = settings.trash_purge_interval;
@@ -254,28 +262,58 @@ class TrashPlugin extends DmPlugin {
   ): Promise<void> {
     if (!this.addMetadata) return;
 
+    const metadata = encodeTrashMetadata(originalDn, new Date());
+    // The trash's own stamp, not an edit the caller asked for: marked
+    // bookkeeping so the audit records the move and not the stamp, and carrying
+    // the deleter's context for the audit's sake.
+    const context = { ...changeContext(req), bookkeeping: true };
     try {
-      const metadata = encodeTrashMetadata(originalDn, new Date());
+      // A user could plant `Deleted on … from cn=victim` on a live entry's
+      // `description`, so that after the move the first match takes the planted
+      // origin over the real one. The planted values are dropped first, by a
+      // targeted delete (not a whole-list replace, which would fold a
+      // concurrent real description edit into this bookkeeping write and lose
+      // it from the audit).
+      const planted = descriptionValues(
+        await this.descriptionOf(trashDn)
+      ).filter(value => parseTrashMetadata(value));
+      if (planted.length)
+        await this.server.ldap.system.modify(
+          trashDn,
+          { delete: { description: planted } },
+          undefined,
+          { context }
+        );
 
-      // The entry's own description is kept so nothing it carried is lost, but
-      // any value that already parses as trash metadata is dropped first: a
-      // user could otherwise plant `Deleted on … from cn=victim` on a live
-      // entry, and the first-match read would then take the planted origin
-      // over the real one (misdirecting a restore, a purge, and the audit).
-      // The metadata the trash writes is the only one that survives, so the
-      // origin cannot be forged. Replace, not add, to set the whole list.
-      const own = descriptionValues(await this.descriptionOf(trashDn)).filter(
-        value => !parseTrashMetadata(value)
-      );
-      // As the server: the trash is the server's; the delete moving an entry
-      // there was judged. Marked bookkeeping so the audit records the move, not
-      // this stamp, and carrying the deleter's context for the audit's sake.
-      await this.server.ldap.system.modify(
-        trashDn,
-        { replace: { description: [...own, metadata] } },
-        undefined,
-        { context: { ...changeContext(req), bookkeeping: true } }
-      );
+      // The origin goes to the server-only attribute when one is configured —
+      // a client cannot forge it there — and to `description` otherwise, where
+      // the stripping above keeps a planted line from ever winning.
+      let stamped = false;
+      if (this.metadataAttr)
+        try {
+          await this.server.ldap.system.modify(
+            trashDn,
+            { replace: { [this.metadataAttr]: [metadata] } },
+            undefined,
+            { context }
+          );
+          stamped = true;
+        } catch (error) {
+          // Most likely the schema does not allow the attribute on this entry.
+          // An entry without its origin could no longer be restored.
+          this.logger.warn(
+            `Trash: cannot write ${this.metadataAttr} on ${trashDn} (${String(error)}); ` +
+              'the origin is kept in description instead. Check that every ' +
+              'trashed entry may hold that attribute.'
+          );
+        }
+      if (!stamped)
+        await this.server.ldap.system.modify(
+          trashDn,
+          { add: { description: metadata } },
+          undefined,
+          { context }
+        );
 
       this.logger.debug(`Metadata added to ${trashDn}`);
     } catch (error) {
@@ -457,7 +495,7 @@ class TrashPlugin extends DmPlugin {
 
   /** The deletion time the metadata records, or undefined when unreadable. */
   private deletedAtOf(entry: Entry): Date | undefined {
-    const parsed = findTrashMetadata(entry.description);
+    const parsed = findTrashOrigin(entry, this.metadataAttr || undefined);
     if (!parsed) return undefined;
     return parseDirectoryDate(parsed.deletedAt) ?? undefined;
   }
@@ -470,7 +508,14 @@ class TrashPlugin extends DmPlugin {
     try {
       // As the server: the trash is the server's, and nobody's branch
       result = (await this.server.ldap.system.search(
-        { paged: false, scope: 'one', attributes: ['description'] },
+        {
+          paged: false,
+          scope: 'one',
+          attributes: [
+            'description',
+            ...(this.metadataAttr ? [this.metadataAttr] : []),
+          ],
+        },
         this.trashBase
       )) as SearchResult;
     } catch (error) {
@@ -499,7 +544,70 @@ class TrashPlugin extends DmPlugin {
     }
   }
 
+  /**
+   * Refuse a client write naming the server-only metadata attribute. The trash
+   * writes the origin there as the server (no request behind it, so `req` is
+   * undefined and it passes); a request that names it is trying to forge the
+   * origin a restore and the audit trust, so it is refused outright.
+   */
+  private async guardMetadataAttribute(
+    names: string[],
+    req?: Request
+  ): Promise<void> {
+    if (!req || !this.metadataAttr || names.length === 0) return;
+    // The names reach the request hooks already canonical (an alias or an OID
+    // is renamed before), so the configured name is put through the same
+    // resolution to compare like with like.
+    const probe: AttributesList = { [this.metadataAttr]: [] };
+    try {
+      await this.server.ldap.canonicalAttributes(probe);
+    } catch {
+      // Unresolvable: compared as configured
+    }
+    const guarded = new Set(
+      [this.metadataAttr, ...Object.keys(probe)].map(
+        n => attributeNameParts(n).base
+      )
+    );
+    if (names.some(name => guarded.has(attributeNameParts(name).base)))
+      throw new ForbiddenError(
+        `Attribute "${this.metadataAttr}" is managed by the trash and cannot be set`
+      );
+  }
+
   hooks: Hooks = {
+    ldapaddrequest: async ([dn, entry, req]: [
+      string,
+      AttributesList,
+      Request?,
+    ]) => {
+      await this.guardMetadataAttribute(Object.keys(entry), req);
+      return [dn, entry, req] as [string, AttributesList, Request?];
+    },
+    ldapmodifyrequest: async ([dn, changes, op, req]: [
+      string,
+      ModifyRequest,
+      number,
+      Request?,
+    ]) => {
+      await this.guardMetadataAttribute(
+        [
+          ...Object.keys(changes.add ?? {}),
+          ...Object.keys(changes.replace ?? {}),
+          ...(Array.isArray(changes.delete)
+            ? changes.delete
+            : Object.keys(changes.delete ?? {})),
+        ],
+        req
+      );
+      return [dn, changes, op, req] as [
+        string,
+        ModifyRequest,
+        number,
+        Request?,
+      ];
+    },
+
     /**
      * Intercept LDAP delete operations and move to trash instead
      * This is a chained hook that receives a DN or array of DNs

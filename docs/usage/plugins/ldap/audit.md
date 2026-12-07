@@ -61,15 +61,22 @@ interval, and dropped — the stream still has it.
 
 `GET ${api-prefix}/v1/audit` returns audit records, newest first.
 
-- **Scope**: the caller's readable branches come from the authorization layer
-  (the branches it administers), resolved once and pushed whole into the query,
-  so the History never enumerates its own organizations and never caps them. A
-  record is shown when either end — its organization, or a move's far end — is
-  one of those branches or sits under it. A global administrator (one who
-  administers a branch holding the whole tree) also sees the records that carry
-  no organization. The endpoint **fails closed**: without an authorization
-  plugin that scopes searches it refuses with **503**, and a caller the
-  authorization layer cannot place is refused rather than shown everything.
+- **Scope**: the branches the caller may **read** come from the authorization
+  layer, resolved once and pushed whole into the query, so the History never
+  enumerates its own organizations and never caps them. A record is shown when
+  either end — its organization, or a move's far end — is one of those
+  branches or sits under it, and is not under a branch the caller's rules deny
+  read on (a `read: false` below a granted parent, with
+  `core/auth/authzPerBranch`). A rule granting read again below such a deny is
+  not honoured: that subtree stays hidden. A global caller (one who reads a
+  branch holding the whole tree) also sees the records that carry no
+  organization. The first authorization plugin that places the caller decides
+  the scope. The endpoint **fails closed**: without an authorization plugin
+  that scopes searches it refuses with **503**; a caller no authorization
+  plugin places is refused with **403**; a plugin that fails while scoping
+  yields an empty page.
+- **Time limit**: one read runs for at most 10 seconds, then fails, so a slow
+  read cannot hold the connections the audit writes need.
 - **Paging**: `limit` (default 100, max 1000) and an opaque `cursor`. When a
   response carries a `cursor`, pass it back to read the next page.
 - **Filters**: `entryUuid`, `dn`, `actor`, `org`, `operation`
@@ -91,36 +98,44 @@ and the attribute deltas.
   differ; the scope resolves on the stored organization, because a deleted
   entry no longer has a place of its own.
 - **type** (`account`, `group` or `organization`) is read from the entry's
-  object class, by the same rule the trash uses, so the two never disagree.
+  object class (an organization class, else a group class or a place under
+  `--ldap-group-base`, else an account), by the same rule the trash uses, so
+  the two never disagree.
 - **Operation** states what the write was, so a console needs no knowledge of
   where the trash is: `created` (no before), `changed`, `moved` (a plain
   modifyDN), `deleted` (a delete, including the move into the trash),
   `restored` (a move back out of the trash), or `purged` (the permanent
   removal of a trashed entry). A delete, restore and purge are **re-keyed onto
   the original DN** and scoped by the entry's real organization, not the trash
-  branch, so `?dn=` finds the whole life of an entry. A restore's follow-up
+  branch, so `?dn=` finds the whole life of an entry. A purge reads the
+  original DN from the [trash metadata](trash.md#metadata-format); when the
+  entry carries none (`--trash-add-metadata=false`, or a failed stamp), the
+  `purged` record is kept on the trash DN with no organization — visible to a
+  global caller only — and a warning is logged. A restore's follow-up
   writes — references reapplied on other entries — carry the restore's
   `requestId`, so a console can group them. A bare modifyDN (a trashing, a
   restore, an out-of-band move) carries no attribute change and so is not an
-  `onLdapEntryChange`; it reaches the audit on its own `onLdapMove` hook, which
-  the audit alone subscribes (see the hook's declaration for why).
+  `onLdapEntryChange`; it reaches the audit on its own `onLdapMove` hook.
 - **Attribute deltas** are recorded as the values **added** and **removed**,
   never the whole before and after lists: adding one member to a large group
   stores one value, not the group. A delta beyond a bounded count is
   summarised — a sample plus `addedCount`/`removedCount` and `truncated` —
-  rather than listed in full.
+  rather than listed in full. A single value longer than 1024 characters is
+  cut, and the delta carries `valueTruncated`.
 
 ### Redaction
 
 A password-like or binary attribute is only ever recorded as having
-**changed**, with no value — never its bytes. This covers credential
-attributes (`userPassword`, the Samba, Kerberos and AD spellings…) and any
-value the directory returns as binary (certificates, `jpegPhoto`).
+**changed**, with no value — never its bytes. This covers the known credential
+types (`userPassword`, the Samba, Kerberos and AD spellings…) and any
+attribute that is binary by its schema syntax, by the `;binary` option, or by
+name among the standard binary types (certificates, `jpegPhoto`…) — under any
+of its names or its OID.
 
 ## Retention
 
 Records older than `--audit-retention-days` (365 by default) are pruned by a
-sweep that runs at the next local midnight and then once a day. Retention
+sweep that runs at startup and then once a day. Retention
 applies to the PostgreSQL table; the winston stream is retained by whatever
 collects it.
 

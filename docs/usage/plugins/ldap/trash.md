@@ -18,6 +18,7 @@ Plugin to intercept LDAP delete operations and move entries to a trash branch in
 - `DM_TRASH_BASE`: LDAP base DN for trash (default: `ou=trash,dc=example,dc=com`)
 - `DM_TRASH_WATCHED_BASES`: branches to watch, each a full DN, separated by `;` (default: all branches except trash)
 - `DM_TRASH_ADD_METADATA`: Add metadata to trashed entries (default: `true`)
+- `DM_TRASH_METADATA_ATTRIBUTE`: Server-only attribute the metadata is written to instead of `description` (default: none, see [Metadata Format](#metadata-format))
 - `DM_TRASH_AUTO_CREATE`: Auto-create trash branch if missing (default: `true`)
 - `DM_TRASH_RETENTION_DAYS`: Days a trashed entry is kept before it is purged (default: `30`)
 - `DM_TRASH_PURGE_INTERVAL`: Seconds between purge passes, `0` to disable (default: `3600`)
@@ -41,7 +42,7 @@ When a delete operation occurs:
 3. **Remove old trash entry**: If an entry with the same RDN exists in trash, it's deleted first
 4. **Capture the links**: Before the move, the entry's references are recorded for a later restore (see [Restoring the links](#listing-restoring-and-purging))
 5. **Atomic move**: Uses LDAP `modifyDN` to move the entry to trash
-6. **Add metadata**: Adds deletion timestamp and original DN as `description` attribute
+6. **Add metadata**: Records the deletion timestamp and the original DN (see [Metadata Format](#metadata-format))
 7. **Cancel native delete**: The original delete operation is cancelled
 
 Entries are purged once past their retention; see [Retention](#listing-restoring-and-purging).
@@ -178,16 +179,40 @@ ldap-rest \
 
 ## Metadata Format
 
-When `trash-add-metadata` is enabled, the plugin adds a `description` attribute to trashed entries:
+When `trash-add-metadata` is enabled, the plugin records on each trashed entry
+where it came from and when, in one line:
 
 ```
-description: Deleted on 2025-10-15T10:30:45.123Z from uid=john,ou=users,dc=example,dc=com
+Deleted on 2025-10-15T10:30:45.123Z from uid=john,ou=users,dc=example,dc=com
 ```
 
-This helps track:
+The restore target, the listing, the retention purge and the audit's
+`purged` record all read the original DN from that line.
 
-- When the entry was deleted
-- Where it originally existed
+**Where the line is written.** By default it is added to `description`, which
+any client allowed to edit the entry may also write. Set
+`--trash-metadata-attribute` to the name of an attribute every trashed entry
+may hold, and the line is written there instead:
+
+- the server alone writes it: an add or modify naming that attribute (by any
+  of its names or its OID) through the REST API is refused with **403**;
+- the trash replaces whatever value the entry carried in it before the move,
+  and a restore removes it;
+- reads take that attribute first, and fall back to `description` only for an
+  entry that lacks it — one trashed before the option was set.
+
+The attribute must be allowed by the schema on every class the trash may
+receive (for instance through an auxiliary class added to those entries). On
+an entry that cannot hold it, the trash logs a warning and writes the line to
+`description` instead, so the entry stays restorable.
+
+A direct LDAP client bypasses the REST API and is not constrained by this
+guard; restrict it with the directory's ACLs.
+
+**Planted lines.** Whichever attribute holds the origin, any `description`
+value of the live entry that already reads as trash metadata is removed when
+the entry is trashed, so a line planted before the deletion can never be taken
+for the real origin.
 
 ## Recovering from Trash
 

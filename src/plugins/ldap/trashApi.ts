@@ -29,7 +29,11 @@ import DmPlugin, {
   ServiceUnavailableError,
 } from '../../abstract/plugin.js';
 import type { DM } from '../../bin/index.js';
-import type { AttributesList, SearchResult } from '../../lib/ldapActions.js';
+import type {
+  AttributesList,
+  ModifyRequest,
+  SearchResult,
+} from '../../lib/ldapActions.js';
 import { changeContext, type ChangeContext } from '../../lib/changeContext.js';
 import { AuthzRefusedError } from '../../lib/errors.js';
 import { extractLdapCode } from '../../lib/ldapCodes.js';
@@ -39,7 +43,7 @@ import {
   type TrashSnapshot,
   decodeSnapshot,
   descriptionValues,
-  findTrashMetadata,
+  findTrashOrigin,
   parseTrashMetadata,
 } from '../../lib/trashSnapshot.js';
 import {
@@ -145,6 +149,7 @@ export default class TrashApi extends DmPlugin {
 
   private trashBase: string;
   private retentionDays: number;
+  private metadataAttr: string;
   private storage: Storage | null = null;
 
   constructor(server: DM) {
@@ -152,6 +157,7 @@ export default class TrashApi extends DmPlugin {
     const settings = trashOptionsOf(this.config);
     this.trashBase = settings.trash_base;
     this.retentionDays = settings.trash_retention_days;
+    this.metadataAttr = settings.trash_metadata_attribute.trim();
     if (!this.trashBase)
       throw new Error(
         'trashApi: needs the trash plugin configured — --trash-base is empty'
@@ -274,11 +280,11 @@ export default class TrashApi extends DmPlugin {
     return decodeSnapshot(value);
   }
 
-  /** The trash metadata the entry's description carries, if any. */
+  /** The trash metadata the entry carries, read authoritatively, if any. */
   private metadataOf(
     entry: AttributesList
   ): { originalDn: string; deletedAt: string } | undefined {
-    return findTrashMetadata(entry.description);
+    return findTrashOrigin(entry, this.metadataAttr || undefined);
   }
 
   /**
@@ -552,11 +558,11 @@ export default class TrashApi extends DmPlugin {
   }
 
   /**
-   * Take the trash's own metadata line(s) back out of the restored entry's
-   * description, leaving the values the entry already carried. The trash adds
-   * its line rather than replacing the description, so this never removes a
-   * value the entry held — and it needs no snapshot, so it works with or
-   * without the storage plugin.
+   * Take the trash's own metadata back out of the restored entry: the line(s)
+   * it added to `description`, and the server-only metadata attribute when one
+   * is configured. The trash adds its description line rather than replacing
+   * the list, so this never removes a value the entry held — and it needs no
+   * snapshot, so it works with or without the storage plugin.
    */
   private async stripTrashMetadata(
     originalDn: string,
@@ -566,16 +572,19 @@ export default class TrashApi extends DmPlugin {
     const lines = descriptionValues(entry.description).filter(value =>
       parseTrashMetadata(value)
     );
-    if (lines.length === 0) return;
+    const toDelete: AttributesList = {};
+    if (lines.length) toDelete.description = lines;
+    const held = this.metadataAttr.toLowerCase();
+    if (held && Object.keys(entry).some(key => key.toLowerCase() === held))
+      toDelete[this.metadataAttr] = [];
+    if (Object.keys(toDelete).length === 0) return;
+    const change: ModifyRequest = { delete: toDelete };
     try {
-      // Bookkeeping: unstamping the trash's own line is not an edit the caller
-      // made, so the audit records the restore (the move) and not this.
-      await this.server.ldap.system.modify(
-        originalDn,
-        { delete: { description: lines } },
-        undefined,
-        { context: { ...context, bookkeeping: true } }
-      );
+      // Bookkeeping: unstamping the trash's own metadata is not an edit the
+      // caller made, so the audit records the restore (the move) and not this.
+      await this.server.ldap.system.modify(originalDn, change, undefined, {
+        context: { ...context, bookkeeping: true },
+      });
     } catch (error) {
       this.logger.warn(
         `Trash: restored ${originalDn} but could not drop its trash metadata: ${String(error)}`

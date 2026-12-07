@@ -815,6 +815,9 @@
                                   "truncated": {
                                     "type": "boolean"
                                   },
+                                  "valueTruncated": {
+                                    "type": "boolean"
+                                  },
                                   "changed": {
                                     "type": "boolean"
                                   }

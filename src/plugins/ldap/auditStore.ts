@@ -30,6 +30,9 @@ import { normalizeDn } from '../../lib/utils.js';
 
 import type { AuditRecord } from './auditRecord.js';
 
+/** A History read is bounded to this long, so a scan cannot pin a connection. */
+const READ_TIMEOUT_MS = 10000;
+
 /** Filters the History endpoint narrows a query by. */
 export interface AuditQuery {
   entryUuid?: string;
@@ -43,13 +46,16 @@ export interface AuditQuery {
 }
 
 /**
- * The branches a caller may read, from the authorization layer. A record is in
- * scope when either end of it — its organization or, for a move, the far end —
- * is one of these branches or sits under it. `global` lifts the scope: the
- * caller reads the whole tree and the org-less records too.
+ * The branches a caller may read, from the authorization layer. A record end —
+ * its organization, or a move's far end — is visible when it is under one of
+ * `branches` (or, for `global`, anywhere) AND NOT under one of `excluded` (a
+ * `read:false` sub-branch of a granted one). A record is shown when either end
+ * is visible. `global` lifts the branch restriction and shows the org-less
+ * records too.
  */
 export interface AuditScope {
   branches: string[];
+  excluded: string[];
   global: boolean;
 }
 
@@ -230,29 +236,55 @@ export default class AuditStore {
   }
 
   /**
+   * Whether a key column is under one of `branches`: equal to it, or joined to
+   * it by a `,` (so `o=ab` cannot match `o=abc`). The branch is `LIKE`-escaped
+   * so a DN value cannot smuggle a wildcard. Empty `branches` matches nothing.
+   */
+  private underAny(
+    column: string,
+    branches: string[],
+    args: unknown[]
+  ): string {
+    if (branches.length === 0) return 'FALSE';
+    const terms: string[] = [];
+    args.push(branches);
+    terms.push(`${column} = ANY($${args.length}::text[])`);
+    for (const branch of branches) {
+      args.push(`%,${likeEscape(branch)}`);
+      terms.push(`${column} LIKE $${args.length} ESCAPE '\\'`);
+    }
+    return `(${terms.join(' OR ')})`;
+  }
+
+  /**
    * The scope as a WHERE fragment, or null when the caller reads the whole tree
-   * (no organization restriction, org-less rows included). A record is in scope
-   * when either end — the organization it carries or, for a move, the far end —
-   * equals one of the caller's branches or sits under it. An empty branch set
-   * matches nothing: the scope fails closed, never open. `LIKE` is anchored on
-   * the `,` that joins an RDN to its parent so `o=ab` cannot match `o=abc`, and
-   * the branch is escaped so a DN value cannot smuggle a wildcard.
+   * with nothing denied (no restriction, org-less rows included). A record is
+   * shown when either end is visible: the end exists, is under an allowed
+   * branch (or anywhere, for `global`), and is NOT under a denied one. A
+   * non-global caller with no branch sees nothing — the scope fails closed,
+   * never open.
    */
   private scopeClause(scope: AuditScope, args: unknown[]): string | null {
-    if (scope.global) return null;
     const branches = scope.branches
       .map(normalizeDn)
       .filter(branch => branch.length > 0);
-    if (branches.length === 0) return 'false';
-    const terms: string[] = [];
-    for (const column of ['org_key', 'org_to_key']) {
-      args.push(branches);
-      terms.push(`${column} = ANY($${args.length}::text[])`);
-      for (const branch of branches) {
-        args.push(`%,${likeEscape(branch)}`);
-        terms.push(`${column} LIKE $${args.length} ESCAPE '\\'`);
-      }
-    }
+    const excluded = scope.excluded
+      .map(normalizeDn)
+      .filter(branch => branch.length > 0);
+    if (scope.global && excluded.length === 0) return null;
+    if (!scope.global && branches.length === 0) return 'FALSE';
+    const endVisible = (column: string): string => {
+      const allowed = scope.global
+        ? `${column} IS NOT NULL`
+        : this.underAny(column, branches, args);
+      const denied = excluded.length
+        ? ` AND NOT ${this.underAny(column, excluded, args)}`
+        : '';
+      return `(${allowed}${denied})`;
+    };
+    const terms = [endVisible('org_key'), endVisible('org_to_key')];
+    // An org-less record (both ends null) is the whole tree's, shown to global.
+    if (scope.global) terms.push('(org_key IS NULL AND org_to_key IS NULL)');
     return `(${terms.join(' OR ')})`;
   }
 
@@ -260,6 +292,11 @@ export default class AuditStore {
    * A page of rows the caller may see, newest first, with `id` below `cursor`
    * when one is given. Scope is enforced in SQL so no cross-tenant row is read
    * only to be filtered out. Reads fail closed by rethrowing.
+   *
+   * The scope's per-branch `LIKE '%,'||branch` is a leading wildcard, so the
+   * read is not sargable and scans; it runs under a `statement_timeout` set for
+   * this query alone (not the pool, whose sweeps must run unbounded) so a slow
+   * read cannot pin a connection and starve the audit writes.
    */
   async page(
     filters: AuditQuery,
@@ -278,14 +315,24 @@ export default class AuditStore {
     }
     args.push(limit);
     const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
-    const res = await pool.query(
-      `SELECT id, time, actor, source, request_id, dn, entry_uuid, entry_type,
-              operation, org, org_to, deltas
+    const sql = `SELECT id, time, actor, source, request_id, dn, entry_uuid,
+              entry_type, operation, org, org_to, deltas
          FROM ${this.quoted} ${whereSql}
-         ORDER BY id DESC LIMIT $${args.length}`,
-      args
-    );
-    return res.rows.map(rowToAuditRow);
+         ORDER BY id DESC LIMIT $${args.length}`;
+    const client = await pool.connect();
+    try {
+      // SET LOCAL lives for the transaction, so it bounds this read alone.
+      await client.query('BEGIN');
+      await client.query(`SET LOCAL statement_timeout = ${READ_TIMEOUT_MS}`);
+      const res = await client.query(sql, args);
+      await client.query('COMMIT');
+      return res.rows.map(rowToAuditRow);
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw err;
+    } finally {
+      client.release();
+    }
   }
 
   /** Delete rows older than `days` days. Returns how many went. */

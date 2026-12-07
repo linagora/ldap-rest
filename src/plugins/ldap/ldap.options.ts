@@ -186,6 +186,10 @@ export const trashOptions = defineOptions({
     env: 'DM_TRASH_ADD_METADATA',
     default: 'true',
   }),
+  trash_metadata_attribute: opt.string({
+    env: 'DM_TRASH_METADATA_ATTRIBUTE',
+    default: '',
+  }),
   trash_auto_create: opt.string({
     env: 'DM_TRASH_AUTO_CREATE',
     default: 'true',

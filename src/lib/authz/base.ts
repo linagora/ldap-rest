@@ -250,23 +250,47 @@ export default abstract class AuthzBase extends DmPlugin {
    * a caller who administers a branch holding the whole tree — the base or the
    * top organization — the only one shown records that carry no organization.
    *
+   * `excluded` names the branches read is denied under a granted one (a
+   * `read:false` rule below a `read:true` parent), so the consumer subtracts
+   * them and preserves the per-entry read access the live search filter gives:
+   * granting read on a parent but denying it on a child must hide the child.
+   * An exotic re-allow deeper than a deny is not reconstructed — it fails
+   * closed (the re-allowed subtree stays excluded), never open.
+   *
    * @param req the request, for its identity and `--authz-for` scope
    */
   async readableScope(
     req: DmRequest
-  ): Promise<{ branches: string[]; global: boolean } | undefined> {
+  ): Promise<
+    { branches: string[]; excluded: string[]; global: boolean } | undefined
+  > {
     if (!servesRequest(req, this.config) || !req.user) return undefined;
     const identity = identityFor(req, this.config).value as string;
     const user = await this.resolveUser(identity);
     if (!user) return undefined;
     const branches = await this.getAuthorizedBranches(user);
+    const granted = new Set(branches.map(normalizeDn));
+    // A branch that is both granted and denied is kept granted, as the live
+    // filter's `some(Boolean)` does: only a pure deny is subtracted.
+    const excluded = (await this.deniedBranches(user)).filter(
+      branch => !granted.has(normalizeDn(branch))
+    );
     const base = this.server.ldap.base;
     const top = this.config.ldap_top_organization;
     const global = branches.some(
       branch =>
         isDnInBranch(base, branch) || (top ? isDnInBranch(top, branch) : false)
     );
-    return { branches, global };
+    return { branches, excluded, global };
+  }
+
+  /**
+   * The branches this caller's rules deny read on, for {@link readableScope} to
+   * subtract. Empty by default: a model with no nested `read:false` rule (the
+   * flat per-organization grants of `authzLinid1`) excludes nothing.
+   */
+  protected deniedBranches(_user: string): Promise<string[]> {
+    return Promise.resolve([]);
   }
 
   /**

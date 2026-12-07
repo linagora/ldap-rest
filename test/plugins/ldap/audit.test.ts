@@ -256,6 +256,59 @@ describe('LdapAudit', function () {
       ).to.equal(true);
     });
 
+    it('refuses with 403 a caller no authorization plugin places', async () => {
+      const res = await request
+        .get('/api/v1/audit?limit=100')
+        .set(as('aud.nobody.anywhere'));
+      expect(res.status).to.equal(403);
+      expect(res.body.entries).to.equal(undefined);
+      // Refused by the History's own scoping, not earlier on the way
+      expect(JSON.stringify(res.body)).to.match(/can scope this request/);
+    });
+
+    describe('with several scoping plugins', function () {
+      let saved: typeof server.loadedPlugins;
+      type Answer = () => Promise<AuditScope | undefined>;
+      let answer: Answer;
+
+      // Placed first, so it is asked before authzLinid1.
+      beforeEach(() => {
+        saved = server.loadedPlugins;
+        const fake = {
+          name: 'fakeAuthz',
+          roles: ['authz'],
+          readableScope: () => answer(),
+        } as unknown as (typeof saved)[string];
+        server.loadedPlugins = { fakeAuthz: fake, ...saved };
+      });
+      afterEach(() => {
+        server.loadedPlugins = saved;
+      });
+
+      const orgsOf = async (uid: string): Promise<Set<string>> => {
+        const res = await request.get('/api/v1/audit?limit=100').set(as(uid));
+        expect(res.status).to.equal(200);
+        return new Set(res.body.entries.map((e: AuditRecord) => e.org));
+      };
+
+      it('asks the next plugin when the first cannot place the caller', async () => {
+        answer = (): ReturnType<Answer> => Promise.resolve(undefined);
+        expect([...(await orgsOf(ADMIN_A))]).to.deep.equal([orgA]);
+      });
+
+      it('takes the scope of the first plugin that places the caller', async () => {
+        answer = (): ReturnType<Answer> =>
+          Promise.resolve({ branches: [orgB], excluded: [], global: false });
+        expect([...(await orgsOf(ADMIN_A))]).to.deep.equal([orgB]);
+      });
+
+      it('shows nothing when that plugin fails, rather than ask another', async () => {
+        answer = (): ReturnType<Answer> =>
+          Promise.reject(new Error('directory down'));
+        expect((await orgsOf(ADMIN_A)).size).to.equal(0);
+      });
+    });
+
     it('rejects an unparseable date or cursor with 400, not 500', async () => {
       const bad = await request
         .get('/api/v1/audit?from=not-a-date')
@@ -278,7 +331,11 @@ describe('LdapAudit', function () {
     };
 
     // A scope wide enough to read back whatever the writes under test produced.
-    const everything = (): AuditScope => ({ branches: [], global: true });
+    const everything = (): AuditScope => ({
+      branches: [],
+      excluded: [],
+      global: true,
+    });
 
     const recordFor = async (
       uuid: string,
@@ -343,6 +400,34 @@ describe('LdapAudit', function () {
       expect(rec, 'a purge is recorded as "purged"').to.not.equal(undefined);
       expect(rec!.actor).to.equal(ADMIN_A);
       expect(rec!.dn).to.equal(dn);
+    });
+
+    it('records a trashed group as "deleted" on the original DN, typed group', async () => {
+      const dn = `cn=aud.grp,${orgA}`;
+      await server.ldap.system.delete(dn).catch(() => undefined);
+      await server.ldap.system
+        .delete(`cn=aud.grp,${trashBase}`)
+        .catch(() => undefined);
+      await server.ldap.add(dn, {
+        objectClass: ['top', 'groupOfNames'],
+        cn: 'aud.grp',
+        member: [`uid=${ADMIN_A},${orgA}`],
+      });
+      const uuid = await uuidOf(dn);
+      // Delete as the administrator, so the move into the trash is attributed.
+      const req = { user: ADMIN_A } as unknown as import('express').Request;
+      await server.ldap.delete(dn, req);
+      const rec = await recordFor(uuid, 'deleted');
+      expect(rec, 'a trashed group is recorded as "deleted"').to.not.equal(
+        undefined
+      );
+      expect(rec!.dn).to.equal(dn);
+      expect(rec!.type).to.equal('group');
+      expect(rec!.org).to.equal(orgA);
+      expect(rec!.actor).to.equal(ADMIN_A);
+      await server.ldap.system
+        .delete(`cn=aud.grp,${trashBase}`)
+        .catch(() => undefined);
     });
   });
 });

@@ -89,9 +89,8 @@ without waiting for them. A hook that throws is logged; the write stays.
 - Only writes made through LDAP-Rest are seen; a direct LDAP client's are not.
 - A bare modifyDN no request drove — the [trash](trash.md) moving an entry in
   on a delete or out on a restore, or an out-of-band move — carries no
-  attribute change and is deliberately **not** surfaced as `onLdapEntryChange`,
-  so a consumer reacting to attribute changes does not read a trashing as an
-  edit of the moved entry. It is signalled on `onLdapMove` instead, which the
-  [audit](audit.md) alone subscribes to. Entries under a renamed container,
+  attribute change and is **not** surfaced as `onLdapEntryChange`; it is
+  signalled on `onLdapMove` instead (see the hook's declaration), which the
+  [audit](audit.md) subscribes to. Entries under a renamed container,
   which move with it, are still not seen.
 - Each write reads the entry before and after it: one search on each side.

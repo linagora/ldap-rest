@@ -328,7 +328,7 @@ describe('audit record builder', function () {
     expect(rec!.deltas.member.truncated).to.equal(true);
   });
 
-  it('truncates a single oversized value and marks it truncated', function () {
+  it('truncates a single oversized value and marks it valueTruncated', function () {
     const capped: AuditTopology = { ...topology, maxValueLength: 8 };
     const before = { dn: `uid=jdoe,ou=users,${BASE}`, uid: 'jdoe' } as Entry;
     const after = {
@@ -344,7 +344,9 @@ describe('audit record builder', function () {
       capped
     );
     expect(rec!.deltas.description.added).to.deep.equal(['xxxxxxxx']);
-    expect(rec!.deltas.description.truncated).to.equal(true);
+    // A shortened value is told apart from a sampled list.
+    expect(rec!.deltas.description.valueTruncated).to.equal(true);
+    expect(rec!.deltas.description.truncated).to.equal(undefined);
   });
 
   it('reads a move into the trash as a deletion keyed on the original DN', function () {
@@ -460,6 +462,57 @@ describe('audit record builder', function () {
     const deltas = auditDeltas(before, after, ignoring);
     expect(deltas.entryUUID).to.equal(undefined);
     expect(deltas.title).to.not.equal(undefined);
+  });
+
+  it('re-keys a purge from the server-only metadata attribute, not a planted description', function () {
+    const original = `uid=jdoe,ou=users,${BASE}`;
+    const withAttr: AuditTopology = {
+      ...topology,
+      trashMetadataAttr: 'trashOrigin',
+    };
+    const before = {
+      dn: `uid=jdoe,${TRASH}`,
+      uid: 'jdoe',
+      o: ORG_A,
+      entryUUID: 'uuid-jdoe',
+      // A line a user planted on the live entry before it was trashed.
+      description: `Deleted on 2024-01-01T00:00:00.000Z from uid=victim,${BASE}`,
+      trashOrigin: `Deleted on 2024-02-02T00:00:00.000Z from ${original}`,
+    } as unknown as Entry;
+    const rec = buildAuditRecord(
+      before.dn as string,
+      before,
+      null,
+      context,
+      withAttr
+    );
+    expect(rec!.operation).to.equal('purged');
+    expect(rec!.dn).to.equal(original);
+  });
+
+  it('keeps a purge whose origin is unknown, keyed on the trash DN', function () {
+    const trashDn = `uid=jdoe,${TRASH}`;
+    const before = {
+      dn: trashDn,
+      uid: 'jdoe',
+      entryUUID: 'uuid-jdoe',
+    } as Entry;
+    const rec = buildAuditRecord(trashDn, before, null, context, topology);
+    expect(rec).to.not.equal(null);
+    expect(rec!.operation).to.equal('purged');
+    expect(rec!.dn).to.equal(trashDn);
+  });
+
+  it('labels a group under its organization a group, whatever the group base', function () {
+    // The per-organization layout: the group is not under the fixed group base.
+    const group = {
+      dn: `cn=team,ou=groups,${ORG_A}`,
+      cn: 'team',
+      objectClass: ['top', 'groupOfNames'],
+    } as Entry;
+    expect(
+      buildAuditRecord(group.dn as string, null, group, context, topology)!.type
+    ).to.equal('group');
   });
 
   it('labels an organization entry by its object class, not its place', function () {

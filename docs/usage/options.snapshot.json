@@ -1573,6 +1573,12 @@
     "env": "DM_TRASH_BASE"
   },
   {
+    "cli": "--trash-metadata-attribute",
+    "type": "string",
+    "default": "",
+    "env": "DM_TRASH_METADATA_ATTRIBUTE"
+  },
+  {
     "cli": "--trash-purge-interval",
     "type": "number",
     "default": 3600,

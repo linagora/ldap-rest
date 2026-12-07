@@ -192,14 +192,8 @@ class OnLdapChange extends DmPlugin {
       const pending =
         op === undefined ? undefined : this.pendingRenames.get(op);
       if (!pending || pending.dn !== dn) {
-        // A move reaches this hook too (`ldapActions.move` is a modifyDN), and
-        // it launches no `ldaprenamerequest` — that is an authorization hook,
-        // and the write that drove the move was already judged. So there is no
-        // snapshot: an entry moved to the trash (a delete), or back out of it
-        // (a restore). This is deliberately NOT published as onLdapEntryChange:
-        // a modifyDN carries no attribute change, and the consumers reacting to
-        // one must not read a trashing as an edit. It is signalled on its own
-        // hook, which only the audit subscribes to.
+        // A bare move (`ldapActions.move`), with no `ldaprenamerequest` and so
+        // no snapshot: signalled on onLdapMove, see its declaration in hooks.ts.
         // A delete, restore or move must not vanish from the audit because a
         // read blipped: emit the event whatever the read returns — with the
         // entry when it is there, and the new DN alone when it is not, warning

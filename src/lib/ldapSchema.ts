@@ -101,10 +101,15 @@ const BINARY_ATTRIBUTES = new Set([
   'userpassword',
   'jpegphoto',
   'usercertificate',
+  'usersmimecertificate',
+  'userpkcs12',
   'cacertificate',
   'certificaterevocationlist',
   'authoritiyrevocationlist',
+  'deltarevocationlist',
   'crosscertificatepair',
+  'supportedalgorithms',
+  'x500uniqueidentifier',
   'photo',
   'personalsignature',
   'audio',
@@ -113,6 +118,24 @@ const BINARY_ATTRIBUTES = new Set([
   'objectguid',
   'objectsid',
 ]);
+
+/**
+ * The base name and the options of an attribute descriptor, the base folded to
+ * lower case. The braces of an OID descriptor (`{2.5.4.35}`, and the forgeable
+ * `{2.5.4.35;binary}` where the option sits inside them) are stripped before
+ * the options are split, so a bracketed name resolves to the same base as the
+ * bare one — a verbatim `split(';')` would keep `{2.5.4.35` and miss it.
+ */
+export function attributeNameParts(name: string): {
+  base: string;
+  options: string[];
+} {
+  const parts = name.replace(/[{}]/g, '').split(';');
+  return {
+    base: parts[0].trim().toLowerCase(),
+    options: parts.slice(1).map(o => o.trim().toLowerCase()),
+  };
+}
 
 /**
  * Whether an attribute name is binary by its name alone — the `;binary`
@@ -124,9 +147,8 @@ const BINARY_ATTRIBUTES = new Set([
  * @param name attribute name, options included (`jpegPhoto;binary`)
  */
 export function isBinaryAttributeName(name: string): boolean {
-  const base = name.split(';')[0].toLowerCase();
-  const options = name.split(';').slice(1);
-  if (options.some(o => o.toLowerCase() === 'binary')) return true;
+  const { base, options } = attributeNameParts(name);
+  if (options.includes('binary')) return true;
   return BINARY_ATTRIBUTES.has(base);
 }
 
@@ -446,9 +468,9 @@ export class SchemaIndex {
    * @returns the definition, or undefined when unknown
    */
   getAttributeType(name: string): AttributeTypeDefinition | undefined {
-    // `name;binary` and `name;lang-fr` are options on the base attribute
-    const base = name.split(';')[0];
-    return this.attributeTypesByName.get(base.toLowerCase());
+    // `name;binary` and `name;lang-fr` are options on the base attribute; a
+    // bracketed OID descriptor (`{2.5.4.35}`) resolves to the same type.
+    return this.attributeTypesByName.get(attributeNameParts(name).base);
   }
 
   /**
@@ -477,9 +499,8 @@ export class SchemaIndex {
    * @returns true when values must be treated as binary
    */
   isBinaryAttribute(name: string): boolean {
-    const base = name.split(';')[0].toLowerCase();
-    const options = name.split(';').slice(1);
-    if (options.some(o => o.toLowerCase() === 'binary')) return true;
+    const { base, options } = attributeNameParts(name);
+    if (options.includes('binary')) return true;
     if (BINARY_ATTRIBUTES.has(base)) return true;
     const syntax = this.getAttributeSyntax(base);
     return syntax ? BINARY_SYNTAXES.has(syntax) : false;

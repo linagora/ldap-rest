@@ -27,7 +27,7 @@ const ORG_ROOT = 'ou=organization,dc=example,dc=com';
 const ORG_A = `ou=OrgA,${ORG_ROOT}`;
 const ORG_B = `ou=OrgB,${ORG_ROOT}`;
 // A caller who reads the whole tree, org-less records included.
-const wide: AuditScope = { branches: [], global: true };
+const wide: AuditScope = { branches: [], excluded: [], global: true };
 
 const record = (over: Partial<AuditRecord> = {}): AuditRecord => ({
   time: new Date().toISOString(),
@@ -139,7 +139,11 @@ describe('Audit sink, in PostgreSQL', function () {
     await store.record(record({ entryUUID: 'mine', org: ORG_A }));
     await store.record(record({ entryUUID: 'theirs', org: ORG_B }));
     await store.record(record({ entryUUID: 'orgless', org: undefined }));
-    const onlyA: AuditScope = { branches: [ORG_A], global: false };
+    const onlyA: AuditScope = {
+      branches: [ORG_A],
+      excluded: [],
+      global: false,
+    };
     const seen = await store.page({}, onlyA, 100);
     const uuids = seen.map(r => r.entryUUID);
     expect(uuids).to.include('mine');
@@ -164,16 +168,77 @@ describe('Audit sink, in PostgreSQL', function () {
     await admin.query(`DELETE FROM ${table}`);
     await store.record(record({ entryUUID: 'under', org: ORG_A }));
     // A caller holding the parent branch sees the organizations beneath it…
-    const parent: AuditScope = { branches: [ORG_ROOT], global: false };
+    const parent: AuditScope = {
+      branches: [ORG_ROOT],
+      excluded: [],
+      global: false,
+    };
     expect(
       (await store.page({}, parent, 100)).map(r => r.entryUUID)
     ).to.deep.equal(['under']);
-    // …but a sibling-prefix branch must not: the match is on the DN boundary.
+    // …but a branch that is a textual suffix of the key and not a DN ancestor
+    // must not: `u=OrgA,<root>` is a suffix of the stored `ou=OrgA,<root>`, so
+    // only the `,` boundary in the pattern keeps it from matching.
     const lookalike: AuditScope = {
-      branches: [`ou=Org,${ORG_ROOT}`],
+      branches: [`u=OrgA,${ORG_ROOT}`],
+      excluded: [],
       global: false,
     };
     expect(await store.page({}, lookalike, 100)).to.have.lengthOf(0);
+  });
+
+  it('matches on the DN boundary, LIKE metacharacters and all', async () => {
+    await admin.query(`DELETE FROM ${table}`);
+    // Unescaped, `_` and `%` in a branch are LIKE wildcards (`ou=a_b` would
+    // match `ou=aXb`, `ou=a%b` would match `ou=aZZb`), and a `\` is the escape
+    // character (`ou=a\5Cb`, stored with a literal backslash, would no longer
+    // match its own children).
+    const under = (uuid: string, ou: string): Promise<void> =>
+      store.record(
+        record({ entryUUID: uuid, org: `ou=team,ou=${ou},${ORG_ROOT}` })
+      );
+    await under('underscore-lookalike', 'aXb');
+    await under('underscore', 'a_b');
+    await under('percent-lookalike', 'aZZb');
+    await under('percent', 'a%b');
+    await under('backslash', 'a\\5Cb');
+    const scope: AuditScope = {
+      branches: ['a_b', 'a%b', 'a\\5Cb'].map(ou => `ou=${ou},${ORG_ROOT}`),
+      excluded: [],
+      global: false,
+    };
+    expect(
+      (await store.page({}, scope, 100)).map(r => r.entryUUID).sort()
+    ).to.deep.equal(['backslash', 'percent', 'underscore']);
+  });
+
+  it('subtracts a denied sub-branch from a granted parent', async () => {
+    await admin.query(`DELETE FROM ${table}`);
+    const payroll = `ou=payroll,${ORG_A}`;
+    await store.record(record({ entryUUID: 'kept', org: ORG_A }));
+    await store.record(record({ entryUUID: 'denied', org: payroll }));
+    await store.record(
+      record({ entryUUID: 'denied-deep', org: `ou=team,${payroll}` })
+    );
+    // Read on the organization, denied on one sub-branch under it.
+    const scope: AuditScope = {
+      branches: [ORG_A],
+      excluded: [payroll],
+      global: false,
+    };
+    expect(
+      (await store.page({}, scope, 100)).map(r => r.entryUUID)
+    ).to.deep.equal(['kept']);
+  });
+
+  it('subtracts a denied branch even from a global caller', async () => {
+    await admin.query(`DELETE FROM ${table}`);
+    await store.record(record({ entryUUID: 'everywhere', org: ORG_A }));
+    await store.record(record({ entryUUID: 'secret', org: ORG_B }));
+    const scope: AuditScope = { branches: [], excluded: [ORG_B], global: true };
+    const uuids = (await store.page({}, scope, 100)).map(r => r.entryUUID);
+    expect(uuids).to.include('everywhere');
+    expect(uuids).to.not.include('secret');
   });
 
   it('scopes a move by either end', async () => {
@@ -187,25 +252,30 @@ describe('Audit sink, in PostgreSQL', function () {
       })
     );
     // Readable from the destination even though the source is out of scope.
-    const toB: AuditScope = { branches: [ORG_B], global: false };
+    const toB: AuditScope = { branches: [ORG_B], excluded: [], global: false };
     expect(
       (await store.page({}, toB, 100)).map(r => r.entryUUID)
     ).to.deep.equal(['crossing']);
     // And from the source.
-    const fromA: AuditScope = { branches: [ORG_A], global: false };
+    const fromA: AuditScope = {
+      branches: [ORG_A],
+      excluded: [],
+      global: false,
+    };
     expect(
       (await store.page({}, fromA, 100)).map(r => r.entryUUID)
     ).to.deep.equal(['crossing']);
     // A third organization sees neither end.
     const other: AuditScope = {
       branches: [`ou=OrgC,${ORG_ROOT}`],
+      excluded: [],
       global: false,
     };
     expect(await store.page({}, other, 100)).to.have.lengthOf(0);
   });
 
   it('an empty scope that is not global sees nothing', async () => {
-    const closed: AuditScope = { branches: [], global: false };
+    const closed: AuditScope = { branches: [], excluded: [], global: false };
     expect(await store.page({}, closed, 100)).to.have.lengthOf(0);
   });
 
