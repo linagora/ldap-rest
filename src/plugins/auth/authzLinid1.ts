@@ -430,16 +430,14 @@ export default class AuthzLinid1 extends AuthzBase {
   }
 
   /**
-   * Refine a write a helpdesk-only caller or a delegated group administrator
-   * may make, and leave every other write to the base checks.
+   * Refine a write a delegated group administrator may make, and leave every
+   * other write to the base checks.
    *
-   * A caller who is helpdesk — and not a full-write administrator — on the
-   * organization an account is attached to may change only its password, its
-   * lock and its lifecycle state, and nothing else (see
-   * {@link assertHelpdeskChanges}). A delegated group administrator may add or
-   * remove members they manage, and change nothing else on the group (see
-   * {@link assertDelegatedChanges}). An ordinary administrator, and a caller
-   * neither role reaches, go through the base checks untouched.
+   * A delegated group administrator may add or remove members they manage, and
+   * change nothing else on the group (see {@link assertDelegatedChanges}). The
+   * helpdesk refinement is not here: it substitutes its attribute whitelist for
+   * the write-authorization gate in {@link authorizeModifyWrite}, which the one
+   * base handler calls, so every other base guard governs a helpdesk write too.
    */
   private async judgeRestrictedWrite([dn, changes, op, req]: [
     string,
@@ -453,36 +451,13 @@ export default class AuthzLinid1 extends AuthzBase {
         [string, ModifyRequest, number, DmRequest?]
       >;
     const groupAttr = this.groupAdminAttr;
-    if ((!groupAttr && !this.helpdeskAttr) || this.shouldSkipAuthorization(req))
-      return pass();
+    if (!groupAttr || this.shouldSkipAuthorization(req)) return pass();
     const user = await this.resolveCaller(req!);
     if (!user) return pass();
 
     const judged = await this.storedDn(dn);
     if (this.isGlobalBranch(judged)) return pass();
 
-    // Helpdesk: narrow the writes a helpdesk-only caller may make on an account
-    // of their organization. A full-write administrator of the branch is not a
-    // helpdesk here, and goes through the base checks.
-    if (this.helpdeskAttr) {
-      const branch = await this.effectiveBranch(judged);
-      const isHelpdesk = (await this.helpdeskBranchesOf(user)).some(held =>
-        this.within(branch, held)
-      );
-      if (isHelpdesk && !(await this.getUserPermissions(user, branch)).write) {
-        // A helpdesk substitutes its narrow attribute whitelist for the base's
-        // write-authorization gate, but runs every other base entry-guard, so
-        // a guard added to the base later applies here too. The whitelist is
-        // the only thing standing in for write permission the caller lacks.
-        await this.guardAdministratorAccount(user, judged);
-        await this.assertHelpdeskChanges(user, changes, judged);
-        await this.refuseNamedWriteRule(user, judged, req!);
-        await this.guardModifyDomainLinks(user, dn, changes, req!);
-        return [dn, changes, op, req];
-      }
-    }
-
-    if (!groupAttr) return pass();
     const group = await this.storedGroup(judged, groupAttr);
     if (!group || group.delegations.length === 0) return pass();
 
@@ -498,6 +473,36 @@ export default class AuthzLinid1 extends AuthzBase {
 
     await this.assertDelegatedChanges(user, group.delegations, changes, judged);
     return [dn, changes, op, req];
+  }
+
+  /**
+   * As the base, except a helpdesk-only caller: one named helpdesk on the
+   * organization the entry is attached to and holding no write there writes
+   * through its narrow attribute whitelist ({@link assertHelpdeskChanges}) in
+   * place of the base write gate. Every other base entry-guard still runs,
+   * since the one base handler calls this after {@link guardAdministratorAccount}
+   * and before the named-rule and domain-link guards. A caller who also holds
+   * write on an enclosing branch (an administrator, by the floor) is not a
+   * helpdesk here and goes through the base gate for full write.
+   */
+  protected async authorizeModifyWrite(
+    user: string,
+    dn: string,
+    judged: string,
+    changes: ModifyRequest,
+    req: DmRequest
+  ): Promise<void> {
+    if (this.helpdeskAttr && !this.isGlobalBranch(judged)) {
+      const branch = await this.effectiveBranch(judged);
+      const isHelpdesk = (await this.helpdeskBranchesOf(user)).some(held =>
+        this.within(branch, held)
+      );
+      if (isHelpdesk && !(await this.getUserPermissions(user, branch)).write) {
+        await this.assertHelpdeskChanges(user, changes, judged);
+        return;
+      }
+    }
+    await super.authorizeModifyWrite(user, dn, judged, changes, req);
   }
 
   /** The fields a group schema gives its members and owners. */
