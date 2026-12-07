@@ -21,13 +21,13 @@ import {
   escapeLdapFilter,
   isDnInBranch,
   normalizeDn,
-  organizationLink,
   parseDirectoryDate,
   parseDn,
 } from '../../lib/utils.js';
 import type Store from '../../lib/storage/store.js';
 import {
   TRASH_SNAPSHOT_NAMESPACE,
+  TRASH_SNAPSHOT_TTL_MS,
   type TrashReference,
   type TrashSnapshot,
   encodeSnapshot,
@@ -38,6 +38,7 @@ import type Storage from '../storage.js';
 import { readOptions } from '../../config/options.js';
 import { linid1Options } from '../auth/auth.options.js';
 
+import type LdapEnterpriseRules from './enterpriseRules.js';
 import { trashOptions } from './ldap.options.js';
 
 class TrashPlugin extends DmPlugin {
@@ -280,10 +281,29 @@ class TrashPlugin extends DmPlugin {
   }
 
   /**
-   * The entries that name `dn` by value — groups it belongs to or owns,
-   * organizations it administers — so a restore can put those links back.
+   * The entries that name `dn` by value, so a restore can put those links
+   * back. When `ldapEnterpriseRules` is loaded, its `findReferences` is the
+   * authority — it covers every DN-valued attribute the schemas declare, the
+   * same set deletion strips, so the list does not drift from it (a manager,
+   * a mailbox delegate…). Without it, a narrower built-in sweep stands in.
    */
-  private async referencesTo(dn: string): Promise<TrashReference[]> {
+  private async collectReferences(dn: string): Promise<TrashReference[]> {
+    const rules = this.requirePlugin<LdapEnterpriseRules>(
+      'ldapEnterpriseRules'
+    );
+    if (!rules) return this.referencesFallback(dn);
+    const found = await rules.findReferences(dn);
+    return found.map(reference => ({
+      dn: reference.dn,
+      attribute: reference.attribute,
+    }));
+  }
+
+  /**
+   * The references `collectReferences` finds without `ldapEnterpriseRules`:
+   * group membership and ownership, and the organization roles.
+   */
+  private async referencesFallback(dn: string): Promise<TrashReference[]> {
     const escaped = escapeLdapFilter(dn);
     const groupBase = this.config.ldap_group_base;
     const orgBase = this.config.ldap_top_organization || this.config.ldap_base;
@@ -333,50 +353,48 @@ class TrashPlugin extends DmPlugin {
     return references;
   }
 
-  /** The organization an entry is attached to, from its link attribute. */
-  private async organizationOf(dn: string): Promise<string | undefined> {
-    const linkAttr = this.config.ldap_organization_link_attribute;
-    if (!linkAttr) return undefined;
+  /** The entry's own `description` before the trash overwrites it, if any. */
+  private async descriptionOf(dn: string): Promise<string | undefined> {
     try {
-      // As the server: the entry's own organization, to scope a later restore
+      // As the server: the entry's own value, to put back on restore
       const result = (await this.server.ldap.system.search(
-        { paged: false, scope: 'base', attributes: [linkAttr] },
+        { paged: false, scope: 'base', attributes: ['description'] },
         dn
       )) as SearchResult;
-      return organizationLink(result.searchEntries?.[0]?.[linkAttr]);
+      const value = result.searchEntries?.[0]?.description;
+      const text = Array.isArray(value) ? value[0] : value;
+      return text ? String(text) : undefined;
     } catch {
       return undefined;
     }
   }
 
   /**
-   * Record, in the storage plugin, what a restore of `originalDn` needs: its
-   * organization and the links other entries held to it. Storage is optional:
-   * without it the entry is still trashed, but its memberships cannot be put
+   * Record, in the storage plugin, what a restore of `originalDn` needs that
+   * the trashed entry no longer carries: the links other entries held to it,
+   * its own description, and who deleted it. Where it came from and when stay
+   * in the entry's metadata, read back on restore. Storage is optional:
+   * without it the entry is still trashed, but those extras cannot be put
    * back, so the loss is logged rather than hidden.
    */
   private async captureSnapshot(
     originalDn: string,
-    trashDn: string,
     req?: Request
   ): Promise<TrashSnapshot | null> {
     const store = this.snapshotStore();
     if (!store) return null;
     try {
       const context = changeContext(req);
-      const references = await this.referencesTo(originalDn);
-      const organization = await this.organizationOf(originalDn);
+      const references = await this.collectReferences(originalDn);
+      const originalDescription = await this.descriptionOf(originalDn);
       return {
-        originalDn,
-        trashDn,
-        deletedAt: new Date().toISOString(),
         ...(context.actor ? { deletedBy: context.actor } : {}),
-        ...(organization ? { organization } : {}),
+        ...(originalDescription ? { originalDescription } : {}),
         references,
       };
     } catch (error) {
       this.logger.warn(
-        `Trash: could not read the restore references of ${originalDn}: ${String(error)}`
+        `Trash: could not read the restore data of ${originalDn}: ${String(error)}`
       );
       return null;
     }
@@ -387,42 +405,24 @@ class TrashPlugin extends DmPlugin {
    * a snapshot is never left describing an entry that failed to reach the
    * trash.
    */
-  private async persistSnapshot(snapshot: TrashSnapshot): Promise<void> {
+  private async persistSnapshot(
+    trashDn: string,
+    snapshot: TrashSnapshot
+  ): Promise<void> {
     const store = this.snapshotStore();
     if (!store) return;
     try {
       await store.set(
         TRASH_SNAPSHOT_NAMESPACE,
-        normalizeDn(snapshot.trashDn),
+        normalizeDn(trashDn),
         encodeSnapshot(snapshot),
-        this.snapshotDeadline()
+        Date.now() + TRASH_SNAPSHOT_TTL_MS
       );
     } catch (error) {
       this.logger.warn(
-        `Trash: could not record a restore snapshot for ${snapshot.originalDn}: ${String(error)}`
+        `Trash: could not record a restore snapshot for ${trashDn}: ${String(error)}`
       );
     }
-  }
-
-  /**
-   * When a restore snapshot must stop being kept. A snapshot has to outlive
-   * the entry it describes, or a restore of a still-present entry would lose
-   * its memberships. The entry is removed by the purge, not by the snapshot's
-   * own deadline — so the deadline trails the purge: when the purge is off the
-   * entry lives until an explicit delete (which drops the snapshot), and the
-   * snapshot must not expire on its own meanwhile; when it is on, the entry is
-   * removed around the retention, plus up to one purge interval, and the purge
-   * drops the snapshot with it.
-   */
-  private snapshotDeadline(): number {
-    if (this.purgeIntervalSeconds <= 0)
-      return Date.now() + 100 * 365 * 86400_000;
-    return (
-      Date.now() +
-      this.retentionMs +
-      this.purgeIntervalSeconds * 1000 +
-      86400_000
-    );
   }
 
   /** Start the periodic purge of entries past the retention. */
@@ -526,7 +526,7 @@ class TrashPlugin extends DmPlugin {
         // Before the move: the group and organization plugins strip every
         // reference to the entry once it is moved, so this is the last moment
         // its memberships can be read for a later restore.
-        const snapshot = await this.captureSnapshot(currentDn, trashDn, req);
+        const snapshot = await this.captureSnapshot(currentDn, req);
 
         try {
           // Use LDAP move to atomically move entry to trash
@@ -542,7 +542,7 @@ class TrashPlugin extends DmPlugin {
 
           // Only once the entry is in the trash: a snapshot must never outlive
           // a move that failed.
-          if (snapshot) await this.persistSnapshot(snapshot);
+          if (snapshot) await this.persistSnapshot(trashDn, snapshot);
 
           // Add metadata (non-blocking)
           await this.addMetadataToTrash(trashDn, currentDn);

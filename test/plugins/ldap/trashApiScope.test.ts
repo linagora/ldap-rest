@@ -201,6 +201,17 @@ describe('Trash API scope (by organization)', function () {
     expect(purge.status).to.equal(404);
   });
 
+  it('refuses, before moving, a restore into an organization the caller does not manage', async () => {
+    const res = await request
+      .post(`/api/v1/trash/uid=${IN_B}/restore`)
+      .set(as(ADMIN_B))
+      .send({ organization: orgA });
+    expect(res.status).to.equal(403);
+    // Still in the trash: the move did not happen
+    const still = await request.get('/api/v1/trash').set(as(ADMIN_B));
+    expect(ids(still)).to.include(`uid=${IN_B}`);
+  });
+
   it('restores an entry of the caller’s own organization', async () => {
     const res = await request
       .post(`/api/v1/trash/uid=${IN_A}/restore`)

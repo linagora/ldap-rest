@@ -3306,14 +3306,28 @@
                             "description": "Where the entry will be restored.",
                             "type": "string"
                           },
+                          "kind": {
+                            "description": "'account' or 'group', for the view's icon.",
+                            "type": "string"
+                          },
+                          "displayName": {
+                            "description": "The entry displayName, or its cn.",
+                            "type": "string"
+                          },
+                          "mail": {
+                            "description": "The entry mail, if any.",
+                            "type": "string"
+                          },
                           "deletedAt": {
-                            "description": "ISO 8601.",
+                            "description": "ISO 8601, from the trash metadata.",
                             "type": "string"
                           },
                           "deletedBy": {
+                            "description": "Who deleted it, as the request named the caller (the auth identity, a DN or uid per the auth plugin); absent without storage.",
                             "type": "string"
                           },
                           "organization": {
+                            "description": "The organization DN it was attached to.",
                             "type": "string"
                           }
                         }
@@ -3387,6 +3401,36 @@
           "401": {
             "description": "Unauthorized"
           },
+          "403": {
+            "description": "Organization not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "description": "e.g. 'unique'.",
+                      "type": "string"
+                    },
+                    "attribute": {
+                      "description": "The field at fault, e.g. uid or mail.",
+                      "type": "string"
+                    },
+                    "value": {
+                      "description": "The value at fault.",
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
           "404": {
             "description": "No such trashed entry",
             "content": {
@@ -3394,26 +3438,22 @@
                 "schema": {
                   "type": "object",
                   "required": [
-                    "id",
-                    "originalDn"
+                    "error"
                   ],
                   "properties": {
-                    "id": {
-                      "description": "The RDN, to pass to restore and purge.",
+                    "error": {
                       "type": "string"
                     },
-                    "originalDn": {
-                      "description": "Where the entry will be restored.",
+                    "code": {
+                      "description": "e.g. 'unique'.",
                       "type": "string"
                     },
-                    "deletedAt": {
-                      "description": "ISO 8601.",
+                    "attribute": {
+                      "description": "The field at fault, e.g. uid or mail.",
                       "type": "string"
                     },
-                    "deletedBy": {
-                      "type": "string"
-                    },
-                    "organization": {
+                    "value": {
+                      "description": "The value at fault.",
                       "type": "string"
                     }
                   }
@@ -3428,26 +3468,22 @@
                 "schema": {
                   "type": "object",
                   "required": [
-                    "id",
-                    "originalDn"
+                    "error"
                   ],
                   "properties": {
-                    "id": {
-                      "description": "The RDN, to pass to restore and purge.",
+                    "error": {
                       "type": "string"
                     },
-                    "originalDn": {
-                      "description": "Where the entry will be restored.",
+                    "code": {
+                      "description": "e.g. 'unique'.",
                       "type": "string"
                     },
-                    "deletedAt": {
-                      "description": "ISO 8601.",
+                    "attribute": {
+                      "description": "The field at fault, e.g. uid or mail.",
                       "type": "string"
                     },
-                    "deletedBy": {
-                      "type": "string"
-                    },
-                    "organization": {
+                    "value": {
+                      "description": "The value at fault.",
                       "type": "string"
                     }
                   }
@@ -3529,26 +3565,22 @@
                 "schema": {
                   "type": "object",
                   "required": [
-                    "id",
-                    "originalDn"
+                    "error"
                   ],
                   "properties": {
-                    "id": {
-                      "description": "The RDN, to pass to restore and purge.",
+                    "error": {
                       "type": "string"
                     },
-                    "originalDn": {
-                      "description": "Where the entry will be restored.",
+                    "code": {
+                      "description": "e.g. 'unique'.",
                       "type": "string"
                     },
-                    "deletedAt": {
-                      "description": "ISO 8601.",
+                    "attribute": {
+                      "description": "The field at fault, e.g. uid or mail.",
                       "type": "string"
                     },
-                    "deletedBy": {
-                      "type": "string"
-                    },
-                    "organization": {
+                    "value": {
+                      "description": "The value at fault.",
                       "type": "string"
                     }
                   }

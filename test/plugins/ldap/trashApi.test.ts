@@ -176,7 +176,7 @@ describe('Trash API (list, restore, purge)', function () {
     expect(purge.status).to.equal(404);
   });
 
-  it('refuses a restore when the identifier is already taken', async () => {
+  it('refuses a restore when the identifier is already taken, naming the field', async () => {
     await createUser();
     await server.ldap.delete(userDn);
     // Recreate an entry at the original DN behind the trash's back
@@ -184,5 +184,63 @@ describe('Trash API (list, restore, purge)', function () {
 
     const res = await request.post(`/api/v1/trash/uid=${uid}/restore`);
     expect(res.status).to.equal(409);
+    expect(res.body).to.include({
+      code: 'unique',
+      attribute: 'uid',
+      value: uid,
+    });
+  });
+
+  it("restores the entry's own description, not the trash metadata", async () => {
+    await server.ldap.add(userDn, {
+      objectClass: ['inetOrgPerson', 'organizationalPerson', 'person', 'top'],
+      cn: 'Trash API User',
+      sn: 'User',
+      uid,
+      mail: `${uid}@test.org`,
+      description: 'An ordinary note',
+    });
+    await server.ldap.delete(userDn);
+
+    const res = await request.post(`/api/v1/trash/uid=${uid}/restore`);
+    expect(res.status).to.equal(200);
+    const back = await server.ldap.search(
+      { paged: false, scope: 'base', attributes: ['description'] },
+      userDn
+    );
+    // @ts-expect-error the search result is typed as a full entry
+    const description = back.searchEntries[0].description;
+    expect(String(description)).to.equal('An ordinary note');
+  });
+
+  it('lists the display name, kind and mail', async () => {
+    await server.ldap.add(userDn, {
+      objectClass: ['inetOrgPerson', 'organizationalPerson', 'person', 'top'],
+      cn: 'Trash API User',
+      sn: 'User',
+      uid,
+      displayName: 'Jane Doe',
+      mail: `${uid}@test.org`,
+    });
+    await server.ldap.delete(userDn);
+
+    const res = await request.get('/api/v1/trash');
+    expect(res.status).to.equal(200);
+    const found = (
+      res.body.entries as {
+        id: string;
+        kind?: string;
+        displayName?: string;
+        mail?: string;
+        deletedAt?: string;
+      }[]
+    ).find(entry => entry.id === `uid=${uid}`);
+    expect(found, 'the trashed entry is listed').to.exist;
+    expect(found!.kind).to.equal('account');
+    expect(found!.displayName).to.equal('Jane Doe');
+    expect(found!.mail).to.equal(`${uid}@test.org`);
+    expect(found!.deletedAt, 'deletedAt comes from the metadata').to.be.a(
+      'string'
+    );
   });
 });

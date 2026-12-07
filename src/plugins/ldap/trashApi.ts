@@ -24,6 +24,7 @@ import DmPlugin, {
   defineRoute,
   BadRequestError,
   ConflictError,
+  ForbiddenError,
   NotFoundError,
 } from '../../abstract/plugin.js';
 import type { DM } from '../../bin/index.js';
@@ -42,6 +43,7 @@ import {
   getRdn,
   isDnInBranch,
   normalizeDn,
+  organizationLink,
   parseDn,
 } from '../../lib/utils.js';
 import type Storage from '../storage.js';
@@ -85,9 +87,26 @@ export const TrashRestoreBody = Type.Object(
 export const TrashEntry = Type.Object({
   id: Type.String({ description: 'The RDN, to pass to restore and purge.' }),
   originalDn: Type.String({ description: 'Where the entry will be restored.' }),
-  deletedAt: Type.Optional(Type.String({ description: 'ISO 8601.' })),
-  deletedBy: Type.Optional(Type.String()),
-  organization: Type.Optional(Type.String()),
+  kind: Type.Optional(
+    Type.String({ description: "'account' or 'group', for the view's icon." })
+  ),
+  displayName: Type.Optional(
+    Type.String({ description: 'The entry displayName, or its cn.' })
+  ),
+  mail: Type.Optional(Type.String({ description: 'The entry mail, if any.' })),
+  deletedAt: Type.Optional(
+    Type.String({ description: 'ISO 8601, from the trash metadata.' })
+  ),
+  deletedBy: Type.Optional(
+    Type.String({
+      description:
+        'Who deleted it, as the request named the caller (the auth ' +
+        'identity, a DN or uid per the auth plugin); absent without storage.',
+    })
+  ),
+  organization: Type.Optional(
+    Type.String({ description: 'The organization DN it was attached to.' })
+  ),
 });
 
 export const TrashList = Type.Object({
@@ -96,6 +115,15 @@ export const TrashList = Type.Object({
     description:
       'Whether more entries the caller may manage matched than were returned.',
   }),
+});
+
+export const TrashError = Type.Object({
+  error: Type.String(),
+  code: Type.Optional(Type.String({ description: "e.g. 'unique'." })),
+  attribute: Type.Optional(
+    Type.String({ description: 'The field at fault, e.g. uid or mail.' })
+  ),
+  value: Type.Optional(Type.String({ description: 'The value at fault.' })),
 });
 
 export const TrashRestored = Type.Object({ restored: Type.String() });
@@ -162,8 +190,9 @@ export default class TrashApi extends DmPlugin {
       body: TrashRestoreBody,
       responses: {
         200: { schema: TrashRestored, description: 'Entry restored' },
-        404: { schema: TrashEntry, description: 'No such trashed entry' },
-        409: { schema: TrashEntry, description: 'Identifier or mail retaken' },
+        403: { schema: TrashError, description: 'Organization not allowed' },
+        404: { schema: TrashError, description: 'No such trashed entry' },
+        409: { schema: TrashError, description: 'Identifier or mail retaken' },
       },
       summary: 'Restore a trashed entry to its organization',
       tags: ['Trash'],
@@ -178,7 +207,7 @@ export default class TrashApi extends DmPlugin {
       params: TrashIdParams,
       responses: {
         200: { schema: TrashPurged, description: 'Entry purged' },
-        404: { schema: TrashEntry, description: 'No such trashed entry' },
+        404: { schema: TrashError, description: 'No such trashed entry' },
       },
       summary: 'Purge a trashed entry now',
       tags: ['Trash'],
@@ -236,19 +265,51 @@ export default class TrashApi extends DmPlugin {
     return decodeSnapshot(value);
   }
 
-  /** Where an entry came from: the snapshot's DN, else the metadata's. */
-  private originalDnOf(
-    entry: AttributesList,
-    snapshot: TrashSnapshot | undefined
-  ): string | undefined {
-    if (snapshot?.originalDn) return snapshot.originalDn;
+  /** The trash metadata the entry's description carries, if any. */
+  private metadataOf(
+    entry: AttributesList
+  ): { originalDn: string; deletedAt: string } | undefined {
     const description = entry.description;
     const text = Array.isArray(description)
       ? String(description[0])
       : description
         ? String(description)
         : '';
-    return parseTrashMetadata(text)?.originalDn;
+    return parseTrashMetadata(text);
+  }
+
+  /**
+   * Where an entry came from, from the metadata the trash wrote on it. The
+   * single source — not duplicated in the snapshot — so it is available with
+   * or without the storage plugin.
+   */
+  private originalDnOf(entry: AttributesList): string | undefined {
+    return this.metadataOf(entry)?.originalDn;
+  }
+
+  /** The first value of an attribute, or undefined. */
+  private firstOf(
+    entry: AttributesList,
+    attribute: string
+  ): string | undefined {
+    const value = entry[attribute];
+    if (value === undefined || value === null) return undefined;
+    const first = Array.isArray(value) ? value[0] : value;
+    return first ? String(first) : undefined;
+  }
+
+  /** The organization the trashed entry still carries, from its link. */
+  private organizationOf(entry: AttributesList): string | undefined {
+    const linkAttr = this.config.ldap_organization_link_attribute;
+    return linkAttr ? organizationLink(entry[linkAttr]) : undefined;
+  }
+
+  /** 'group' when the entry carries a group object class, else 'account'. */
+  private kindOf(entry: AttributesList): string {
+    const classes = ([] as unknown[])
+      .concat(entry.objectClass ?? [])
+      .map(name => String(name).toLowerCase());
+    return classes.some(name => name.includes('group')) ? 'group' : 'account';
   }
 
   /**
@@ -301,19 +362,33 @@ export default class TrashApi extends DmPlugin {
     let truncated = false;
     for (const entry of result.searchEntries ?? []) {
       const trashDn = String(entry.dn);
-      let originalDn: string | undefined;
-      let snapshot: TrashSnapshot | undefined;
+      let view: TrashSnapshotView | undefined;
       try {
-        snapshot = await this.snapshotOf(trashDn);
-        originalDn = this.originalDnOf(entry, snapshot);
-        if (!originalDn) continue;
-        if (
-          wanted &&
-          (!snapshot?.organization ||
-            normalizeDn(snapshot.organization) !== wanted)
-        )
-          continue;
-        if (!(await this.mayManage(originalDn, entry, req))) continue;
+        const metadata = this.metadataOf(entry);
+        if (!metadata) continue;
+        const org = this.organizationOf(entry);
+        if (wanted && (!org || normalizeDn(org) !== wanted)) continue;
+        if (!(await this.mayManage(metadata.originalDn, entry, req))) continue;
+        // deletedBy is the only field the entry does not carry; the rest is
+        // read from the entry, so the listing is the same with or without
+        // the storage plugin.
+        const snapshot = await this.snapshotOf(trashDn);
+        view = {
+          id: this.idOf(trashDn),
+          originalDn: metadata.originalDn,
+          kind: this.kindOf(entry),
+          deletedAt: metadata.deletedAt,
+          ...(this.displayNameOf(entry)
+            ? { displayName: this.displayNameOf(entry) }
+            : {}),
+          ...(this.firstOf(entry, this.config.mail_attribute || 'mail')
+            ? {
+                mail: this.firstOf(entry, this.config.mail_attribute || 'mail'),
+              }
+            : {}),
+          ...(snapshot?.deletedBy ? { deletedBy: snapshot.deletedBy } : {}),
+          ...(org ? { organization: org } : {}),
+        };
       } catch (error) {
         // One unreadable entry must not fail the whole listing: skip it, and
         // keep it out rather than in — a management view fails closed.
@@ -326,17 +401,14 @@ export default class TrashApi extends DmPlugin {
         truncated = true;
         break;
       }
-      entries.push({
-        id: this.idOf(trashDn),
-        originalDn,
-        ...(snapshot?.deletedAt ? { deletedAt: snapshot.deletedAt } : {}),
-        ...(snapshot?.deletedBy ? { deletedBy: snapshot.deletedBy } : {}),
-        ...(snapshot?.organization
-          ? { organization: snapshot.organization }
-          : {}),
-      });
+      entries.push(view);
     }
     return { entries, truncated };
+  }
+
+  /** The entry's displayName, or its cn. */
+  private displayNameOf(entry: AttributesList): string | undefined {
+    return this.firstOf(entry, 'displayName') ?? this.firstOf(entry, 'cn');
   }
 
   /** The id (RDN) a trash DN carries. */
@@ -353,33 +425,41 @@ export default class TrashApi extends DmPlugin {
     const trashDn = this.trashDnOf(id);
     const entry = await this.readTrashEntry(trashDn);
     if (!entry) throw new NotFoundError(`No trashed entry ${id}`);
-    const snapshot = await this.snapshotOf(trashDn);
-    const originalDn = this.originalDnOf(entry, snapshot);
+    const originalDn = this.originalDnOf(entry);
     // An entry whose original location is unknown cannot be judged, so it is
-    // answered as absent rather than with a 409 that would reveal it exists
+    // answered as absent rather than with a status that would reveal it exists
     // to a caller who may not manage it.
     if (!originalDn || !(await this.mayManage(originalDn, entry, req)))
       throw new NotFoundError(`No trashed entry ${id}`);
 
+    const linkAttr = this.config.ldap_organization_link_attribute;
+    // Attaching the entry to another organization is only allowed before the
+    // move, judged as the caller and checked to exist, so the restore never
+    // silently lands the entry back in its old organization or a dangling one.
+    if (organization && linkAttr)
+      await this.assertCanAttach(
+        originalDn,
+        entry,
+        organization,
+        linkAttr,
+        req
+      );
+
     await this.assertFree(originalDn, entry);
 
-    // Restore is privileged and already judged above; the move and the
-    // memberships are the server's, like the strip that trashing did.
+    const snapshot = await this.snapshotOf(trashDn);
+
+    // Restore is privileged and already judged above; the move and the writes
+    // below are the server's, like the strip that trashing did.
     // eslint-disable-next-line no-restricted-syntax
     await this.server.ldap.system.move(trashDn, originalDn);
 
-    const linkAttr = this.config.ldap_organization_link_attribute;
     if (organization && linkAttr)
-      // As the caller: attaching the entry to another organization is a write
-      // the caller must be allowed, not one the restore grants on its behalf
-      await this.server.ldap
-        .forRequest(req)
-        .modify(originalDn, { replace: { [linkAttr]: organization } })
-        .catch(error =>
-          this.logger.warn(
-            `Trash: restored ${originalDn} but could not set its organization: ${String(error)}`
-          )
-        );
+      await this.server.ldap.system.modify(originalDn, {
+        replace: { [linkAttr]: organization },
+      });
+
+    await this.restoreDescription(originalDn, entry, snapshot);
 
     if (snapshot) await this.reapplyReferences(snapshot, originalDn);
 
@@ -391,6 +471,68 @@ export default class TrashApi extends DmPlugin {
 
     this.logger.info(`Trash: restored ${originalDn}`);
     return { restored: originalDn };
+  }
+
+  /**
+   * Refuse, before the move, a restore into an organization the caller may not
+   * write to or that does not exist. Judged as the caller would be judged
+   * creating the entry there, so the trash grants nothing the caller lacks.
+   */
+  private async assertCanAttach(
+    originalDn: string,
+    entry: AttributesList,
+    organization: string,
+    linkAttr: string,
+    req: Request
+  ): Promise<void> {
+    if (
+      !(await this.mayManage(
+        originalDn,
+        { ...entry, [linkAttr]: organization },
+        req
+      ))
+    )
+      throw new ForbiddenError(
+        `Cannot restore ${originalDn} into ${organization}`
+      );
+    const exists = await this.server.ldap.system
+      .search(
+        { paged: false, scope: 'base', attributes: ['1.1'] },
+        organization
+      )
+      .then(result => ((result as SearchResult).searchEntries?.length ?? 0) > 0)
+      .catch(() => false);
+    if (!exists)
+      throw new BadRequestError(`No such organization ${organization}`);
+  }
+
+  /**
+   * Put the entry's own description back, overwriting the trash metadata: the
+   * value the snapshot kept, or, without one, remove the metadata the trash
+   * wrote so a restored entry does not keep it.
+   */
+  private async restoreDescription(
+    originalDn: string,
+    entry: AttributesList,
+    snapshot: TrashSnapshot | undefined
+  ): Promise<void> {
+    try {
+      if (snapshot?.originalDescription !== undefined) {
+        await this.server.ldap.system.modify(originalDn, {
+          replace: { description: snapshot.originalDescription },
+        });
+        return;
+      }
+      const metadata = this.firstOf(entry, 'description');
+      if (metadata)
+        await this.server.ldap.system.modify(originalDn, {
+          delete: { description: metadata },
+        });
+    } catch (error) {
+      this.logger.warn(
+        `Trash: restored ${originalDn} but could not reset its description: ${String(error)}`
+      );
+    }
   }
 
   /**
@@ -407,10 +549,18 @@ export default class TrashApi extends DmPlugin {
         { paged: false, scope: 'base', attributes: ['1.1'] },
         originalDn
       )) as SearchResult;
-      if (existing.searchEntries?.length)
+      if (existing.searchEntries?.length) {
+        const rdn = getRdn(originalDn);
+        const eq = rdn.indexOf('=');
         throw new ConflictError(
-          `Cannot restore ${originalDn}: an entry already holds that identifier`
+          `Cannot restore ${originalDn}: an entry already holds that identifier`,
+          {
+            code: 'unique',
+            attribute: eq > 0 ? rdn.slice(0, eq) : rdn,
+            value: eq > 0 ? rdn.slice(eq + 1) : rdn,
+          }
         );
+      }
     } catch (error) {
       if (error instanceof ConflictError) throw error;
       // Not there: the DN is free, which is what a restore needs
@@ -440,7 +590,8 @@ export default class TrashApi extends DmPlugin {
       );
       if (clash)
         throw new ConflictError(
-          `Cannot restore ${originalDn}: the mail ${mail} is already in use`
+          `Cannot restore ${originalDn}: the mail ${mail} is already in use`,
+          { code: 'unique', attribute: mailAttr, value: mail }
         );
     }
   }
@@ -471,8 +622,7 @@ export default class TrashApi extends DmPlugin {
     const trashDn = this.trashDnOf(id);
     const entry = await this.readTrashEntry(trashDn);
     if (!entry) throw new NotFoundError(`No trashed entry ${id}`);
-    const snapshot = await this.snapshotOf(trashDn);
-    const originalDn = this.originalDnOf(entry, snapshot);
+    const originalDn = this.originalDnOf(entry);
     if (!originalDn || !(await this.mayManage(originalDn, entry, req)))
       throw new NotFoundError(`No trashed entry ${id}`);
 
@@ -491,6 +641,9 @@ export default class TrashApi extends DmPlugin {
 interface TrashSnapshotView {
   id: string;
   originalDn: string;
+  kind?: string;
+  displayName?: string;
+  mail?: string;
   deletedAt?: string;
   deletedBy?: string;
   organization?: string;

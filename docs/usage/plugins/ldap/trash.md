@@ -79,19 +79,30 @@ an entry that is not there.
 
 **Restoring the links.** A move to the trash frees the entry's DN, so the
 group and organization plugins strip every reference to it. Before the move,
-the trash records those references — group memberships and ownerships,
-delegations and local-administrator roles — and its organization, in the
-[storage plugin](../../configuration.md#corestorage), keyed by the trash DN
-and kept at least as long as the entry it describes. Restore puts them back,
-skipping any already present. Without `core/storage` loaded an entry is still trashed and restored,
-but its memberships cannot be recovered; `GET /api/v1/config` reports this as
-`features.trash.membershipRestore`.
+the trash records those references in the
+[storage plugin](../../configuration.md#corestorage), keyed by the trash DN.
+With `core/ldap/enterpriseRules` loaded it records every reference the schemas
+know — the same set deletion strips, group memberships and ownerships,
+delegations, administrator roles, managers — otherwise a narrower built-in
+set. It also keeps the entry's own `description`, which the trash metadata
+overwrites. Restore puts them all back, skipping any already present, and
+restores the description. Without `core/storage` loaded an entry is still
+trashed and restored, but those cannot be recovered; `GET /api/v1/config`
+reports this as `features.trash.membershipRestore`.
+
+Where the entry came from and when are read back from the trash metadata in
+its `description`, so the listing shows them (with the entry's display name,
+kind and mail) with or without `core/storage`; only `deletedBy` needs it.
 
 **Retention.** A trashed entry is purged `--trash-retention-days` days (30 by
 default) after its deletion. A purge pass runs every `--trash-purge-interval`
 seconds (`0` disables it, leaving only the explicit `DELETE`); it reads the
 deletion time from the entry's metadata, so it needs `--trash-add-metadata`
 on (the default).
+
+**One slot per name.** The trash keeps one entry per RDN: deleting a second
+`uid=jdoe` replaces the first one already in the trash, which can then no
+longer be restored. Deletions of entries sharing an RDN are not all kept.
 
 ## Usage Examples
 
@@ -246,12 +257,15 @@ This plugin uses the `ldapdeleterequest` hook to intercept delete operations bef
 - An entry moved to the trash leaves the links declared
   `referentialIntegrity: "remove"`
   ([details](enterprise-rules.md#deletion-and-references)) and, with
-  `core/ldap/groups`, its groups. A restore does not bring those links back:
-  a restored account has to be made a manager, an administrator or a
-  delegate again. Attributes the directory's `refint` overlay follows
-  (`member`, `owner`, `manager` in its stock configuration) are the
-  exception: `refint` may move the value to the trashed DN before it is
-  removed, and a restore then brings it back.
+  `core/ldap/groups`, its groups. `core/ldap/trashApi` records them before the
+  move and a restore through it puts them back (see
+  [Restoring the links](#listing-restoring-and-purging)); a manual restore
+  (`ldapmodrdn`) does not, so a manually restored account has to be made a
+  manager, an administrator or a delegate again. Attributes the directory's
+  `refint` overlay follows (`member`, `owner`, `manager` in its stock
+  configuration) move to the trashed DN on the way in and back on the way out,
+  so a restore brings them back either way — and groups list the trashed DN as
+  a member until the entry is restored or purged.
 
 ## Troubleshooting
 

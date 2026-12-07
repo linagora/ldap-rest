@@ -5,8 +5,9 @@
 ### Added
 
 - `trashApi`: REST endpoints to list, restore and purge deleted entries, so
-  the console can offer a "Deleted items" view. Restore puts an entry's group
-  memberships, ownerships, delegations and local-administrator roles back when
+  the console can offer a "Deleted items" view. Restore puts back the links
+  other entries held to the entry — group memberships, ownerships,
+  delegations, administrator roles — and the entry's own description, when
   `core/storage` is loaded; a trashed entry is listed, restored or purged only
   to an administrator who could write it in the organization it was deleted
   from. Trashed entries are purged after `--trash-retention-days` (30 by
