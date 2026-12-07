@@ -60,11 +60,11 @@ After:  uid=john,ou=trash,dc=example,dc=com
 `core/ldap/trashApi` serves the trash over REST. Load it next to
 `core/ldap/trash`; it reads `--trash-base` and `--trash-retention-days`.
 
-| Method & path                      | Effect                                              |
-| ---------------------------------- | --------------------------------------------------- |
-| `GET /api/v1/trash`                | List trashed entries the caller may manage          |
-| `POST /api/v1/trash/:id/restore`   | Move an entry back to its organization              |
-| `DELETE /api/v1/trash/:id`         | Purge an entry now                                  |
+| Method & path                    | Effect                                     |
+| -------------------------------- | ------------------------------------------ |
+| `GET /api/v1/trash`              | List trashed entries the caller may manage |
+| `POST /api/v1/trash/:id/restore` | Move an entry back to its organization     |
+| `DELETE /api/v1/trash/:id`       | Purge an entry now                         |
 
 `:id` is the trashed entry's RDN (e.g. `uid=john`). `GET /api/v1/trash`
 accepts `?organization=<dn>` to keep only entries deleted from one
