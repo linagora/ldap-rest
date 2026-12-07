@@ -51,6 +51,7 @@ import { migrationProxyOptions } from '../plugins/twake/migrationProxy.options.j
 import { twakeGroupsOptions } from '../plugins/twake/twakeGroups.options.js';
 import { twakeInstancesOptions } from '../plugins/twake/twakeInstances.options.js';
 import { twakeLifecycleOptions } from '../plugins/twake/twakeLifecycle.options.js';
+import { twakeLifecycleScheduleOptions } from '../plugins/twake/twakeLifecycleSchedule.options.js';
 import { twakeSpacesOptions } from '../plugins/twake/twakeSpaces.options.js';
 import { twakeTombstoneOptions } from '../plugins/twake/twakeTombstone.options.js';
 
@@ -393,7 +394,10 @@ export interface Config {
   twake_lifecycle_deleted_attribute?: string;
   twake_lifecycle_deleted_value?: string;
   twake_lifecycle_deleted_at_attribute?: string;
+  twake_lifecycle_disable_at_attribute?: string;
   twake_lifecycle_deleted_at_format?: string;
+  twake_lifecycle_schedule_enabled?: boolean;
+  twake_lifecycle_schedule_interval?: number;
   twake_lifecycle_rules?: string;
   twake_lifecycle_member_attribute?: string;
   twake_group_base?: string;
@@ -660,6 +664,7 @@ const configArgs: ConfigTemplate = [
 
   // Account lifecycle, groups, spaces and tombstone options
   ...toConfigEntries(twakeLifecycleOptions),
+  ...toConfigEntries(twakeLifecycleScheduleOptions),
   ...toConfigEntries(twakeGroupsOptions),
   ...toConfigEntries(twakeSpacesOptions),
   ...toConfigEntries(twakeTombstoneOptions),

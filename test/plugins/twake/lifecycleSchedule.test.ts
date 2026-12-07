@@ -1,0 +1,331 @@
+/**
+ * The scheduled lifecycle task disables accounts on their disable date and
+ * deletes them on their deletion date (to the trash when it is loaded), is
+ * idempotent, and backs a scoped "upcoming" read.
+ *
+ * Every entry lives under a dedicated branch, so the task — which runs as the
+ * server over a whole branch — never touches an account another suite, or a
+ * real directory behind the test environment, keeps there.
+ */
+import { expect } from 'chai';
+import supertest from 'supertest';
+import type { Response } from 'express';
+
+import { DM } from '../../../src/bin';
+import type {
+  AttributesList,
+  SearchResult,
+} from '../../../src/lib/ldapActions';
+import AuthBase, { type DmRequest } from '../../../src/lib/auth/base';
+import type { Role } from '../../../src/abstract/plugin';
+import AuthzLinid1 from '../../../src/plugins/auth/authzLinid1';
+import AuthzScope from '../../../src/plugins/auth/authzScope';
+import LdapFlatGeneric from '../../../src/plugins/ldap/flatGeneric';
+import LdapGroups from '../../../src/plugins/ldap/groups';
+import LdapOrganizations from '../../../src/plugins/ldap/organizations';
+import TrashPlugin from '../../../src/plugins/ldap/trash';
+import TwakeLifecycleSchedule from '../../../src/plugins/twake/lifecycleSchedule';
+import { skipIfMissingEnvVars } from '../../helpers/env';
+
+class TestAuthPlugin extends AuthBase {
+  name = 'testAuth';
+  roles: Role[] = ['auth'] as const;
+  authMethod(req: DmRequest, res: Response, next: () => void): void {
+    const user = req.headers['x-test-user'];
+    if (typeof user === 'string' && user) {
+      req.user = user;
+      return next();
+    }
+    res.status(401).json({ error: 'Unauthorized' });
+  }
+}
+
+/** A generalized time at midnight UTC, `days` from today. */
+function dayFromNow(days: number): string {
+  const d = new Date();
+  d.setUTCDate(d.getUTCDate() + days);
+  const p = (n: number): string => String(n).padStart(2, '0');
+  return `${d.getUTCFullYear()}${p(d.getUTCMonth() + 1)}${p(d.getUTCDate())}000000Z`;
+}
+
+describe('TwakeLifecycleSchedule', function () {
+  let server: DM;
+  let request: ReturnType<typeof supertest>;
+  let schedule: TwakeLifecycleSchedule;
+  let trash: TrashPlugin;
+  let base: string;
+  let branch: string;
+  let trashBase: string;
+  let disabledDn: string;
+  let activeDn: string;
+
+  const dn = (uid: string): string => `uid=${uid},${branch}`;
+  const as = (uid: string): Record<string, string> => ({
+    'X-Test-User': uid,
+    Accept: 'application/json',
+  });
+
+  const ADMIN_A = 'lc.admin.a';
+  const ADMIN_B = 'lc.admin.b';
+  const DISABLE_DUE = 'lc.disable.due';
+  const DISABLE_FUTURE = 'lc.disable.future';
+  const DISABLE_ALREADY = 'lc.disable.already';
+  const DELETE_DUE = 'lc.delete.due';
+  const DELETE_SOON = 'lc.delete.soon';
+  const IN_B_SOON = 'lc.inb.soon';
+  const accounts = [
+    ADMIN_A,
+    ADMIN_B,
+    DISABLE_DUE,
+    DISABLE_FUTURE,
+    DISABLE_ALREADY,
+    DELETE_DUE,
+    DELETE_SOON,
+    IN_B_SOON,
+  ];
+
+  let orgA: string;
+  let orgB: string;
+  let previousPlugins: string | undefined;
+  let previousSchema: string | undefined;
+  let previousEnabled: string | undefined;
+  let previousTrashBase: string | undefined;
+  let previousTrashWatched: string | undefined;
+  let previousTrashAuto: string | undefined;
+
+  before(function () {
+    skipIfMissingEnvVars(this, [
+      'DM_LDAP_DN',
+      'DM_LDAP_PWD',
+      'DM_LDAP_BASE',
+      'DM_LDAP_TOP_ORGANIZATION',
+    ]);
+  });
+
+  before(async function () {
+    this.timeout(30000);
+    base = process.env.DM_LDAP_BASE as string;
+    branch = `ou=lcschedule,${base}`;
+    trashBase = `ou=lctrash,${base}`;
+    orgA = `ou=LcOrgA,${process.env.DM_LDAP_TOP_ORGANIZATION}`;
+    orgB = `ou=LcOrgB,${process.env.DM_LDAP_TOP_ORGANIZATION}`;
+    const nomenclature = `ou=twakeAccountStatus,ou=nomenclature,${base}`;
+    disabledDn = `cn=disabled,${nomenclature}`;
+    activeDn = `cn=active,${nomenclature}`;
+
+    // Only the plugins registered below, so the sweep runs in a known set.
+    previousPlugins = process.env.DM_PLUGINS;
+    delete process.env.DM_PLUGINS;
+    previousSchema = process.env.DM_LDAP_FLAT_SCHEMA;
+    process.env.DM_LDAP_FLAT_SCHEMA =
+      './test/fixtures/schemas/lifecycleScheduleUsers.json';
+    // The schedule is driven by run() here, not by its own timer.
+    previousEnabled = process.env.DM_TWAKE_LIFECYCLE_SCHEDULE_ENABLED;
+    process.env.DM_TWAKE_LIFECYCLE_SCHEDULE_ENABLED = 'false';
+    previousTrashBase = process.env.DM_TRASH_BASE;
+    process.env.DM_TRASH_BASE = trashBase;
+    previousTrashWatched = process.env.DM_TRASH_WATCHED_BASES;
+    process.env.DM_TRASH_WATCHED_BASES = branch;
+    previousTrashAuto = process.env.DM_TRASH_AUTO_CREATE;
+    process.env.DM_TRASH_AUTO_CREATE = 'true';
+
+    server = new DM();
+    await server.ready;
+
+    await server.ldap.delete(branch).catch(() => undefined);
+    await server.ldap.add(branch, {
+      objectClass: ['top', 'organizationalUnit'],
+      ou: 'lcschedule',
+    });
+
+    const account = (
+      uid: string,
+      org: string,
+      extra: AttributesList = {}
+    ): AttributesList => ({
+      objectClass: ['top', 'twakeAccount', 'twakeWhitePages'],
+      uid,
+      cn: uid,
+      sn: 'Schedule',
+      displayName: `Test ${uid}`,
+      mail: `${uid}@example.com`,
+      twakeDepartmentLink: org,
+      twakeDepartmentPath: 'LcOrg',
+      twakeAccountStatus: activeDn,
+      ...extra,
+    });
+
+    const seed: [string, string, AttributesList][] = [
+      [ADMIN_A, orgA, {}],
+      [ADMIN_B, orgB, {}],
+      [DISABLE_DUE, orgA, { twakeDisableDate: dayFromNow(-2) }],
+      [DISABLE_FUTURE, orgA, { twakeDisableDate: dayFromNow(60) }],
+      [
+        DISABLE_ALREADY,
+        orgA,
+        { twakeDisableDate: dayFromNow(-2), twakeAccountStatus: disabledDn },
+      ],
+      [DELETE_DUE, orgA, { twakeDeletionDate: dayFromNow(-1) }],
+      [DELETE_SOON, orgA, { twakeDeletionDate: dayFromNow(3) }],
+      [IN_B_SOON, orgB, { twakeDeletionDate: dayFromNow(3) }],
+    ];
+    for (const [uid, org, extra] of seed) {
+      await server.ldap.delete(dn(uid)).catch(() => undefined);
+      await server.ldap.add(dn(uid), account(uid, org, extra));
+    }
+
+    for (const [org, ou, admin] of [
+      [orgA, 'LcOrgA', dn(ADMIN_A)],
+      [orgB, 'LcOrgB', dn(ADMIN_B)],
+    ] as [string, string, string][]) {
+      await server.ldap.delete(org).catch(() => undefined);
+      await server.ldap.add(org, {
+        objectClass: ['top', 'organizationalUnit', 'twakeDepartment'],
+        ou,
+        twakeDepartmentPath: ou,
+        twakeLocalAdminLink: admin,
+      });
+    }
+
+    // Seeding done as the server; authorization only judges what follows.
+    await server.registerPlugin('testAuth', new TestAuthPlugin(server));
+    await server.registerPlugin('authzLinid1', new AuthzLinid1(server));
+    await server.registerPlugin('ldapFlatGeneric', new LdapFlatGeneric(server));
+    await server.registerPlugin('ldapGroups', new LdapGroups(server));
+    await server.registerPlugin(
+      'ldapOrganizations',
+      new LdapOrganizations(server)
+    );
+    const scope = new AuthzScope(server);
+    await server.registerPlugin('authzScope', scope);
+    scope.afterLoad();
+    trash = new TrashPlugin(server);
+    await server.registerPlugin('trash', trash);
+    schedule = new TwakeLifecycleSchedule(server);
+    await server.registerPlugin('twakeLifecycleSchedule', schedule);
+    server.setupErrorMiddleware();
+    request = supertest(server.app);
+  });
+
+  after(async () => {
+    // Native deletes for cleanup: a watched base would move the test branch
+    // to the trash instead of removing it.
+    (trash as unknown as { watchedBases: string[] }).watchedBases = [
+      `ou=lcschedule-none,${base}`,
+    ];
+    for (const uid of accounts)
+      await server.ldap.delete(dn(uid)).catch(() => undefined);
+    for (const uid of accounts)
+      await server.ldap
+        .delete(`uid=${uid},${trashBase}`)
+        .catch(() => undefined);
+    for (const org of [orgA, orgB])
+      await server.ldap.delete(org).catch(() => undefined);
+    await server.ldap.delete(trashBase).catch(() => undefined);
+    await server.ldap.delete(branch).catch(() => undefined);
+    const restore = (name: string, value: string | undefined): void => {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    };
+    restore('DM_PLUGINS', previousPlugins);
+    restore('DM_LDAP_FLAT_SCHEMA', previousSchema);
+    restore('DM_TWAKE_LIFECYCLE_SCHEDULE_ENABLED', previousEnabled);
+    restore('DM_TRASH_BASE', previousTrashBase);
+    restore('DM_TRASH_WATCHED_BASES', previousTrashWatched);
+    restore('DM_TRASH_AUTO_CREATE', previousTrashAuto);
+  });
+
+  const statusOf = async (uid: string): Promise<string | undefined> => {
+    const res = (await server.ldap.system.search(
+      { paged: false, scope: 'base', attributes: ['twakeAccountStatus'] },
+      dn(uid)
+    )) as SearchResult;
+    const value = res.searchEntries[0]?.twakeAccountStatus;
+    return value === undefined ? undefined : String(value);
+  };
+
+  const exists = async (dnText: string): Promise<boolean> => {
+    try {
+      await server.ldap.system.search(
+        { paged: false, scope: 'base', attributes: ['dn'] },
+        dnText
+      );
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  describe('upcoming', () => {
+    it('lists what is due in the window, scoped to the caller’s branch', async () => {
+      const res = await request
+        .get('/api/v1/lifecycle/upcoming?days=7')
+        .set(as(ADMIN_A));
+      expect(res.status, JSON.stringify(res.body)).to.equal(200);
+      const ids = (res.body.upcoming as { id: string }[]).map(e => e.id);
+      expect(ids).to.include(DELETE_SOON);
+      // Past (already overdue) and far-future dates are out of the window
+      expect(ids).to.not.include(DISABLE_FUTURE);
+      expect(ids).to.not.include(DISABLE_DUE);
+      // Another branch's account is not the caller's to see
+      expect(ids).to.not.include(IN_B_SOON);
+    });
+
+    it('honours a wider days window', async () => {
+      const res = await request
+        .get('/api/v1/lifecycle/upcoming?days=90')
+        .set(as(ADMIN_A));
+      expect(res.status).to.equal(200);
+      const ids = (res.body.upcoming as { id: string }[]).map(e => e.id);
+      expect(ids).to.include(DISABLE_FUTURE);
+      expect(ids).to.include(DELETE_SOON);
+    });
+
+    it('refuses a caller administering no branch', async () => {
+      const res = await request
+        .get('/api/v1/lifecycle/upcoming?days=7')
+        .set(as('lc.nobody'));
+      expect(res.status).to.equal(403);
+    });
+  });
+
+  describe('the daily sweep', () => {
+    let first: { disabled: number; deleted: number };
+    let second: { disabled: number; deleted: number };
+
+    before(async function () {
+      this.timeout(20000);
+      first = await schedule.run();
+      second = await schedule.run();
+    });
+
+    it('disables an account whose disable date has passed', async () => {
+      expect((await statusOf(DISABLE_DUE))?.toLowerCase()).to.equal(
+        disabledDn.toLowerCase()
+      );
+    });
+
+    it('leaves an account whose disable date is in the future', async () => {
+      expect((await statusOf(DISABLE_FUTURE))?.toLowerCase()).to.equal(
+        activeDn.toLowerCase()
+      );
+    });
+
+    it('deletes an account whose deletion date has passed, into the trash', async () => {
+      expect(await exists(dn(DELETE_DUE))).to.equal(false);
+      expect(await exists(`uid=${DELETE_DUE},${trashBase}`)).to.equal(true);
+    });
+
+    it('leaves an account whose deletion date is in the future', async () => {
+      expect(await exists(dn(DELETE_SOON))).to.equal(true);
+    });
+
+    it('acts once: the first run disabled and deleted one each', () => {
+      expect(first).to.deep.equal({ disabled: 1, deleted: 1 });
+    });
+
+    it('is idempotent: a second run changes nothing', () => {
+      expect(second).to.deep.equal({ disabled: 0, deleted: 0 });
+    });
+  });
+});

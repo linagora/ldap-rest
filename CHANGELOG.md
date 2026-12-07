@@ -1,6 +1,17 @@
 # Changelog
 
-## v2.9.2 (2026-12-06)
+## Unreleased
+
+### Added
+
+- `twake/lifecycleSchedule`: a daily task disables an account on its disable
+  date and removes it on its deletion date (to the trash when `ldap/trash` is
+  loaded). A new `twakeDisableDate` attribute (`accountDisableDate` role) holds
+  the disable date beside the existing deletion date; set it, the schedule
+  options and the schema role per
+  [scheduled lifecycle actions](docs/usage/plugins/twake/lifecycle-schedule.md).
+  `GET /v1/lifecycle/upcoming?days=N` lists, scoped to the caller's branches,
+  the accounts due to be disabled or removed in the coming days.
 
 ### Security
 

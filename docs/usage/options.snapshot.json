@@ -1888,6 +1888,12 @@
     "env": "DM_TWAKE_LIFECYCLE_DELETED_VALUE"
   },
   {
+    "cli": "--twake-lifecycle-disable-at-attribute",
+    "type": "string",
+    "default": "",
+    "env": "DM_TWAKE_LIFECYCLE_DISABLE_AT_ATTRIBUTE"
+  },
+  {
     "cli": "--twake-lifecycle-lock-attribute",
     "type": "string",
     "default": "",
@@ -1922,6 +1928,18 @@
     "type": "string",
     "default": "",
     "env": "DM_TWAKE_LIFECYCLE_RULES"
+  },
+  {
+    "cli": "--twake-lifecycle-schedule-enabled",
+    "type": "boolean",
+    "default": true,
+    "env": "DM_TWAKE_LIFECYCLE_SCHEDULE_ENABLED"
+  },
+  {
+    "cli": "--twake-lifecycle-schedule-interval",
+    "type": "number",
+    "default": 86400,
+    "env": "DM_TWAKE_LIFECYCLE_SCHEDULE_INTERVAL"
   },
   {
     "cli": "--twake-space-admin-attribute",
