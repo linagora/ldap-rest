@@ -43,8 +43,6 @@ export interface TrashReference {
 export interface TrashSnapshot {
   /** Who moved it, when a request carried a name. */
   deletedBy?: string;
-  /** The entry's own `description` before the trash overwrote it, if any. */
-  originalDescription?: string;
   /** The references other entries held to it, to put back on restore. */
   references: TrashReference[];
 }
@@ -70,6 +68,27 @@ export function parseTrashMetadata(
   const match = TRASH_METADATA.exec(description.trim());
   if (!match) return undefined;
   return { deletedAt: match[1], originalDn: match[2] };
+}
+
+/** Normalise a `description` attribute value to its string values. */
+export function descriptionValues(value: unknown): string[] {
+  if (value === undefined || value === null) return [];
+  return (Array.isArray(value) ? value : [value]).map(v => String(v));
+}
+
+/**
+ * The trash metadata among an entry's `description` values. The trash adds its
+ * line without dropping the entry's own description, so a value is searched
+ * for rather than assumed to be the only one.
+ */
+export function findTrashMetadata(
+  value: unknown
+): { originalDn: string; deletedAt: string } | undefined {
+  for (const text of descriptionValues(value)) {
+    const parsed = parseTrashMetadata(text);
+    if (parsed) return parsed;
+  }
+  return undefined;
 }
 
 /** The snapshot kept under a key, or undefined when it cannot be read. */

@@ -32,7 +32,7 @@ import {
   type TrashSnapshot,
   encodeSnapshot,
   encodeTrashMetadata,
-  parseTrashMetadata,
+  findTrashMetadata,
 } from '../../lib/trashSnapshot.js';
 import type Storage from '../storage.js';
 import { readOptions } from '../../config/options.js';
@@ -248,9 +248,11 @@ class TrashPlugin extends DmPlugin {
     try {
       const metadata = encodeTrashMetadata(originalDn, new Date());
 
+      // Add, not replace: the entry keeps its own description, and the restore
+      // takes this one line back out, so nothing the entry carried is lost.
       // As the server: the trash is the server's; the delete moving an entry there was judged
       await this.server.ldap.system.modify(trashDn, {
-        replace: {
+        add: {
           description: metadata,
         },
       });
@@ -353,29 +355,14 @@ class TrashPlugin extends DmPlugin {
     return references;
   }
 
-  /** The entry's own `description` before the trash overwrites it, if any. */
-  private async descriptionOf(dn: string): Promise<string | undefined> {
-    try {
-      // As the server: the entry's own value, to put back on restore
-      const result = (await this.server.ldap.system.search(
-        { paged: false, scope: 'base', attributes: ['description'] },
-        dn
-      )) as SearchResult;
-      const value = result.searchEntries?.[0]?.description;
-      const text = Array.isArray(value) ? value[0] : value;
-      return text ? String(text) : undefined;
-    } catch {
-      return undefined;
-    }
-  }
-
   /**
    * Record, in the storage plugin, what a restore of `originalDn` needs that
    * the trashed entry no longer carries: the links other entries held to it,
-   * its own description, and who deleted it. Where it came from and when stay
-   * in the entry's metadata, read back on restore. Storage is optional:
-   * without it the entry is still trashed, but those extras cannot be put
-   * back, so the loss is logged rather than hidden.
+   * and who deleted it. Where it came from, when, and its own description stay
+   * on the entry (the metadata is added to `description`, not substituted for
+   * it), read back on restore. Storage is optional: without it the entry is
+   * still trashed, but the links cannot be put back, so the loss is logged
+   * rather than hidden.
    */
   private async captureSnapshot(
     originalDn: string,
@@ -386,10 +373,8 @@ class TrashPlugin extends DmPlugin {
     try {
       const context = changeContext(req);
       const references = await this.collectReferences(originalDn);
-      const originalDescription = await this.descriptionOf(originalDn);
       return {
         ...(context.actor ? { deletedBy: context.actor } : {}),
-        ...(originalDescription ? { originalDescription } : {}),
         references,
       };
     } catch (error) {
@@ -443,13 +428,7 @@ class TrashPlugin extends DmPlugin {
 
   /** The deletion time the metadata records, or undefined when unreadable. */
   private deletedAtOf(entry: Entry): Date | undefined {
-    const value = entry.description;
-    const text = Array.isArray(value)
-      ? String(value[0])
-      : value
-        ? String(value)
-        : '';
-    const parsed = parseTrashMetadata(text);
+    const parsed = findTrashMetadata(entry.description);
     if (!parsed) return undefined;
     return parseDirectoryDate(parsed.deletedAt) ?? undefined;
   }

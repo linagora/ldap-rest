@@ -36,6 +36,8 @@ import {
   TRASH_SNAPSHOT_NAMESPACE,
   type TrashSnapshot,
   decodeSnapshot,
+  descriptionValues,
+  findTrashMetadata,
   parseTrashMetadata,
 } from '../../lib/trashSnapshot.js';
 import {
@@ -269,13 +271,7 @@ export default class TrashApi extends DmPlugin {
   private metadataOf(
     entry: AttributesList
   ): { originalDn: string; deletedAt: string } | undefined {
-    const description = entry.description;
-    const text = Array.isArray(description)
-      ? String(description[0])
-      : description
-        ? String(description)
-        : '';
-    return parseTrashMetadata(text);
+    return findTrashMetadata(entry.description);
   }
 
   /**
@@ -445,7 +441,7 @@ export default class TrashApi extends DmPlugin {
         req
       );
 
-    await this.assertFree(originalDn, entry);
+    await this.assertFree(originalDn, entry, req);
 
     const snapshot = await this.snapshotOf(trashDn);
 
@@ -459,7 +455,7 @@ export default class TrashApi extends DmPlugin {
         replace: { [linkAttr]: organization },
       });
 
-    await this.restoreDescription(originalDn, entry, snapshot);
+    await this.stripTrashMetadata(originalDn, entry);
 
     if (snapshot) await this.reapplyReferences(snapshot, originalDn);
 
@@ -495,42 +491,63 @@ export default class TrashApi extends DmPlugin {
       throw new ForbiddenError(
         `Cannot restore ${originalDn} into ${organization}`
       );
-    const exists = await this.server.ldap.system
-      .search(
-        { paged: false, scope: 'base', attributes: ['1.1'] },
-        organization
-      )
-      .then(result => ((result as SearchResult).searchEntries?.length ?? 0) > 0)
-      .catch(() => false);
-    if (!exists)
-      throw new BadRequestError(`No such organization ${organization}`);
+    if (!(await this.isOrganization(organization)))
+      throw new BadRequestError(
+        `${organization} is not an organization to restore into`
+      );
   }
 
   /**
-   * Put the entry's own description back, overwriting the trash metadata: the
-   * value the snapshot kept, or, without one, remove the metadata the trash
-   * wrote so a restored entry does not keep it.
+   * Whether a DN names an organization: it sits under `--ldap-top-organization`
+   * and carries one of `--ldap-organization-class`. Checked before a re-home so
+   * the link cannot be pointed at an ordinary entry (a user DN), and so the
+   * post-move link write is not refused after the move already happened.
    */
-  private async restoreDescription(
-    originalDn: string,
-    entry: AttributesList,
-    snapshot: TrashSnapshot | undefined
-  ): Promise<void> {
+  private async isOrganization(dn: string): Promise<boolean> {
+    const top = this.config.ldap_top_organization;
+    if (top && !isDnInBranch(dn, top)) return false;
+    const classes = (this.config.ldap_organization_class ?? [])
+      .filter(name => name.toLowerCase() !== 'top')
+      .map(name => name.toLowerCase());
     try {
-      if (snapshot?.originalDescription !== undefined) {
-        await this.server.ldap.system.modify(originalDn, {
-          replace: { description: snapshot.originalDescription },
-        });
-        return;
-      }
-      const metadata = this.firstOf(entry, 'description');
-      if (metadata)
-        await this.server.ldap.system.modify(originalDn, {
-          delete: { description: metadata },
-        });
+      const result = (await this.server.ldap.system.search(
+        { paged: false, scope: 'base', attributes: ['objectClass'] },
+        dn
+      )) as SearchResult;
+      const entry = result.searchEntries?.[0];
+      if (!entry) return false;
+      if (classes.length === 0) return true;
+      const held = ([] as unknown[])
+        .concat(entry.objectClass ?? [])
+        .map(name => String(name).toLowerCase());
+      return classes.some(name => held.includes(name));
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Take the trash's own metadata line(s) back out of the restored entry's
+   * description, leaving the values the entry already carried. The trash adds
+   * its line rather than replacing the description, so this never removes a
+   * value the entry held — and it needs no snapshot, so it works with or
+   * without the storage plugin.
+   */
+  private async stripTrashMetadata(
+    originalDn: string,
+    entry: AttributesList
+  ): Promise<void> {
+    const lines = descriptionValues(entry.description).filter(value =>
+      parseTrashMetadata(value)
+    );
+    if (lines.length === 0) return;
+    try {
+      await this.server.ldap.system.modify(originalDn, {
+        delete: { description: lines },
+      });
     } catch (error) {
       this.logger.warn(
-        `Trash: restored ${originalDn} but could not reset its description: ${String(error)}`
+        `Trash: restored ${originalDn} but could not drop its trash metadata: ${String(error)}`
       );
     }
   }
@@ -542,7 +559,8 @@ export default class TrashApi extends DmPlugin {
    */
   private async assertFree(
     originalDn: string,
-    entry: AttributesList
+    entry: AttributesList,
+    req: Request
   ): Promise<void> {
     try {
       const existing = (await this.server.ldap.system.search(
@@ -573,19 +591,29 @@ export default class TrashApi extends DmPlugin {
     const values = (Array.isArray(mails) ? mails : [mails]).map(String);
     for (const mail of values) {
       if (!mail) continue;
-      const found = (await this.server.ldap.system.search(
-        {
-          paged: false,
-          scope: 'sub',
-          filter: `(${mailAttr}=${escapeLdapFilter(mail)})`,
-          attributes: ['1.1'],
-        },
-        base
-      )) as SearchResult;
+      // As the caller, not the server: a clash is only enforced on an entry
+      // the caller may see, so the answer never reveals a mail held in an
+      // organization outside the caller's scope (an existence oracle). A
+      // refused or failed search leaves nothing for the caller to clash with.
+      let holders: { dn: unknown }[];
+      try {
+        const found = (await this.server.ldap.forRequest(req).search(
+          {
+            paged: false,
+            scope: 'sub',
+            filter: `(${mailAttr}=${escapeLdapFilter(mail)})`,
+            attributes: ['1.1'],
+          },
+          base
+        )) as SearchResult;
+        holders = found.searchEntries ?? [];
+      } catch {
+        holders = [];
+      }
       // A live entry holds the mail: the trash does not count — the entry
       // being restored, and any other trashed entry, keep the address they
       // carried.
-      const clash = (found.searchEntries ?? []).some(
+      const clash = holders.some(
         other => !isDnInBranch(String(other.dn), this.trashBase)
       );
       if (clash)
