@@ -407,6 +407,36 @@ describe('AuthzLinid1 helpdesk and reader roles', function () {
       ).catch((err: unknown) => (error = err));
       expect(isAuthzRefusal(error)).to.equal(true);
     });
+
+    const unlock = (uid: string): Promise<unknown> =>
+      Promise.resolve(
+        authz.hooks.ldapmodifyrequest!([
+          dnOf(uid),
+          { delete: ['pwdAccountLockedTime'] },
+          0,
+          { user: HELPDESK_A, headers: {} } as unknown as DmRequest,
+        ])
+      );
+
+    // `000001010000Z` is the administrative lock SCIM writes to deactivate an
+    // account; a real timestamp is a lock set after failed sign-ins.
+    it('refuses lifting the administrative lock through the modify hook', async () => {
+      await server.ldap.modify(dnOf(IN_A), {
+        replace: { pwdAccountLockedTime: '000001010000Z' },
+      });
+      let error: unknown;
+      await unlock(IN_A).catch((err: unknown) => (error = err));
+      expect(isAuthzRefusal(error)).to.equal(true);
+    });
+
+    it('allows lifting a lock set after failed sign-ins', async () => {
+      await server.ldap.modify(dnOf(IN_A), {
+        replace: { pwdAccountLockedTime: '20260102030405Z' },
+      });
+      let error: unknown;
+      await unlock(IN_A).catch((err: unknown) => (error = err));
+      expect(error, 'unlock refused').to.equal(undefined);
+    });
   });
 
   describe('tenant isolation and the existence oracle', () => {

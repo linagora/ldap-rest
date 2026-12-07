@@ -475,7 +475,7 @@ export default class AuthzLinid1 extends AuthzBase {
         // write on no branch, so this refuses every account that is itself an
         // administrator, helpdesk or reader of one.
         await this.guardAdministratorAccount(user, judged);
-        this.assertHelpdeskChanges(user, changes, judged);
+        await this.assertHelpdeskChanges(user, changes, judged);
         return [dn, changes, op, req];
       }
     }
@@ -925,13 +925,17 @@ export default class AuthzLinid1 extends AuthzBase {
    * The attributes a helpdesk may write on the account at `dn`, read from its
    * schema and the lifecycle options: the password and its reset flag (any
    * value), the lifecycle state (only the enabled and disabled values), and
-   * the lock (any value, or removed to unlock).
+   * the lock (set to lock, removed to unlock — except the administrative lock,
+   * whose value is `adminLockValue`). `adminLockValue` is the sentinel SCIM
+   * and the lifecycle write to deactivate an account; a helpdesk may lift only
+   * a lock set after failed sign-ins, which carries the real lockout time.
    */
   private helpdeskWritable(dn: string): {
     password?: string;
     passwordReset?: string;
     status?: { attribute: string; values: string[] };
     lock?: string;
+    adminLockValue?: string;
   } {
     const schema = this.holdingSchema(dn);
     const statusAttr = schema
@@ -943,6 +947,7 @@ export default class AuthzLinid1 extends AuthzBase {
     const values = [states?.enabled, states?.disabled]
       .map(value => organizationLink(value))
       .filter((value): value is string => Boolean(value));
+    const lifecycle = lifecycleAttributes(this.config);
     return {
       password: schema ? roleAttribute(schema, 'password') : undefined,
       passwordReset: schema
@@ -952,7 +957,8 @@ export default class AuthzLinid1 extends AuthzBase {
         statusAttr && values.length > 0
           ? { attribute: statusAttr, values }
           : undefined,
-      lock: lifecycleAttributes(this.config).lock || undefined,
+      lock: lifecycle.lock || undefined,
+      adminLockValue: lifecycle.lockValue || undefined,
     };
   }
 
@@ -960,13 +966,15 @@ export default class AuthzLinid1 extends AuthzBase {
    * Refuse a helpdesk change that is not a password reset, a lock change, or a
    * lifecycle state set to the enabled or disabled value. Anything else — any
    * other attribute, a cleared password or state, a state that is neither
-   * value, a delete of anything but the lock — is refused.
+   * value, a delete of anything but the lock — is refused. A lock set or lift
+   * is refused when the account carries the administrative lock, which a
+   * helpdesk may not touch (see {@link ADMINISTRATIVE_LOCK}).
    */
-  private assertHelpdeskChanges(
+  private async assertHelpdeskChanges(
     user: string,
     changes: ModifyRequest,
     dn: string
-  ): void {
+  ): Promise<void> {
     const spec = this.helpdeskWritable(dn);
     const refuse = (what: string): never => {
       throw new AuthzRefusedError(
@@ -999,9 +1007,29 @@ export default class AuthzLinid1 extends AuthzBase {
       return undefined;
     };
 
+    const deletes = Array.isArray(changes.delete)
+      ? changes.delete
+      : Object.keys(changes.delete ?? {});
+    const touchesLock =
+      [changes.replace, changes.add].some(
+        part =>
+          part && Object.keys(part).some(name => classify(name) === 'lock')
+      ) || deletes.some(name => classify(name) === 'lock');
+    // Read the stored lock only when a lock change is present: a helpdesk may
+    // not set over or lift the administrative lock, only a failed-sign-in one.
+    const lockHeld =
+      touchesLock && spec.lock
+        ? await this.storedLock(dn, spec.lock)
+        : undefined;
+    const guardLock = (): void => {
+      if (spec.adminLockValue && lockHeld === spec.adminLockValue)
+        refuse('change the administrative lock');
+    };
+
     const set = (name: string, raw: unknown): void => {
       const kind = classify(name);
       if (!kind) refuse(name);
+      if (kind === 'lock') guardLock();
       const values = valuesOf(raw);
       // Only the lock is cleared by writing no value (an unlock); clearing a
       // password or a required state is refused.
@@ -1017,12 +1045,30 @@ export default class AuthzLinid1 extends AuthzBase {
         for (const [name, value] of Object.entries(part)) set(name, value);
 
     // A delete removes an attribute: only the lock (an unlock) is a helpdesk
-    // operation; deleting a password or a state is not.
-    const deletes = Array.isArray(changes.delete)
-      ? changes.delete
-      : Object.keys(changes.delete ?? {});
+    // operation, and only when it is not the administrative lock; deleting a
+    // password or a state is not.
     for (const name of deletes)
       if (classify(name) !== 'lock') refuse(`delete ${name}`);
+      else guardLock();
+  }
+
+  /** The lock value the account at `dn` currently holds, if any. */
+  private async storedLock(
+    dn: string,
+    attribute: string
+  ): Promise<string | undefined> {
+    const result = (await this.server.ldap.system.search(
+      { paged: false, scope: 'base', attributes: [attribute] },
+      dn
+    )) as SearchResult;
+    const entry = result.searchEntries?.[0];
+    const key = Object.keys(entry ?? {}).find(
+      name => name.split(';')[0].toLowerCase() === attribute.toLowerCase()
+    );
+    const value = key ? entry?.[key] : undefined;
+    const first = Array.isArray(value) ? value[0] : value;
+    if (first === undefined || first === null) return undefined;
+    return Buffer.isBuffer(first) ? first.toString() : String(first);
   }
 
   /**

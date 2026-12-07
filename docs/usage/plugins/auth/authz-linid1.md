@@ -311,6 +311,15 @@ the attribute holding the account DNs to turn each on.
 --authz-reader-attribute twakeReaderLink
 ```
 
+The attributes are the directory's to define: the names above are an example,
+and the directory's schema must declare whatever attributes the options name,
+on the organization object class, as `distinguishedName` links. The stock
+Twake organization schema does not declare them; amend the directory schema
+first (see
+[`twake-role-links-schema-amendment.ldif`](../../../client-development/examples/ldif/twake-role-links-schema-amendment.ldif)).
+Until both options name a defined attribute, the links store nothing and grant
+nothing.
+
 A **reader** reads and exports the branch and is refused every write with
 `403`: no attribute change, no password reset, no state change, no create,
 delete, rename or move.
@@ -321,7 +330,12 @@ only:
 - the **password** (the `password` role, and the `passwordReset` flag that
   goes with a reset);
 - the **lock** (`--twake-lifecycle-lock-attribute`, or the SCIM lock
-  attribute): set it to lock, remove it to unlock;
+  attribute): set it to lock, remove it to unlock — but not the
+  **administrative lock** (the `000001010000Z` sentinel SCIM writes to
+  deactivate an account). A helpdesk may only lift a lock set after failed
+  sign-ins, which carries the real lockout time; it may neither remove nor
+  overwrite the administrative lock, so it cannot reactivate an account
+  deactivated out of band;
 - the **lifecycle state** (the `accountStatus` role), and only to the
   `enabled` or `disabled` value its schema declares — never `noAccess`,
   `toDelete`, or any other.

@@ -1,0 +1,33 @@
+# LDAP Schema Amendment for the helpdesk and reader organization roles
+#
+# Adds two optional distinguishedName attributes to the twakeDepartment
+# object class, so an organization can list the accounts that hold the
+# helpdesk and reader roles (authzLinid1 --authz-helpdesk-attribute /
+# --authz-reader-attribute). The names below match the stock example; a
+# deployment may name any attribute and point the options at it.
+#
+# The roles do nothing until those two options name the attributes: this
+# amendment only lets the directory store the links.
+#
+# Installation:
+#   ldapmodify -Y EXTERNAL -H ldapi:/// -f twake-role-links-schema-amendment.ldif
+#
+# Or merge these lines into your existing twake.ldif schema file.
+#
+# The attribute-type indices ({N}), the OID suffixes (TwakeAttributType:N) and
+# the twakeDepartment object-class index ({M}) below are placeholders: replace
+# them with the next free values in your directory's twake schema. They must
+# not collide with an existing definition.
+
+# Two new attribute types, after the last twake attribute type.
+dn: cn={3}twake,cn=schema,cn=config
+changetype: modify
+add: olcAttributeTypes
+olcAttributeTypes: {N} ( TwakeAttributType:N NAME 'twakeHelpdeskLink' DESC 'Helpdesk Link (of the organization)' SUP distinguishedName )
+olcAttributeTypes: {N+1} ( TwakeAttributType:N+1 NAME 'twakeReaderLink' DESC 'Reader Link (of the organization)' SUP distinguishedName )
+
+# Add both to twakeDepartment, keeping its existing MAY attributes.
+dn: cn={3}twake,cn=schema,cn=config
+changetype: modify
+replace: olcObjectClasses
+olcObjectClasses: {M}( TwakeObjectClass:4 NAME 'twakeDepartment' DESC 'ObjectClass for Twake Department' SUP top AUXILIARY MAY ( twakeManagerLink $ twakeDomainLink $ twakeBALFLink $ twakeGroupLink $ twakeLocalAdminLink $ twakeHelpdeskLink $ twakeReaderLink $ twakeDepartmentPath ) )

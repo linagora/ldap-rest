@@ -146,36 +146,6 @@
         "fr": "Administrateurs locaux",
         "mn": "Дотоод администраторууд"
       }
-    },
-    "twakeHelpdeskLink": {
-      "type": "array",
-      "items": {
-        "type": "pointer",
-        "branch": ["ou=users,__LDAP_BASE__"]
-      },
-      "required": false,
-      "referentialIntegrity": "remove",
-      "role": "helpdesk",
-      "label": {
-        "en": "Helpdesk",
-        "fr": "Support",
-        "mn": "Туслах үйлчилгээ"
-      }
-    },
-    "twakeReaderLink": {
-      "type": "array",
-      "items": {
-        "type": "pointer",
-        "branch": ["ou=users,__LDAP_BASE__"]
-      },
-      "required": false,
-      "referentialIntegrity": "remove",
-      "role": "readers",
-      "label": {
-        "en": "Readers",
-        "fr": "Lecteurs",
-        "mn": "Уншигчид"
-      }
     }
   }
 }
