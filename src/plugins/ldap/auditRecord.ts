@@ -88,8 +88,8 @@ export interface AuditTopology {
   /** `--trash-base`, so a move into/out of it reads as a delete/restore. */
   trashBase?: string;
   /**
-   * `--authz-global-branches`: what lies there is read by its location, not
-   * its link, so its records are org-less whatever link they carry.
+   * `--authz-global-branches`: a change with either end in one, by DN or by
+   * link, is recorded with no organization.
    */
   globalBranches?: string[];
   /** `--ldap-organization-class`, lowercased, to tell an organization. */
@@ -217,12 +217,10 @@ function place(
   const inTrash = (dn: string): boolean =>
     Boolean(topology.trashBase) && isDnInBranch(dn, topology.trashBase!);
   const orgFor = (dn: string, entry: Entry): string | undefined =>
-    topology.globalBranches?.some(branch => isDnInBranch(dn, branch))
-      ? undefined
-      : organizationOfEntry(
-          { ...entry, dn },
-          { linkAttr: topology.linkAttr, topOrg: topology.topOrg }
-        );
+    organizationOfEntry(
+      { ...entry, dn },
+      { linkAttr: topology.linkAttr, topOrg: topology.topOrg }
+    );
 
   if (!before) return placedOne('created', String(after!.dn), after!, orgFor);
   if (!after) {
@@ -259,6 +257,30 @@ function place(
   };
 }
 
+/** Whether an end of the change lies in a global branch, by DN or by link. */
+function inGlobalBranch(entry: Entry | null, topology: AuditTopology): boolean {
+  const branches = topology.globalBranches ?? [];
+  if (!entry || branches.length === 0) return false;
+  const link = topology.linkAttr
+    ? valueOf(entry, topology.linkAttr)
+    : undefined;
+  const places = [
+    String(entry.dn),
+    ...(link === undefined ? [] : toStrings(link)),
+  ];
+  return places.some(place =>
+    branches.some(branch => {
+      try {
+        return isDnInBranch(place, branch);
+      } catch {
+        // A link value that is not a DN: kept without an organization rather
+        // than losing the record
+        return true;
+      }
+    })
+  );
+}
+
 function placedOne(
   operation: AuditOperation,
   dn: string,
@@ -287,6 +309,12 @@ export function buildAuditRecord(
   // real edit that happens to look like trash metadata is never dropped.
   if (context.bookkeeping) return null;
   const placed = place(before, after, topology);
+  // Live, the global branch's own rules decide who reads such an entry, not
+  // its organization: org-less, the record is shown to a global caller only.
+  if (inGlobalBranch(before, topology) || inGlobalBranch(after, topology)) {
+    delete placed.org;
+    delete placed.orgTo;
+  }
   const deltas = auditDeltas(before, after, topology);
   if (placed.operation === 'changed' && Object.keys(deltas).length === 0)
     return null;

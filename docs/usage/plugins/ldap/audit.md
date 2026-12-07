@@ -141,12 +141,17 @@ Where they differ, the History is the narrower one:
   link-less reference data — accounts in the users branch, entries outside
   the top organization, groups — and entries whose link is in transit; the
   History carries no organization for those, so it does not show them. A
-  multi-valued link is placed by its first value.
+  multi-valued link is placed by its first value, unless one of its values
+  lies in a global branch (below).
 - A **global** caller holds the directory base or the top organization and
   reads every `--authz-global-branches` branch. Only a global caller sees the
   records with no organization.
-- An entry in a **global branch** is recorded with no organization, whatever
-  link it carries: live it is read by its place, never by its link.
+- A change with either end in an `--authz-global-branches` branch — by DN or
+  by link, before or after — is recorded with no organization, so only a
+  global caller sees it. So is a change whose link value is not a valid DN.
+  One gap remains: such an entry whose link points outside the branch the
+  global caller holds (the top organization or the base) is refused to that
+  caller live, yet shown in the History.
 
 ## Retention
 

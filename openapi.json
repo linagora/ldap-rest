@@ -596,7 +596,7 @@
     "/api/v1/audit": {
       "get": {
         "summary": "Directory change history",
-        "description": "Lists audit records, newest first, scoped to the organizations the\ncaller may read and paged by an opaque `cursor`. Backed by the\nPostgreSQL sink, so it is only mounted when `--audit-postgres-url` is\nset, and refuses (503) unless an authorization plugin scopes searches.\n",
+        "description": "Lists audit records, newest first, scoped to the organizations the\ncaller may read and paged by an opaque `cursor`. Backed by the\nPostgreSQL sink, so it is only mounted when `--audit-postgres-url` is\nset, and refuses (503) unless an authorization plugin implementing\nthe History scope is loaded, currently `authzLinid1` only.\n",
         "parameters": [
           {
             "name": "entryUuid",

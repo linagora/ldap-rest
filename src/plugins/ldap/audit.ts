@@ -30,6 +30,7 @@ import {
   BadRequestError,
   ForbiddenError,
   ServiceUnavailableError,
+  isAuthzRefusal,
 } from '../../lib/errors.js';
 import { UnusableBackend } from '../../lib/storage/store.js';
 
@@ -160,8 +161,7 @@ export default class LdapAudit extends DmPlugin {
       transports: [new winston.transports.Console()],
     });
     this.closed = false;
-    // Resolve the binary-attribute test now, off the write path. Best-effort:
-    // the static fallback holds until it does.
+    // Resolve the binary-attribute test now, off the write path.
     void this.resolveBinaryTest();
     this.hookBus.subscribe('onLdapEntryChange', this.onChange);
     this.hookBus.subscribe('onLdapMove', this.onMove);
@@ -195,8 +195,9 @@ export default class LdapAudit extends DmPlugin {
 
   /**
    * Warn once, when every plugin is loaded, that History will refuse every
-   * request unless an authorization plugin scopes searches — the same gate
-   * {@link history} enforces at request time, surfaced at startup.
+   * request (503) unless an authorization plugin implements `readableScope`,
+   * currently authzLinid1 only — the gate {@link history} enforces at request
+   * time, surfaced at startup.
    */
   afterLoad(): void {
     if (this.enabled && this.store && this.scopers().length === 0)
@@ -232,7 +233,7 @@ export default class LdapAudit extends DmPlugin {
    * Resolve the binary-attribute test from the live schema, once. One read is
    * in flight at a time and a failed one is not retried for a minute, so a
    * burst of writes while the schema is unreachable does not fan out into a
-   * schema search per write. The static fallback holds until it resolves.
+   * schema search per write.
    */
   private resolveBinaryTest(): Promise<void> {
     if (this.binaryResolved) return Promise.resolve();
@@ -379,7 +380,8 @@ export default class LdapAudit extends DmPlugin {
      *   Lists audit records, newest first, scoped to the organizations the
      *   caller may read and paged by an opaque `cursor`. Backed by the
      *   PostgreSQL sink, so it is only mounted when `--audit-postgres-url` is
-     *   set, and refuses (503) unless an authorization plugin scopes searches.
+     *   set, and refuses (503) unless an authorization plugin implementing
+     *   the History scope is loaded, currently `authzLinid1` only.
      * tags:
      *   - Audit
      * responses:
@@ -459,6 +461,8 @@ export default class LdapAudit extends DmPlugin {
       try {
         scope = await plugin.readableScope(req as DmRequest);
       } catch (err) {
+        // A caller the authorization layer refuses gets its 403, as anywhere.
+        if (isAuthzRefusal(err)) throw err;
         this.logger.warn(
           `${this.name}: ${plugin.name} could not scope the request, ` +
             `hiding everything: ${String(err)}`
