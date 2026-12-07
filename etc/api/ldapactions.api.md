@@ -150,6 +150,7 @@ type ChainedValue<K extends keyof Hooks> = NonNullable<Hooks[K]> extends (arg: i
 // @public (undocumented)
 interface ChangeContext {
     actor?: string;
+    bookkeeping?: boolean;
     requestId?: string;
     source?: string;
 }
@@ -172,6 +173,14 @@ interface Config {
     applicative_account_attribute?: string[];
     // (undocumented)
     applicative_account_base?: string;
+    // (undocumented)
+    audit_enabled?: boolean;
+    // (undocumented)
+    audit_postgres_url?: string;
+    // (undocumented)
+    audit_retention_days?: number;
+    // (undocumented)
+    audit_table?: string;
     // (undocumented)
     auth_fake_user?: string;
     // (undocumented)
@@ -960,6 +969,7 @@ interface Hooks {
     onLdapForwardChange?: (dn: string, mail: string, oldForwards: string[], newForwards: string[]) => MaybePromise<void>;
     // (undocumented)
     onLdapMailChange?: (dn: string, oldMail: AttributeValue | null, newMail: AttributeValue | null) => MaybePromise<void>;
+    onLdapMove?: (oldDn: string, newDn: string, entry: Entry, context: ChangeContext) => MaybePromise<void>;
     // (undocumented)
     onLdapQuotaChange?: (dn: string, mail: string, oldQuota: number, newQuota: number) => MaybePromise<void>;
     // (undocumented)
@@ -1014,7 +1024,7 @@ class ldapActions {
     logger: winston.Logger;
     // (undocumented)
     modify(dn: string, changes: ModifyRequest, req?: Request_2, options?: ModifyOptions): Promise<boolean>;
-    move(dn: string, newDn: string, req?: Request_2): Promise<boolean>;
+    move(dn: string, newDn: string, req?: Request_2, options?: Pick<ModifyOptions, 'context'>): Promise<boolean>;
     // (undocumented)
     opNumber(): number;
     // (undocumented)

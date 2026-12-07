@@ -7,6 +7,7 @@ import {
   parseMatchingRule,
   parseSchema,
   SchemaIndex,
+  isBinaryAttributeName,
 } from '../../src/lib/ldapSchema';
 
 describe('LDAP schema parser', () => {
@@ -236,6 +237,35 @@ describe('LDAP schema parser', () => {
       expect(index.isBinaryAttribute('cn')).to.equal(false);
       // The `;binary` option makes any attribute binary
       expect(index.isBinaryAttribute('unknown;binary')).to.equal(true);
+    });
+
+    it('should resolve a bracketed OID descriptor, option inside or out', () => {
+      // jpegPhoto by OID: binary by its syntax, which a verbatim lookup of
+      // `{0.9…60` (braces kept) would miss.
+      const jpeg = '0.9.2342.19200300.100.1.60';
+      expect(index.getAttributeType(`{${jpeg}}`)!.oid).to.equal(jpeg);
+      expect(index.isBinaryAttribute(`{${jpeg}}`)).to.equal(true);
+      expect(index.isBinaryAttribute(`{2.5.4.3;binary}`)).to.equal(true);
+      expect(index.isBinaryAttribute('{2.5.4.3}')).to.equal(false);
+    });
+
+    it('without a schema, reads the `;binary` option through braces', () => {
+      expect(isBinaryAttributeName('{1.2.3.4;binary}')).to.equal(true);
+      expect(isBinaryAttributeName('{1.2.3.4};binary')).to.equal(true);
+      expect(isBinaryAttributeName('{1.2.3.4}')).to.equal(false);
+    });
+
+    it('without a schema, knows the standard binary attributes by name', () => {
+      for (const name of [
+        'userSMIMECertificate',
+        'userPKCS12',
+        'x500UniqueIdentifier',
+        'supportedAlgorithms',
+        'deltaRevocationList',
+        'jpegPhoto',
+      ])
+        expect(isBinaryAttributeName(name), name).to.equal(true);
+      expect(isBinaryAttributeName('cn')).to.equal(false);
     });
 
     it('should collect MUST and MAY through the whole SUP chain', () => {

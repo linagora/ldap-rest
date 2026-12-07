@@ -262,6 +262,22 @@ export interface Hooks {
     newDriveQuota: number | null
   ) => MaybePromise<void>;
 
+  /**
+   * A bare modifyDN no request drove: the trash moving an entry in on a delete
+   * or out on a restore, or an out-of-band move. It carries no attribute change
+   * and reaches no `ldaprenamerequest`, so it is deliberately NOT surfaced as
+   * `onLdapEntryChange` — consumers reacting to attribute changes must not see
+   * a trashing as an edit of the moved entry. The audit alone subscribes, to
+   * record the move (a delete, a restore or a plain move) the one place that
+   * must. `entry` is the moved entry, the same on both ends of the move.
+   */
+  onLdapMove?: (
+    oldDn: string,
+    newDn: string,
+    entry: Entry,
+    context: ChangeContext
+  ) => MaybePromise<void>;
+
   /** externalUsersInGroup */
   externaluserentry?: ChainedHook<[string, AttributesList]>;
   /** The external member was created, with its DN and the entry written */

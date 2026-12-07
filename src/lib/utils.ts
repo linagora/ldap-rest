@@ -1226,6 +1226,105 @@ export function organizationLink(
 }
 
 /**
+ * The nearest ancestor of `dn` that is an organization branch under `top`:
+ * the entry's parent, or the entry itself when it sits directly under `top`.
+ * Undefined when the DN is not within `top`.
+ *
+ * A structural rule only: it names the enclosing branch from the DN, it does
+ * not read the directory. Shared by the audit scope and the trash scope so the
+ * two cannot drift.
+ */
+export function enclosingOrganization(
+  dn: string,
+  top: string | undefined
+): string | undefined {
+  if (!top || !isDnInBranch(dn, top)) return undefined;
+  if (normalizeDn(dn) === normalizeDn(top)) return undefined;
+  const parent = getParentDn(dn);
+  return normalizeDn(parent) === normalizeDn(top) ? dn : parent;
+}
+
+/**
+ * The organization an entry belongs to: its link attribute
+ * (`--ldap-organization-link-attribute`) when it carries one, else the
+ * enclosing organization branch read off its DN.
+ *
+ * The link is read case-insensitively, as LDAP matches attribute names.
+ *
+ * @param entry the entry, with its `dn`
+ * @param opts the link attribute and the organization root
+ * @returns the organization DN, or undefined when none can be resolved
+ */
+export function organizationOfEntry(
+  entry: Record<string, AttributeValue | undefined> & { dn?: unknown },
+  opts: { linkAttr?: string; topOrg?: string }
+): string | undefined {
+  if (opts.linkAttr) {
+    const want = opts.linkAttr.toLowerCase();
+    for (const key of Object.keys(entry)) {
+      if (key === 'dn' || key.toLowerCase() !== want) continue;
+      const link = organizationLink(entry[key]);
+      if (link) return link;
+    }
+  }
+  const dn = entry.dn;
+  return typeof dn === 'string'
+    ? enclosingOrganization(dn, opts.topOrg)
+    : undefined;
+}
+
+/** Group object classes recognised whatever `--group-classes` says, lowercased. */
+const STANDARD_GROUP_CLASSES = [
+  'groupofnames',
+  'groupofuniquenames',
+  'groupofmembers',
+  'groupofurls',
+  'posixgroup',
+];
+
+/**
+ * Classify an entry as `organization`, `group` or `account`, so the trash and
+ * the audit never disagree on what an entry is. An organization is told by an
+ * organization object class (`--ldap-organization-class`) other than the
+ * universal `top`, which every entry carries and so discriminates nothing; a
+ * group by its place under the group base (`--ldap-group-base`), or by one of
+ * its object classes being exactly a group class (`--group-classes`, or a
+ * standard one) — groups may sit under their organization rather than under
+ * one group base.
+ *
+ * @param dn the entry's DN (its original DN for a trashed entry)
+ * @param entry the entry, read for its `objectClass`
+ * @param opts the group base, the group classes and the organization classes
+ */
+export function entryKind(
+  dn: string,
+  entry: Record<string, AttributeValue | undefined>,
+  opts: { groupBase?: string; groupClasses?: string[]; orgClasses?: string[] }
+): string {
+  let classes: string[] = [];
+  for (const key of Object.keys(entry))
+    if (key.toLowerCase() === 'objectclass') {
+      const value = entry[key];
+      classes = (
+        Array.isArray(value) ? value : value === undefined ? [] : [value]
+      ).map(c => String(c).toLowerCase());
+      break;
+    }
+  const orgClasses = (opts.orgClasses ?? [])
+    .map(c => c.toLowerCase())
+    .filter(c => c !== 'top');
+  if (orgClasses.some(c => classes.includes(c))) return 'organization';
+  if (opts.groupBase && isDnInBranch(dn, opts.groupBase)) return 'group';
+  const groupClasses = new Set([
+    ...STANDARD_GROUP_CLASSES,
+    ...(opts.groupClasses ?? [])
+      .map(c => c.toLowerCase())
+      .filter(c => c !== 'top'),
+  ]);
+  return classes.some(c => groupClasses.has(c)) ? 'group' : 'account';
+}
+
+/**
  * Check whether a DN is a branch base itself or sits anywhere below it.
  *
  * Comparison is done RDN by RDN on the {@link normalizeDn} form, so it is

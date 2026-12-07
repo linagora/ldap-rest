@@ -18,6 +18,7 @@ All LDAP-Rest configuration options.
     - [core/ldap/bulkImport](#coreldapbulkimport)
     - [core/ldap/trash](#coreldaptrash)
     - [core/ldap/trashApi](#coreldaptrashapi)
+    - [core/ldap/audit](#coreldapaudit)
     - [core/ldap/onChange](#coreldaponchange)
     - [core/ldap/departmentSync](#coreldapdepartmentsync)
   - [Authentication Plugins](#authentication-plugins)
@@ -293,6 +294,17 @@ at `0` otherwise.
 #### `core/ldap/trashApi`
 
 List, restore and purge trashed entries, see [trash](plugins/ldap/trash.md#listing-restoring-and-purging). No options of its own; it reads `--trash-base` and `--trash-retention-days` above, and uses `core/storage` when loaded to record what a restore needs.
+
+#### `core/ldap/audit`
+
+Record one entry per directory write for the console History view, see [audit](plugins/ldap/audit.md). Disabled by default; emits a winston stream, and backs a queryable History endpoint only when a PostgreSQL URL is configured.
+
+| CLI                      | Env                       | Default         | Description                                                             |
+| ------------------------ | ------------------------- | --------------- | ----------------------------------------------------------------------- |
+| `--audit-enabled`        | `DM_AUDIT_ENABLED`        | `false`         | Record audit entries; the plugin does nothing while off                 |
+| `--audit-postgres-url`   | `DM_AUDIT_POSTGRES_URL`   |                 | PostgreSQL URL for the queryable sink and History endpoint (needs `pg`) |
+| `--audit-table`          | `DM_AUDIT_TABLE`          | `audit_history` | Table for the sink, as `schema.table` or `table`                        |
+| `--audit-retention-days` | `DM_AUDIT_RETENTION_DAYS` | `365`           | Days a record is kept before the daily sweep prunes it                  |
 
 #### `core/ldap/passwordPolicy`
 

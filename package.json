@@ -128,6 +128,22 @@
       "import": "./dist/plugins/ldap/accountLifecycle.js",
       "types": "./dist/src/plugins/ldap/accountLifecycle.d.ts"
     },
+    "./plugin-ldap-audit.options": {
+      "import": "./dist/plugins/ldap/audit.options.js",
+      "types": "./dist/src/plugins/ldap/audit.options.d.ts"
+    },
+    "./plugin-ldap-audit": {
+      "import": "./dist/plugins/ldap/audit.js",
+      "types": "./dist/src/plugins/ldap/audit.d.ts"
+    },
+    "./plugin-ldap-auditrecord": {
+      "import": "./dist/plugins/ldap/auditRecord.js",
+      "types": "./dist/src/plugins/ldap/auditRecord.d.ts"
+    },
+    "./plugin-ldap-auditstore": {
+      "import": "./dist/plugins/ldap/auditStore.js",
+      "types": "./dist/src/plugins/ldap/auditStore.d.ts"
+    },
     "./plugin-ldap-bulkimport": {
       "import": "./dist/plugins/ldap/bulkImport.js",
       "types": "./dist/src/plugins/ldap/bulkImport.d.ts"

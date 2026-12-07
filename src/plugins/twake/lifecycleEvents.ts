@@ -515,7 +515,8 @@ export default class TwakeLifecycleEvents extends DmPlugin {
       value = ctx.dn[expr.slice(3)];
       attr = '';
     } else if (expr.startsWith('context.')) {
-      value = ctx.change[expr.slice(8) as keyof ChangeContext];
+      const field = ctx.change[expr.slice(8) as keyof ChangeContext];
+      value = field === undefined ? undefined : String(field);
       attr = '';
     } else if (expr.startsWith('previous.')) {
       attr = expr.slice('previous.'.length);

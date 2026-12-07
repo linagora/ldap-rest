@@ -1324,8 +1324,16 @@ class ldapActions {
    * @param newDn - Full new DN (e.g., "uid=user1,ou=trash,dc=example,dc=com")
    *                ldapts will extract newRDN="uid=user1" and newSuperior="ou=trash,dc=example,dc=com"
    * @param req - Request behind the move, when there is one
+   * @param options - its `context` names the real actor when the move is made
+   *   as the server on behalf of a request (a trash restore), which the empty
+   *   context of a `system` operation would otherwise lose
    */
-  async move(dn: string, newDn: string, req?: Request): Promise<boolean> {
+  async move(
+    dn: string,
+    newDn: string,
+    req?: Request,
+    options: Pick<ModifyOptions, 'context'> = {}
+  ): Promise<boolean> {
     req ??= currentRequest();
     dn = this.setDn(dn);
     newDn = this.setDn(newDn);
@@ -1360,7 +1368,7 @@ class ldapActions {
           'ldaprenamedone',
           dn,
           newDn,
-          changeContext(req)
+          options.context ?? changeContext(req)
         )
       );
       this.logger.debug(`LDAP move: ${dn} -> ${newDn}`);

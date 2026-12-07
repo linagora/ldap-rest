@@ -205,7 +205,10 @@ class TrashPlugin extends DmPlugin {
   /**
    * Remove old entry from trash if it exists (to allow overwrite)
    */
-  private async removeOldTrashEntry(trashDn: string): Promise<void> {
+  private async removeOldTrashEntry(
+    trashDn: string,
+    req?: Request
+  ): Promise<void> {
     try {
       // As the server: the trash is the server's; the delete moving an entry there was judged
       const result = (await this.server.ldap.system.search(
@@ -217,8 +220,11 @@ class TrashPlugin extends DmPlugin {
         this.logger.info(
           `Removing old trash entry ${trashDn} before overwrite`
         );
-        // As the server: the trash is the server's; the delete moving an entry there was judged
-        await this.server.ldap.system.delete(trashDn);
+        // A permanent deletion of the occupant a re-created uid displaces:
+        // carry the caller's context so the audit attributes the purge.
+        await this.server.ldap.system.delete(trashDn, undefined, {
+          context: changeContext(req),
+        });
         this.logger.debug(`Old trash entry ${trashDn} deleted`);
         // Its snapshot shares the trash DN as key: drop it so the slot never
         // keeps a snapshot describing an entry that is no longer there
@@ -241,7 +247,8 @@ class TrashPlugin extends DmPlugin {
    */
   private async addMetadataToTrash(
     trashDn: string,
-    originalDn: string
+    originalDn: string,
+    req?: Request
   ): Promise<void> {
     if (!this.addMetadata) return;
 
@@ -250,12 +257,15 @@ class TrashPlugin extends DmPlugin {
 
       // Add, not replace: the entry keeps its own description, and the restore
       // takes this one line back out, so nothing the entry carried is lost.
-      // As the server: the trash is the server's; the delete moving an entry there was judged
-      await this.server.ldap.system.modify(trashDn, {
-        add: {
-          description: metadata,
-        },
-      });
+      // As the server: the trash is the server's; the delete moving an entry
+      // there was judged. Marked bookkeeping so the audit records the move and
+      // not this stamp, carrying the deleter's context.
+      await this.server.ldap.system.modify(
+        trashDn,
+        { add: { description: metadata } },
+        undefined,
+        { context: { ...changeContext(req), bookkeeping: true } }
+      );
 
       this.logger.debug(`Metadata added to ${trashDn}`);
     } catch (error) {
@@ -500,7 +510,7 @@ class TrashPlugin extends DmPlugin {
         const trashDn = this.buildTrashDN(currentDn);
 
         // Remove old trash entry if exists (overwrite)
-        await this.removeOldTrashEntry(trashDn);
+        await this.removeOldTrashEntry(trashDn, req);
 
         // Before the move: the group and organization plugins strip every
         // reference to the entry once it is moved, so this is the last moment
@@ -524,7 +534,7 @@ class TrashPlugin extends DmPlugin {
           if (snapshot) await this.persistSnapshot(trashDn, snapshot);
 
           // Add metadata (non-blocking)
-          await this.addMetadataToTrash(trashDn, currentDn);
+          await this.addMetadataToTrash(trashDn, currentDn, req);
 
           // Don't add to dnsToDelete - this DN is already moved to trash
         } catch (error) {

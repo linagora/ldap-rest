@@ -4,6 +4,17 @@
 
 ### Added
 
+- `audit`: a directory change history for the console "History" view, **off by
+  default** (enable with `--audit-enabled`). Every write is emitted as one
+  structured winston line (stdout by default). With `--audit-postgres-url` set,
+  each record is also stored in an indexed PostgreSQL table and `GET /v1/audit`
+  serves a cursor-paged History scoped to the organizations the caller
+  administers. Scoping needs `authzLinid1`: without it the History refuses
+  every request (503).
+  Writes are attributed to the administrator who made them, and password-like
+  and binary values are never recorded. Pruned at `--audit-retention-days` (365
+  by default). See [audit](docs/usage/plugins/ldap/audit.md) and the
+  [upgrade note](docs/usage/upgrading.md#audit-history).
 - `authzLinid1`: two per-organization roles beside the local administrator,
   each off until its attribute is named. A **reader**
   (`--authz-reader-attribute`) reads and exports a branch and writes nothing;
@@ -40,6 +51,10 @@
 
 ### Security
 
+- Password redaction now also matches a credential attribute named by its
+  numeric OID (`2.5.4.35`, `{2.5.4.35}`, `1.3.6.1.4.1.4203.1.3.4`), so a client
+  that writes `userPassword` or `authPassword` under its OID no longer slips
+  its value into logs or responses.
 - `llng`: requires `lemonldap-ng-handler` 0.10.3, which authenticates only an
   SSO session and expires one without `_utime`: another kind of session kept
   in the same store (an OIDC offline session when `oidcStorage` is unset) no

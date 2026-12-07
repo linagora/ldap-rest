@@ -87,6 +87,7 @@ export type ChainedHook<T> = (arg: T) => MaybePromise<T>;
 // @public (undocumented)
 interface ChangeContext {
     actor?: string;
+    bookkeeping?: boolean;
     requestId?: string;
     source?: string;
 }
@@ -109,6 +110,14 @@ interface Config {
     applicative_account_attribute?: string[];
     // (undocumented)
     applicative_account_base?: string;
+    // (undocumented)
+    audit_enabled?: boolean;
+    // (undocumented)
+    audit_postgres_url?: string;
+    // (undocumented)
+    audit_retention_days?: number;
+    // (undocumented)
+    audit_table?: string;
     // (undocumented)
     auth_fake_user?: string;
     // (undocumented)
@@ -689,6 +698,16 @@ interface Config {
 }
 
 // @public
+function enclosingOrganization(dn: string, top: string | undefined): string | undefined;
+
+// @public
+function entryKind(dn: string, entry: Record<string, AttributeValue | undefined>, opts: {
+    groupBase?: string;
+    groupClasses?: string[];
+    orgClasses?: string[];
+}): string;
+
+// @public
 function escapeDnValue(value: string): string;
 
 // @public
@@ -801,6 +820,7 @@ export interface Hooks {
     onLdapForwardChange?: (dn: string, mail: string, oldForwards: string[], newForwards: string[]) => MaybePromise<void>;
     // (undocumented)
     onLdapMailChange?: (dn: string, oldMail: AttributeValue | null, newMail: AttributeValue | null) => MaybePromise<void>;
+    onLdapMove?: (oldDn: string, newDn: string, entry: Entry, context: ChangeContext) => MaybePromise<void>;
     // (undocumented)
     onLdapQuotaChange?: (dn: string, mail: string, oldQuota: number, newQuota: number) => MaybePromise<void>;
     // (undocumented)
@@ -919,6 +939,14 @@ export interface OidcSessionClaims {
 
 // @public
 function organizationLink(value: AttributeValue | undefined): string | undefined;
+
+// @public
+function organizationOfEntry(entry: Record<string, AttributeValue | undefined> & {
+    dn?: unknown;
+}, opts: {
+    linkAttr?: string;
+    topOrg?: string;
+}): string | undefined;
 
 // @public
 function parseDirectoryDate(raw: AttributeValue): Date | null;
@@ -1112,6 +1140,9 @@ declare namespace utils {
         canonicalDn,
         isDummyMemberDn,
         organizationLink,
+        enclosingOrganization,
+        organizationOfEntry,
+        entryKind,
         isDnInBranch,
         movedToTrash,
         parseDirectoryDate,

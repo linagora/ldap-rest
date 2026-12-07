@@ -101,6 +101,7 @@ await server.hookBus.settled();
 - **onLdapForwardChange**: notified with the mail and the forwards before and after a change
 - **onLdapDisplayNameChange**: notified with the name before and after a change
 - **onLdapDriveQuotaChange**: notified with the drive quota before and after a change
+- **onLdapMove**: notified of a bare modifyDN no request drove (a trash in/out, an out-of-band move), with the old DN, the new DN, the moved entry and who moved it; not surfaced as `onLdapEntryChange`
 - **externaluserentry**: chained before an external member is created, with `[dn, entry]`
 - **externaluseradded**: notified once an external member is created, with the DN and the entry, one by one
 - **beforeAuth**: chained on a request before it is authenticated, with `[request, response]`

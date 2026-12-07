@@ -41,6 +41,7 @@ import {
   rawOptions,
   trashOptions,
 } from '../plugins/ldap/ldap.options.js';
+import { auditOptions } from '../plugins/ldap/audit.options.js';
 import { appAccountsOptions } from '../plugins/twake/appAccounts.options.js';
 import { calendarOptions } from '../plugins/twake/calendar.options.js';
 import { clouderyOptions } from '../plugins/twake/cloudery.options.js';
@@ -488,6 +489,12 @@ export interface Config {
   trash_add_metadata?: string;
   trash_auto_create?: string;
 
+  // Audit history plugin
+  audit_enabled?: boolean;
+  audit_postgres_url?: string;
+  audit_table?: string;
+  audit_retention_days?: number;
+
   // Password Policy plugin
   ppolicy_default_dn?: string;
   ppolicy_base?: string;
@@ -679,6 +686,9 @@ const configArgs: ConfigTemplate = [
 
   // Trash plugin
   ...toConfigEntries(trashOptions),
+
+  // Audit history plugin
+  ...toConfigEntries(auditOptions),
 
   /* Access control plugins */
 

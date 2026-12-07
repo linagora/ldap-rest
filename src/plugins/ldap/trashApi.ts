@@ -30,6 +30,7 @@ import DmPlugin, {
 } from '../../abstract/plugin.js';
 import type { DM } from '../../bin/index.js';
 import type { AttributesList, SearchResult } from '../../lib/ldapActions.js';
+import { changeContext, type ChangeContext } from '../../lib/changeContext.js';
 import { AuthzRefusedError } from '../../lib/errors.js';
 import { extractLdapCode } from '../../lib/ldapCodes.js';
 import type Store from '../../lib/storage/store.js';
@@ -42,6 +43,7 @@ import {
   parseTrashMetadata,
 } from '../../lib/trashSnapshot.js';
 import {
+  entryKind,
   getRdn,
   isDnInBranch,
   normalizeDn,
@@ -305,19 +307,15 @@ export default class TrashApi extends DmPlugin {
     return linkAttr ? organizationLink(entry[linkAttr]) : undefined;
   }
 
-  /**
-   * 'group' when the entry was deleted from the group base, else 'account'.
-   * The branch cannot misfire the way an object-class guess can; without a
-   * group base configured, fall back to a group object class.
-   */
+  /** The entry's kind, shared with the audit so the two never disagree. */
   private kindOf(entry: AttributesList, originalDn: string): string {
-    const groupBase = this.config.ldap_group_base;
-    if (groupBase)
-      return isDnInBranch(originalDn, groupBase) ? 'group' : 'account';
-    const classes = ([] as unknown[])
-      .concat(entry.objectClass ?? [])
-      .map(name => String(name).toLowerCase());
-    return classes.some(name => name.includes('group')) ? 'group' : 'account';
+    return entryKind(originalDn, entry, {
+      groupBase: this.config.ldap_group_base,
+      groupClasses: this.config.group_class,
+      orgClasses: (this.config.ldap_organization_class ?? []).map(c =>
+        c.toLowerCase()
+      ),
+    });
   }
 
   /**
@@ -456,22 +454,31 @@ export default class TrashApi extends DmPlugin {
     // Held until the entry is back in place, so a concurrent restore or write
     // cannot take a value this one just found free (the move enforces none).
     const releaseUnique = await this.assertFree(originalDn, entry);
+    // The move and the writes below run as the server, so their change context
+    // would be empty; the real caller is named so a restore — and the purge
+    // below — is audited with the actor who asked for it.
+    const context = changeContext(req);
     try {
       const snapshot = await this.snapshotOf(trashDn);
 
       // Restore is privileged and already judged above; the move and the
       // writes below are the server's, like the strip that trashing did.
       // eslint-disable-next-line no-restricted-syntax
-      await this.server.ldap.system.move(trashDn, originalDn);
+      await this.server.ldap.system.move(trashDn, originalDn, undefined, {
+        context,
+      });
 
       if (organization && linkAttr)
-        await this.server.ldap.system.modify(originalDn, {
-          replace: { [linkAttr]: organization },
-        });
+        await this.server.ldap.system.modify(
+          originalDn,
+          { replace: { [linkAttr]: organization } },
+          undefined,
+          { context }
+        );
 
-      await this.stripTrashMetadata(originalDn, entry);
+      await this.stripTrashMetadata(originalDn, entry, context);
 
-      if (snapshot) await this.reapplyReferences(snapshot, originalDn);
+      if (snapshot) await this.reapplyReferences(snapshot, originalDn, context);
 
       const store = this.snapshotStore();
       if (store)
@@ -552,16 +559,22 @@ export default class TrashApi extends DmPlugin {
    */
   private async stripTrashMetadata(
     originalDn: string,
-    entry: AttributesList
+    entry: AttributesList,
+    context: ChangeContext
   ): Promise<void> {
     const lines = descriptionValues(entry.description).filter(value =>
       parseTrashMetadata(value)
     );
     if (lines.length === 0) return;
     try {
-      await this.server.ldap.system.modify(originalDn, {
-        delete: { description: lines },
-      });
+      // Bookkeeping: unstamping the trash's own line is not an edit the caller
+      // made, so the audit records the restore (the move) and not this.
+      await this.server.ldap.system.modify(
+        originalDn,
+        { delete: { description: lines } },
+        undefined,
+        { context: { ...context, bookkeeping: true } }
+      );
     } catch (error) {
       this.logger.warn(
         `Trash: restored ${originalDn} but could not drop its trash metadata: ${String(error)}`
@@ -639,13 +652,17 @@ export default class TrashApi extends DmPlugin {
   /** Put back the links the snapshot recorded, skipping any already present. */
   private async reapplyReferences(
     snapshot: TrashSnapshot,
-    value: string
+    value: string,
+    context: ChangeContext
   ): Promise<void> {
     for (const reference of snapshot.references) {
       try {
-        await this.server.ldap.system.modify(reference.dn, {
-          add: { [reference.attribute]: value },
-        });
+        await this.server.ldap.system.modify(
+          reference.dn,
+          { add: { [reference.attribute]: value } },
+          undefined,
+          { context }
+        );
       } catch (error) {
         // 20 attributeOrValueExists: the link is already there, which is the
         // state a restore wants. Anything else is logged, not fatal: a
@@ -666,8 +683,11 @@ export default class TrashApi extends DmPlugin {
     if (!originalDn || !(await this.mayManage(originalDn, entry, req)))
       throw new NotFoundError(`No trashed entry ${id}`);
 
-    // As the server: a purge the caller is entitled to, on nobody's branch
-    await this.server.ldap.system.delete(trashDn);
+    // As the server: a purge the caller is entitled to, on nobody's branch.
+    // The caller is named so the permanent deletion is audited with the actor.
+    await this.server.ldap.system.delete(trashDn, undefined, {
+      context: changeContext(req),
+    });
     const store = this.snapshotStore();
     if (store)
       await store
