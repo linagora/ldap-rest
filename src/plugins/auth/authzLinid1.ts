@@ -470,12 +470,14 @@ export default class AuthzLinid1 extends AuthzBase {
         this.within(branch, held)
       );
       if (isHelpdesk && !(await this.getUserPermissions(user, branch)).write) {
-        // The base reached from here is skipped, so its guard against taking
-        // over a delegated-role account is applied by hand: a helpdesk holds
-        // write on no branch, so this refuses every account that is itself an
-        // administrator, helpdesk or reader of one.
+        // A helpdesk substitutes its narrow attribute whitelist for the base's
+        // write-authorization gate, but runs every other base entry-guard, so
+        // a guard added to the base later applies here too. The whitelist is
+        // the only thing standing in for write permission the caller lacks.
         await this.guardAdministratorAccount(user, judged);
         await this.assertHelpdeskChanges(user, changes, judged);
+        await this.refuseNamedWriteRule(user, judged, req!);
+        await this.guardModifyDomainLinks(user, dn, changes, req!);
         return [dn, changes, op, req];
       }
     }

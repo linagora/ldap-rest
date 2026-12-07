@@ -350,23 +350,19 @@ only applies to a caller who holds the helpdesk role there and not write.
 Both roles are scoped to their own organization; neither reaches another
 tenant.
 
-Roles naming the same account on the **same** organization combine: it keeps
-the union of their permissions and the strongest role. Across depths, an
-administrator of a branch keeps read, write and delete on its whole subtree,
-every sub-organization included. A reader or helpdesk link only ever **adds**
-a role to a caller who does not already hold more from an enclosing branch; it
-never lowers the rights an enclosing administrator holds. So it cannot be used
-to hold a parent's administrator to read-only on a sub-organization: named
-reader or helpdesk of a branch they already administer through a parent, they
-keep every right there, and the sub-organization reports the `admin` role,
-`write: true`, in the scope.
-
-This floor only raises a caller to what an enclosing branch already grants
-them: a reader or helpdesk of a parent that is not an administrator of it is
-not lifted on a child. A helpdesk of a parent keeps exactly its narrow
-helpdesk write on a read-only child — the password, lock and lifecycle state,
-nothing more — reached through the same [inheritance](#permission-inheritance)
-as its read.
+The rights on an entry are the **union** of the grants of every organization
+that contains it: a role naming an account on an organization applies to that
+organization and all of its sub-organizations, and where several apply the
+account keeps the sum of their permissions and the strongest role. A reader or
+helpdesk link therefore only ever adds access; it never lowers what an
+enclosing local administrator holds. An administrator of a branch keeps read,
+write and delete on its whole subtree even when it is also named reader or
+helpdesk of a sub-organization — that sub-organization reports the `admin`
+role, `write: true`, in the scope. A reader or helpdesk of a parent that does
+not administer it is not raised on a child: a reader of the parent stays a
+reader of the child, and a helpdesk of the parent keeps exactly its narrow
+helpdesk write (the password, lock and lifecycle state, nothing more) there.
+See [inheritance](#permission-inheritance).
 
 `GET /api/v1/authz/scope` reports each branch's `role` (`admin`, `helpdesk`
 or `reader`) and its permissions, so a client offers only what the role
