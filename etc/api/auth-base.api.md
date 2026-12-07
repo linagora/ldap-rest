@@ -696,6 +696,8 @@ interface Config {
     // (undocumented)
     twake_lifecycle_deleted_value?: string;
     // (undocumented)
+    twake_lifecycle_disable_at_attribute?: string;
+    // (undocumented)
     twake_lifecycle_lock_attribute?: string;
     // (undocumented)
     twake_lifecycle_lock_value?: string;
@@ -707,6 +709,10 @@ interface Config {
     twake_lifecycle_role_attribute?: string;
     // (undocumented)
     twake_lifecycle_rules?: string;
+    // (undocumented)
+    twake_lifecycle_schedule_enabled?: boolean;
+    // (undocumented)
+    twake_lifecycle_schedule_interval?: number;
     // (undocumented)
     twake_space_admin_attribute?: string;
     // (undocumented)

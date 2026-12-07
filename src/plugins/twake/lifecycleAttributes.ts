@@ -27,6 +27,8 @@ export interface LifecycleAttributes {
   deletedValue: string;
   deletedAt: string;
   deletedAtFormat: DeletedAtFormat;
+  /** Date on which a scheduled task disables the account, when set */
+  disableAt: string;
   reason: string;
 }
 
@@ -64,6 +66,7 @@ export function lifecycleAttributes(config: Config): LifecycleAttributes {
     deletedValue: settings.twake_lifecycle_deleted_value,
     deletedAt: settings.twake_lifecycle_deleted_at_attribute,
     deletedAtFormat: format,
+    disableAt: settings.twake_lifecycle_disable_at_attribute,
     reason: settings.twake_lifecycle_reason_attribute,
   };
 }

@@ -43,6 +43,7 @@ export type SchemaAttributeType =
  * | `password`         | Credential                                           |
  * | `passwordReset`    | Flag forcing a password change at next login         |
  * | `accountExpiry`    | Date after which the account is to be removed        |
+ * | `accountDisableDate` | Date on which the account is to be disabled         |
  * | `domainLink`       | DNs of the mail domains an organization may use      |
  * | `domainName`       | Domain name carried by a domain entry                |
  *
@@ -135,6 +136,7 @@ export const CORE_ROLES = [
   'password',
   'passwordReset',
   'accountExpiry',
+  'accountDisableDate',
   'domainLink',
   'domainName',
 ] as const;
