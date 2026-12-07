@@ -180,6 +180,10 @@
       "import": "./dist/plugins/ldap/trash.js",
       "types": "./dist/src/plugins/ldap/trash.d.ts"
     },
+    "./plugin-ldap-trashapi": {
+      "import": "./dist/plugins/ldap/trashApi.js",
+      "types": "./dist/src/plugins/ldap/trashApi.d.ts"
+    },
     "./plugin-metrics.options": {
       "import": "./dist/plugins/metrics.options.js",
       "types": "./dist/src/plugins/metrics.options.d.ts"
@@ -235,6 +239,10 @@
     "./plugin-scim-mapping": {
       "import": "./dist/plugins/scim/mapping.js",
       "types": "./dist/src/plugins/scim/mapping.d.ts"
+    },
+    "./plugin-scim-objectclass": {
+      "import": "./dist/plugins/scim/objectClass.js",
+      "types": "./dist/src/plugins/scim/objectClass.d.ts"
     },
     "./plugin-scim-patch": {
       "import": "./dist/plugins/scim/patch.js",
@@ -364,6 +372,10 @@
       "import": "./dist/plugins/twake/lifecycleEvents.js",
       "types": "./dist/src/plugins/twake/lifecycleEvents.d.ts"
     },
+    "./plugin-twake-lifecycleschedule": {
+      "import": "./dist/plugins/twake/lifecycleSchedule.js",
+      "types": "./dist/src/plugins/twake/lifecycleSchedule.d.ts"
+    },
     "./plugin-twake-migrationproxy.options": {
       "import": "./dist/plugins/twake/migrationProxy.options.js",
       "types": "./dist/src/plugins/twake/migrationProxy.options.d.ts"
@@ -391,6 +403,10 @@
     "./plugin-twake-twakelifecycle.options": {
       "import": "./dist/plugins/twake/twakeLifecycle.options.js",
       "types": "./dist/src/plugins/twake/twakeLifecycle.options.d.ts"
+    },
+    "./plugin-twake-twakelifecycleschedule.options": {
+      "import": "./dist/plugins/twake/twakeLifecycleSchedule.options.js",
+      "types": "./dist/src/plugins/twake/twakeLifecycleSchedule.options.d.ts"
     },
     "./plugin-twake-twakespaces.options": {
       "import": "./dist/plugins/twake/twakeSpaces.options.js",
