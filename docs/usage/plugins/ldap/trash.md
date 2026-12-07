@@ -86,7 +86,9 @@ id — is already used by a live entry anywhere in the directory; the clash does
 not name where the value is held. The same locks the normal write path takes
 are held across the move, so two concurrent restores cannot take one value. A
 restore whose uniqueness cannot be verified (the directory is unavailable) is
-refused with `503` rather than risk a duplicate.
+refused with `503` rather than risk a duplicate. Without that plugin loaded a
+restore checks only the identifier, so an entry can be restored onto a value a
+live entry already holds — a duplicated mail then breaks mail routing.
 
 **Restoring the links.** A move to the trash frees the entry's DN, so the
 group and organization plugins strip every reference to it. Before the move,
