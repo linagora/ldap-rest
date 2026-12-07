@@ -1,7 +1,7 @@
 /**
  * @module plugins/twake/lifecycleSchedule
  *
- * A daily task acting on the lifecycle dates an administrator sets on an
+ * A scheduled task acting on the lifecycle dates an administrator sets on an
  * account: it disables the account on its disable date, and deletes it on its
  * deletion date. The deletion goes through the normal delete path, so
  * `core/ldap/trash` moves it to the trash when loaded, and the usual
