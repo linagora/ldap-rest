@@ -4,6 +4,29 @@ What to check before deploying, newest first. Only releases that need a
 decision or a configuration change appear here; see the
 [CHANGELOG](../../CHANGELOG.md) for everything else.
 
+## Unreleased
+
+### Scheduled lifecycle task
+
+**Who is affected:** a deployment loading `core/twake/lifecycleSchedule`.
+
+The task that disables accounts on their disable date and deletes them on their
+deletion date is **off by default**: loading the plugin no longer runs it,
+because it disables and deletes accounts. Turn it on with
+`--twake-lifecycle-schedule-enabled` (`DM_TWAKE_LIFECYCLE_SCHEDULE_ENABLED`).
+
+When it is on, the server runs it once at start-up as well as daily, so
+enabling it — or restarting with it on — acts on every overdue account at once.
+Review the disable and deletion dates in the directory before enabling it.
+
+It needs the disable date in its own directory attribute, `twakeDisableDate`
+(role `accountDisableDate`), beside the deletion date; apply
+[`twake-disable-date-schema-amendment.ldif`](../client-development/examples/ldif/twake-disable-date-schema-amendment.ldif),
+or name an existing attribute with `--twake-lifecycle-disable-at-attribute`.
+
+`GET ${api_prefix}/v1/lifecycle/upcoming` answers `503` unless an authorization
+plugin is loaded, so it is never served unscoped.
+
 ## From 2.9.0
 
 ### LemonLDAP::NG location keys are written decoded

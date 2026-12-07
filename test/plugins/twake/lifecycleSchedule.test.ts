@@ -58,6 +58,7 @@ describe('TwakeLifecycleSchedule', function () {
   let trashBase: string;
   let disabledDn: string;
   let activeDn: string;
+  let toDeleteDn: string;
 
   const dn = (uid: string): string => `uid=${uid},${branch}`;
   const as = (uid: string): Record<string, string> => ({
@@ -70,18 +71,24 @@ describe('TwakeLifecycleSchedule', function () {
   const DISABLE_DUE = 'lc.disable.due';
   const DISABLE_FUTURE = 'lc.disable.future';
   const DISABLE_ALREADY = 'lc.disable.already';
+  const DISABLE_SUNK = 'lc.disable.sunk';
   const DELETE_DUE = 'lc.delete.due';
   const DELETE_SOON = 'lc.delete.soon';
   const IN_B_SOON = 'lc.inb.soon';
+  const POISON = 'lc.poison';
+  const GOOD2 = 'lc.good2';
   const accounts = [
     ADMIN_A,
     ADMIN_B,
     DISABLE_DUE,
     DISABLE_FUTURE,
     DISABLE_ALREADY,
+    DISABLE_SUNK,
     DELETE_DUE,
     DELETE_SOON,
     IN_B_SOON,
+    POISON,
+    GOOD2,
   ];
 
   let orgA: string;
@@ -112,6 +119,7 @@ describe('TwakeLifecycleSchedule', function () {
     const nomenclature = `ou=twakeAccountStatus,ou=nomenclature,${base}`;
     disabledDn = `cn=disabled,${nomenclature}`;
     activeDn = `cn=active,${nomenclature}`;
+    toDeleteDn = `cn=todelete,${nomenclature}`;
 
     // Only the plugins registered below, so the sweep runs in a known set.
     previousPlugins = process.env.DM_PLUGINS;
@@ -164,6 +172,11 @@ describe('TwakeLifecycleSchedule', function () {
         DISABLE_ALREADY,
         orgA,
         { twakeDisableDate: dayFromNow(-2), twakeAccountStatus: disabledDn },
+      ],
+      [
+        DISABLE_SUNK,
+        orgA,
+        { twakeDisableDate: dayFromNow(-3), twakeAccountStatus: toDeleteDn },
       ],
       [DELETE_DUE, orgA, { twakeDeletionDate: dayFromNow(-1) }],
       [DELETE_SOON, orgA, { twakeDeletionDate: dayFromNow(3) }],
@@ -311,6 +324,13 @@ describe('TwakeLifecycleSchedule', function () {
       );
     });
 
+    it('leaves an account sunk to another state past its disable date', async () => {
+      // Only the enabled are disabled: a toDelete account is not overwritten.
+      expect((await statusOf(DISABLE_SUNK))?.toLowerCase()).to.equal(
+        toDeleteDn.toLowerCase()
+      );
+    });
+
     it('deletes an account whose deletion date has passed, into the trash', async () => {
       expect(await exists(dn(DELETE_DUE))).to.equal(false);
       expect(await exists(`uid=${DELETE_DUE},${trashBase}`)).to.equal(true);
@@ -326,6 +346,158 @@ describe('TwakeLifecycleSchedule', function () {
 
     it('is idempotent: a second run changes nothing', () => {
       expect(second).to.deep.equal({ disabled: 0, deleted: 0 });
+    });
+  });
+
+  describe('resilience', () => {
+    let result: { disabled: number; deleted: number };
+    const poisonDn = (): string => dn(POISON);
+    let original: unknown;
+
+    before(async function () {
+      this.timeout(20000);
+      const seed = (uid: string): AttributesList => ({
+        objectClass: ['top', 'twakeAccount', 'twakeWhitePages'],
+        uid,
+        cn: uid,
+        sn: 'Schedule',
+        displayName: `Test ${uid}`,
+        mail: `${uid}@example.com`,
+        twakeDepartmentLink: orgA,
+        twakeDepartmentPath: 'LcOrg',
+        twakeAccountStatus: activeDn,
+        twakeDisableDate: dayFromNow(-2),
+      });
+      for (const uid of [POISON, GOOD2]) {
+        await server.ldap.delete(dn(uid)).catch(() => undefined);
+        await server.ldap.add(dn(uid), seed(uid));
+      }
+      // One account's write is made to fail: the sweep must disable the rest.
+      const live = server.ldap as unknown as {
+        modify: (...a: unknown[]) => Promise<unknown>;
+      };
+      original = live.modify.bind(server.ldap);
+      live.modify = (target: unknown, ...rest: unknown[]): Promise<unknown> =>
+        target === poisonDn()
+          ? Promise.reject(new Error('disable blocked for test'))
+          : (original as (...a: unknown[]) => Promise<unknown>)(
+              target,
+              ...rest
+            );
+      result = await schedule.run();
+    });
+
+    after(() => {
+      (server.ldap as unknown as { modify: unknown }).modify = original;
+    });
+
+    it('disables the accounts it can, skipping the one that fails', async () => {
+      expect((await statusOf(GOOD2))?.toLowerCase()).to.equal(
+        disabledDn.toLowerCase()
+      );
+      expect((await statusOf(POISON))?.toLowerCase()).to.equal(
+        activeDn.toLowerCase()
+      );
+    });
+
+    it('counts only the writes that succeeded', () => {
+      expect(result.disabled).to.equal(1);
+    });
+  });
+
+  describe('without an authorization plugin, and non-canonical dates', () => {
+    let server2: DM;
+    let request2: ReturnType<typeof supertest>;
+    let schedule2: TwakeLifecycleSchedule;
+    let branch2: string;
+    let savedSchema: string | undefined;
+    let savedDisableAttr: string | undefined;
+
+    const JUNK = 'lc2.junk';
+    const CONTROL = 'lc2.control';
+    const dn2 = (uid: string): string => `uid=${uid},${branch2}`;
+
+    before(async function () {
+      this.timeout(30000);
+      branch2 = `ou=lcschedule2,${base}`;
+      savedSchema = process.env.DM_LDAP_FLAT_SCHEMA;
+      process.env.DM_LDAP_FLAT_SCHEMA =
+        './test/fixtures/schemas/lifecycleScheduleUsers2.json';
+      savedDisableAttr = process.env.DM_TWAKE_LIFECYCLE_DISABLE_AT_ATTRIBUTE;
+      // The disable date lives in a free-text attribute here, the one case in
+      // which a non-canonical value can be stored at all.
+      process.env.DM_TWAKE_LIFECYCLE_DISABLE_AT_ATTRIBUTE = 'description';
+
+      server2 = new DM();
+      await server2.ready;
+
+      await server2.ldap.delete(branch2).catch(() => undefined);
+      await server2.ldap.add(branch2, {
+        objectClass: ['top', 'organizationalUnit'],
+        ou: 'lcschedule2',
+      });
+      const seed = (uid: string, description: string): AttributesList => ({
+        objectClass: ['top', 'twakeAccount', 'twakeWhitePages'],
+        uid,
+        cn: uid,
+        sn: 'Schedule',
+        displayName: `Test ${uid}`,
+        mail: `${uid}@example.com`,
+        twakeAccountStatus: activeDn,
+        description,
+      });
+      await server2.ldap.add(dn2(JUNK), seed(JUNK, '1'));
+      await server2.ldap.add(dn2(CONTROL), seed(CONTROL, dayFromNow(-2)));
+
+      await server2.registerPlugin('testAuth', new TestAuthPlugin(server2));
+      await server2.registerPlugin(
+        'ldapFlatGeneric',
+        new LdapFlatGeneric(server2)
+      );
+      schedule2 = new TwakeLifecycleSchedule(server2);
+      await server2.registerPlugin('twakeLifecycleSchedule', schedule2);
+      server2.setupErrorMiddleware();
+      request2 = supertest(server2.app);
+    });
+
+    after(async () => {
+      schedule2.close();
+      for (const uid of [JUNK, CONTROL])
+        await server2.ldap.delete(dn2(uid)).catch(() => undefined);
+      await server2.ldap.delete(branch2).catch(() => undefined);
+      const restore = (name: string, value: string | undefined): void => {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      };
+      restore('DM_LDAP_FLAT_SCHEMA', savedSchema);
+      restore('DM_TWAKE_LIFECYCLE_DISABLE_AT_ATTRIBUTE', savedDisableAttr);
+    });
+
+    const statusOf2 = async (uid: string): Promise<string | undefined> => {
+      const res = (await server2.ldap.system.search(
+        { paged: false, scope: 'base', attributes: ['twakeAccountStatus'] },
+        dn2(uid)
+      )) as SearchResult;
+      const value = res.searchEntries[0]?.twakeAccountStatus;
+      return value === undefined ? undefined : String(value);
+    };
+
+    it('refuses the upcoming read with no authorization plugin loaded', async () => {
+      const res = await request2
+        .get('/api/v1/lifecycle/upcoming?days=7')
+        .set(as(CONTROL));
+      expect(res.status).to.equal(503);
+    });
+
+    it('ignores a non-canonical disable date, acting only on the valid one', async () => {
+      const ran = await schedule2.run();
+      expect((await statusOf2(JUNK))?.toLowerCase()).to.equal(
+        activeDn.toLowerCase()
+      );
+      expect((await statusOf2(CONTROL))?.toLowerCase()).to.equal(
+        disabledDn.toLowerCase()
+      );
+      expect(ran.disabled).to.equal(1);
     });
   });
 });

@@ -634,7 +634,7 @@ See [lifecycle events](plugins/integrations/lifecycle-events.md).
 
 | CLI                                   | Env                                    | Default | Description                                   |
 | ------------------------------------- | -------------------------------------- | ------- | --------------------------------------------- |
-| `--twake-lifecycle-schedule-enabled`  | `DM_TWAKE_LIFECYCLE_SCHEDULE_ENABLED`  | `true`  | Run the daily task                            |
+| `--twake-lifecycle-schedule-enabled`  | `DM_TWAKE_LIFECYCLE_SCHEDULE_ENABLED`  | `false` | Run the daily task (off by default)           |
 | `--twake-lifecycle-schedule-interval` | `DM_TWAKE_LIFECYCLE_SCHEDULE_INTERVAL` | `86400` | Seconds between runs after the first midnight |
 
 The disable date attribute is `--twake-lifecycle-disable-at-attribute`, or the

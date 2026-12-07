@@ -1932,7 +1932,7 @@
   {
     "cli": "--twake-lifecycle-schedule-enabled",
     "type": "boolean",
-    "default": true,
+    "default": false,
     "env": "DM_TWAKE_LIFECYCLE_SCHEDULE_ENABLED"
   },
   {

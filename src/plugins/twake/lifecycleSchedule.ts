@@ -23,11 +23,17 @@ import type { Express, Request } from 'express';
 
 import DmPlugin, { defineRoute, type Role } from '../../abstract/plugin.js';
 import { roleAttribute, type Schema } from '../../config/schema.js';
+import { ServiceUnavailableError } from '../../lib/errors.js';
 import type { AttributeValue, SearchResult } from '../../lib/ldapActions.js';
-import { escapeLdapFilter, parseDirectoryDate } from '../../lib/utils.js';
+import { escapeLdapFilter } from '../../lib/utils.js';
 import { startOfUtcDay } from '../ldap/enterpriseRules.js';
 
-import { first, lifecycleAttributes, valueOf } from './lifecycleAttributes.js';
+import {
+  first,
+  lifecycleAttributes,
+  parseDeletedAt,
+  valueOf,
+} from './lifecycleAttributes.js';
 import {
   twakeLifecycleScheduleOptions,
   twakeLifecycleScheduleOptionsOf,
@@ -73,6 +79,7 @@ interface FlatEntity {
 /** The attributes and values a user entity carries its lifecycle in. */
 interface LifecycleSlots {
   statusAttr?: string;
+  enabledValue?: string;
   disabledValue?: string;
   disableAttr?: string;
   deletionAttr?: string;
@@ -139,6 +146,19 @@ export default class TwakeLifecycleSchedule extends DmPlugin {
     this.dailyTimer = undefined;
   }
 
+  afterLoad(): void {
+    if (!this.authzLoaded())
+      this.logger.warn(
+        `${this.name}: no authorization plugin loaded, ${this.config.api_prefix}/v1/lifecycle/upcoming will refuse every request`
+      );
+  }
+
+  private authzLoaded(): boolean {
+    return Object.values(this.server.loadedPlugins).some(plugin =>
+      (plugin as { roles?: Role[] }).roles?.includes('authz')
+    );
+  }
+
   getConfigApiData(): Record<string, unknown> {
     const opts = twakeLifecycleScheduleOptionsOf(this.config);
     const entities: Record<string, unknown> = {};
@@ -189,6 +209,13 @@ export default class TwakeLifecycleSchedule extends DmPlugin {
       query: UpcomingQuery,
       responses: { 200: UpcomingResponse },
       handler: async ({ req, res, query }) => {
+        // The window reads across every branch and is kept to the caller's own
+        // by an authorization plugin's search scoping. With none loaded the
+        // read would be unscoped, so it is refused rather than served open.
+        if (!this.authzLoaded())
+          throw new ServiceUnavailableError(
+            `${this.name}: ${this.config.api_prefix}/v1/lifecycle/upcoming needs an authorization plugin`
+          );
         const days = query.days ?? DEFAULT_DAYS;
         const limit = query.limit ?? DEFAULT_LIMIT;
         res.json(await this.upcoming(req, days, limit));
@@ -206,8 +233,22 @@ export default class TwakeLifecycleSchedule extends DmPlugin {
     for (const entity of this.userEntities()) {
       const slots = this.slotsOf(entity);
       if (!slots) continue;
-      disabled += await this.disableDue(entity, slots);
-      deleted += await this.deleteDue(entity, slots);
+      // The two sweeps are independent: a disable sweep that fails on one
+      // entity still lets the delete sweep, and the next entity, run.
+      try {
+        disabled += await this.disableDue(entity, slots);
+      } catch (err: unknown) {
+        this.logger.warn(
+          `${this.name}: disable sweep failed on ${entity.base}: ${String(err)}`
+        );
+      }
+      try {
+        deleted += await this.deleteDue(entity, slots);
+      } catch (err: unknown) {
+        this.logger.warn(
+          `${this.name}: delete sweep failed on ${entity.base}: ${String(err)}`
+        );
+      }
     }
     if (disabled || deleted)
       this.logger.info(
@@ -234,36 +275,56 @@ export default class TwakeLifecycleSchedule extends DmPlugin {
     const states = statusAttr
       ? schema?.attributes[statusAttr]?.states
       : undefined;
-    const disabledValue =
-      states && Object.hasOwn(states, 'disabled')
-        ? String(states.disabled)
-        : undefined;
+    const valueFor = (name: string): string | undefined =>
+      states && Object.hasOwn(states, name) ? String(states[name]) : undefined;
+    const enabledValue = valueFor('enabled');
+    const disabledValue = valueFor('disabled');
     const disableAttr =
       lifecycleAttributes(this.config).disableAt ||
       roleAttribute(schema, 'accountDisableDate');
     const deletionAttr = roleAttribute(schema, 'accountExpiry');
-    const canDisable = Boolean(statusAttr && disabledValue && disableAttr);
+    // The enabled value is needed too: the sweep disables only accounts still
+    // in it, so an account already sunk to another state is never overwritten.
+    const canDisable = Boolean(
+      statusAttr && enabledValue && disabledValue && disableAttr
+    );
     if (!deletionAttr && !canDisable) return undefined;
-    return { statusAttr, disabledValue, disableAttr, deletionAttr };
+    return {
+      statusAttr,
+      enabledValue,
+      disabledValue,
+      disableAttr,
+      deletionAttr,
+    };
   }
 
   private async disableDue(
     entity: FlatEntity,
-    { statusAttr, disabledValue, disableAttr }: LifecycleSlots
+    { statusAttr, enabledValue, disabledValue, disableAttr }: LifecycleSlots
   ): Promise<number> {
-    if (!statusAttr || !disabledValue || !disableAttr) return 0;
-    // Skipping the already-disabled at the directory keeps the sweep idempotent
-    const filter = `(&(${disableAttr}=*)(!(${statusAttr}=${escapeLdapFilter(disabledValue)})))`;
+    if (!statusAttr || !enabledValue || !disabledValue || !disableAttr)
+      return 0;
+    // Only accounts still enabled: one already disabled, or sunk to another
+    // state, is left as it is. This also keeps the sweep idempotent.
+    const filter = `(&(${disableAttr}=*)(${statusAttr}=${escapeLdapFilter(enabledValue)}))`;
     const due = await this.dueEntries(entity, disableAttr, filter, [
       statusAttr,
     ]);
+    let disabled = 0;
     for (const dn of due) {
-      await this.server.ldap.system.modify(dn, {
-        replace: { [statusAttr]: disabledValue },
-      });
-      this.logger.info(`${this.name}: disabled ${dn}`);
+      try {
+        await this.server.ldap.system.modify(dn, {
+          replace: { [statusAttr]: disabledValue },
+        });
+        disabled += 1;
+        this.logger.info(`${this.name}: disabled ${dn}`);
+      } catch (err: unknown) {
+        this.logger.warn(
+          `${this.name}: could not disable ${dn}: ${String(err)}`
+        );
+      }
     }
-    return due.length;
+    return disabled;
   }
 
   private async deleteDue(
@@ -277,11 +338,19 @@ export default class TwakeLifecycleSchedule extends DmPlugin {
       `(${deletionAttr}=*)`,
       []
     );
+    let deleted = 0;
     for (const dn of due) {
-      await this.server.ldap.system.delete(dn);
-      this.logger.info(`${this.name}: deleted ${dn}`);
+      try {
+        await this.server.ldap.system.delete(dn);
+        deleted += 1;
+        this.logger.info(`${this.name}: deleted ${dn}`);
+      } catch (err: unknown) {
+        this.logger.warn(
+          `${this.name}: could not delete ${dn}: ${String(err)}`
+        );
+      }
     }
-    return due.length;
+    return deleted;
   }
 
   /**
@@ -326,11 +395,9 @@ export default class TwakeLifecycleSchedule extends DmPlugin {
     const cutoff = today + days * DAY_MS;
     const upcoming: UpcomingEntryType[] = [];
     let truncated = false;
+    let full = false;
     for (const entity of this.userEntities()) {
-      if (upcoming.length >= limit) {
-        truncated = true;
-        break;
-      }
+      if (full) break;
       const slots = this.slotsOf(entity);
       if (!slots) continue;
       const { disableAttr, deletionAttr } = slots;
@@ -356,7 +423,6 @@ export default class TwakeLifecycleSchedule extends DmPlugin {
         entity.base,
         req
       )) as AsyncGenerator<SearchResult>;
-      let full = false;
       for await (const page of pages) {
         for (const entry of page.searchEntries) {
           const row = entry as Record<string, AttributeValue>;
@@ -386,14 +452,20 @@ export default class TwakeLifecycleSchedule extends DmPlugin {
   }
 }
 
-/** Midnight UTC of the date in `attr`, in ms, or undefined when unreadable. */
+/**
+ * Midnight UTC of the date in `attr`, in ms, or undefined when unreadable.
+ *
+ * Read with the strict parser the erase guard uses, not the loose directory
+ * reader: a sweep that disables and deletes must refuse a value it cannot
+ * read as a canonical date rather than coerce `1` or `Jan 1` into one.
+ */
 function dateOf(
   entry: Record<string, AttributeValue>,
   attr: string
 ): number | undefined {
   const raw = first(valueOf(entry, attr));
   if (raw === undefined) return undefined;
-  const date = parseDirectoryDate(raw);
+  const date = parseDeletedAt(raw);
   return date ? startOfUtcDay(date) : undefined;
 }
 
@@ -407,7 +479,7 @@ function within(
   if (!attr) return undefined;
   const raw = first(valueOf(entry, attr));
   if (raw === undefined) return undefined;
-  const date = parseDirectoryDate(raw);
+  const date = parseDeletedAt(raw);
   if (!date) return undefined;
   const day = startOfUtcDay(date);
   return day >= today && day <= cutoff ? raw : undefined;

@@ -13,7 +13,7 @@ import {
 export const twakeLifecycleScheduleOptions = defineOptions({
   twake_lifecycle_schedule_enabled: opt.boolean({
     env: 'DM_TWAKE_LIFECYCLE_SCHEDULE_ENABLED',
-    default: true,
+    default: false,
   }),
   twake_lifecycle_schedule_interval: opt.number({
     env: 'DM_TWAKE_LIFECYCLE_SCHEDULE_INTERVAL',

@@ -35,34 +35,48 @@ A date is read as any other directory date; its day is compared against the
 current day in UTC, so an account is disabled or deleted once its date's day
 has arrived.
 
-The disable date needs its own directory attribute. Add it to the schema, beside
-the deletion date, as a single-valued generalized time — for OpenLDAP:
-
-```
-olcAttributeTypes: ( TwakeAttributType:18 NAME 'twakeDisableDate'
-  DESC 'Date on which the account is to be disabled'
-  EQUALITY generalizedTimeMatch ORDERING generalizedTimeOrderingMatch
-  SYNTAX 1.3.6.1.4.1.1466.115.121.1.24 SINGLE-VALUE )
-```
-
-and list `twakeDisableDate` in the account object class. A deployment whose
-disable date already lives in another attribute names it with
+The disable date needs its own directory attribute, a single-valued generalized
+time beside the deletion date. The amendment is in
+[`twake-disable-date-schema-amendment.ldif`](../../../client-development/examples/ldif/twake-disable-date-schema-amendment.ldif);
+set its schema indices to slots free in your deployment before applying it. A
+deployment whose disable date already lives in another attribute names it with
 `--twake-lifecycle-disable-at-attribute` instead.
 
 ## The daily task
 
-The task runs once a day. Its first run is at the next local midnight; later
+The task is **off by default**: loading the plugin is not enough, because the
+task disables and deletes accounts. Set `--twake-lifecycle-schedule-enabled`
+(`DM_TWAKE_LIFECYCLE_SCHEDULE_ENABLED`) to `true` to turn it on.
+
+Once on, it runs once a day. Its first run is at the next local midnight; later
 runs are `--twake-lifecycle-schedule-interval` seconds apart (a day by
-default). The server also runs it once at start-up, to catch up on dates that
-passed while it was down.
+default). It **also runs once at start-up**, which catches up on every date
+that passed while the server was down — so enabling it, or restarting with it
+on, acts on all the overdue accounts at once.
 
 The task runs as the server, over every branch, so it does not depend on a
-signed-in administrator. It is idempotent: an account already disabled is left
-alone, and a deletion that lands in the trash is not deleted again.
+signed-in administrator. It is idempotent: it disables only accounts still in
+the enabled state, so one already disabled or sunk to another state is left
+alone, and a deletion that lands in the trash is not deleted again. A failure
+on one account is logged and does not stop the rest, and the disable and delete
+sweeps run independently.
+
+It acts on **every entity whose schema carries the `accountStatus` and
+`accountExpiry` (or `accountDisableDate`) roles**, not only ordinary users —
+team mailboxes, for instance, if their schema carries them.
+
+A date is read with the strict canonical-date parser: a value that is not a
+canonical directory date (an ISO 8601 date or a zoned generalized time) is
+ignored rather than coerced, so a malformed `twakeDisableDate` never triggers a
+disable or a deletion.
+
+Keep the trash base (`--trash-base`) **outside** the branches the task sweeps.
+A tombstone left under a swept branch still carries its deletion date, so the
+next run would try to delete it again.
 
 | Option                                | Default | Meaning                                       |
 | ------------------------------------- | ------- | --------------------------------------------- |
-| `--twake-lifecycle-schedule-enabled`  | `true`  | Run the task; set `false` to pause it         |
+| `--twake-lifecycle-schedule-enabled`  | `false` | Run the task; off by default                  |
 | `--twake-lifecycle-schedule-interval` | `86400` | Seconds between runs after the first midnight |
 
 ## Upcoming view
@@ -72,6 +86,10 @@ disable date or deletion date falls within the coming `N` days (7 by default,
 `limit` entries at most). The listing is scoped like any other read: an account
 the caller may not read is not shown, and a caller administering nothing is
 refused.
+
+The scoping is an authorization plugin's work, so the endpoint **needs one
+loaded**. With none, it would read across every branch unscoped; it answers
+`503` to every caller instead, and the plugin logs a warning at start-up.
 
 ```json
 {
