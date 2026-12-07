@@ -8,21 +8,30 @@ decision or a configuration change appear here; see the
 
 ### Scheduled lifecycle task
 
-**Who is affected:** a deployment loading `core/twake/lifecycleSchedule`.
+**Who is affected:** every Twake-schema deployment. The scheduled disable date
+is new; what you must do depends on whether you want the feature.
 
-The task that disables accounts on their disable date and deletes them on their
-deletion date is **off by default**: loading the plugin no longer runs it,
-because it disables and deletes accounts. Turn it on with
-`--twake-lifecycle-schedule-enabled` (`DM_TWAKE_LIFECYCLE_SCHEDULE_ENABLED`).
+A new disable date sits beside the existing deletion date: on it, the scheduled
+task moves an account to the disabled state, as it deletes the account on the
+deletion date. The date lives in `twakeDisableDate` (role `accountDisableDate`),
+which is **not** in the stock schema: a console shows a "Disable date" field
+only where the deployment adds the attribute to its own user schema.
 
-When it is on, the server runs it once at start-up as well as daily, so
-enabling it — or restarting with it on — acts on every overdue account at once.
-Review the disable and deletion dates in the directory before enabling it.
+- **Not using scheduled disable:** nothing to do. Without the attribute the
+  field does not appear; without the plugin no date is acted on.
+- **Using it:** add the attribute to the directory — apply
+  [`twake-disable-date-schema-amendment.ldif`](../client-development/examples/ldif/twake-disable-date-schema-amendment.ldif)
+  (or name an existing attribute with `--twake-lifecycle-disable-at-attribute`)
+  and declare it in your user schema — **and** load `core/twake/lifecycleSchedule`.
+  Storing a disable date without the plugin loaded does nothing: no task acts on
+  it.
 
-It needs the disable date in its own directory attribute, `twakeDisableDate`
-(role `accountDisableDate`), beside the deletion date; apply
-[`twake-disable-date-schema-amendment.ldif`](../client-development/examples/ldif/twake-disable-date-schema-amendment.ldif),
-or name an existing attribute with `--twake-lifecycle-disable-at-attribute`.
+The task is **off by default**, because it disables and deletes accounts: load
+alone is not enough, turn it on with `--twake-lifecycle-schedule-enabled`
+(`DM_TWAKE_LIFECYCLE_SCHEDULE_ENABLED`). It then runs on a plain interval
+(`--twake-lifecycle-schedule-interval`, a day by default); the first run, one
+interval after start-up, catches up on every date already past, so review the
+disable and deletion dates in the directory before enabling it.
 
 `GET ${api_prefix}/v1/lifecycle/upcoming` requires an authorization plugin that
 filters searches (one registering an `ldapsearchfilter` hook); with none it

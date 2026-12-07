@@ -85,20 +85,6 @@ interface LifecycleSlots {
   deletionAttr?: string;
 }
 
-/** Milliseconds from now to the next local midnight. */
-function msToNextLocalMidnight(now: Date = new Date()): number {
-  const next = new Date(
-    now.getFullYear(),
-    now.getMonth(),
-    now.getDate() + 1,
-    0,
-    0,
-    0,
-    0
-  );
-  return next.getTime() - now.getTime();
-}
-
 export default class TwakeLifecycleSchedule extends DmPlugin {
   static optionDefinitions = twakeLifecycleScheduleOptions;
 
@@ -110,40 +96,30 @@ export default class TwakeLifecycleSchedule extends DmPlugin {
     ldapFlatGeneric: 'core/ldap/flatGeneric',
   };
 
-  private midnightTimer?: ReturnType<typeof setTimeout>;
-  private dailyTimer?: ReturnType<typeof setInterval>;
+  private timer?: ReturnType<typeof setInterval>;
 
   /**
-   * Catch up on dates that passed while the server was down, then arm the
-   * daily task: its first run at the next local midnight, the rest a
-   * configured interval apart. Unreferenced, so a server with nothing else to
-   * do still exits.
+   * Arm the task on a plain interval. The sweep is idempotent, so no clock
+   * alignment is needed; the first tick, one interval in, catches up on dates
+   * that passed while the server was down. Unreferenced, so a server with
+   * nothing else to do still exits.
    */
   init(): void {
-    const { twake_lifecycle_schedule_enabled: enabled } = this.options(
-      twakeLifecycleScheduleOptions
-    );
+    const {
+      twake_lifecycle_schedule_enabled: enabled,
+      twake_lifecycle_schedule_interval: interval,
+    } = this.options(twakeLifecycleScheduleOptions);
     if (!enabled) {
       this.logger.info(`${this.name}: disabled, no scheduled lifecycle action`);
       return;
     }
-    this.runSafely();
-    this.midnightTimer = setTimeout(() => {
-      this.runSafely();
-      const interval = this.options(
-        twakeLifecycleScheduleOptions
-      ).twake_lifecycle_schedule_interval;
-      this.dailyTimer = setInterval(() => this.runSafely(), interval * 1000);
-      this.dailyTimer.unref?.();
-    }, msToNextLocalMidnight());
-    this.midnightTimer.unref?.();
+    this.timer = setInterval(() => this.runSafely(), interval * 1000);
+    this.timer.unref?.();
   }
 
   close(): void {
-    if (this.midnightTimer) clearTimeout(this.midnightTimer);
-    if (this.dailyTimer) clearInterval(this.dailyTimer);
-    this.midnightTimer = undefined;
-    this.dailyTimer = undefined;
+    if (this.timer) clearInterval(this.timer);
+    this.timer = undefined;
   }
 
   afterLoad(): void {
@@ -320,7 +296,7 @@ export default class TwakeLifecycleSchedule extends DmPlugin {
     if (!statusAttr || !enabledValue || !disabledValue || !disableAttr)
       return 0;
     // Only accounts still enabled: one already disabled, or sunk to another
-    // state, is left as it is. This also keeps the sweep idempotent.
+    // state, is left as it is.
     const filter = `(&(${disableAttr}=*)(${statusAttr}=${escapeLdapFilter(enabledValue)}))`;
     const due = await this.dueEntries(entity, disableAttr, filter, [
       statusAttr,
@@ -328,8 +304,11 @@ export default class TwakeLifecycleSchedule extends DmPlugin {
     let disabled = 0;
     for (const dn of due) {
       try {
+        // Clear the date in the same modify: the account is no longer matched,
+        // so re-enabling it by hand is not undone the next run.
         await this.server.ldap.system.modify(dn, {
           replace: { [statusAttr]: disabledValue },
+          delete: { [disableAttr]: [] },
         });
         disabled += 1;
         this.logger.info(`${this.name}: disabled ${dn}`);
@@ -365,6 +344,11 @@ export default class TwakeLifecycleSchedule extends DmPlugin {
     let deleted = 0;
     for (const dn of due) {
       try {
+        // Strip the date on the live entry first, so the copy that lands in
+        // the trash carries none: a later restore is not re-deleted at once.
+        await this.server.ldap.system.modify(dn, {
+          delete: { [deletionAttr]: [] },
+        });
         await this.server.ldap.system.delete(dn);
         deleted += 1;
         this.logger.info(`${this.name}: deleted ${dn}`);

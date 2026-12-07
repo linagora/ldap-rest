@@ -36,30 +36,32 @@ current day in UTC, so an account is disabled or deleted once its date's day
 has arrived.
 
 The disable date needs its own directory attribute, a single-valued generalized
-time beside the deletion date. The amendment is in
+time beside the deletion date. It is **not** in the stock Twake schema: a
+deployment that wants scheduled disable adds the attribute and declares it in
+its own user schema (so the console shows the field). The amendment is in
 [`twake-disable-date-schema-amendment.ldif`](../../../client-development/examples/ldif/twake-disable-date-schema-amendment.ldif);
 set its schema indices to slots free in your deployment before applying it. A
 deployment whose disable date already lives in another attribute names it with
 `--twake-lifecycle-disable-at-attribute` instead.
 
-## The daily task
+## The task
 
 The task is **off by default**: loading the plugin is not enough, because the
 task disables and deletes accounts. Set `--twake-lifecycle-schedule-enabled`
 (`DM_TWAKE_LIFECYCLE_SCHEDULE_ENABLED`) to `true` to turn it on.
 
-Once on, it runs once a day. Its first run is at the next local midnight; later
-runs are `--twake-lifecycle-schedule-interval` seconds apart (a day by
-default). It **also runs once at start-up**, which catches up on every date
-that passed while the server was down — so enabling it, or restarting with it
-on, acts on all the overdue accounts at once.
+Once on, it runs on a plain interval, `--twake-lifecycle-schedule-interval`
+seconds apart (a day by default). The first run, one interval after start-up,
+catches up on every date that passed while the server was down, so enabling it
+acts on all the overdue accounts at that first run.
 
 The task runs as the server, over every branch, so it does not depend on a
 signed-in administrator. It is idempotent: it disables only accounts still in
-the enabled state, so one already disabled or sunk to another state is left
-alone, and a deletion that lands in the trash is not deleted again. A failure
-on one account is logged and does not stop the rest, and the disable and delete
-sweeps run independently.
+the enabled state, and once it acts it clears the date it acted on — the
+disable date when it disables, the deletion date before it deletes — so neither
+an account sunk to another state nor a hand-restored one is acted on again. A
+failure on one account is logged and does not stop the rest, and the disable
+and delete sweeps run independently.
 
 It acts on **every entity whose schema carries the `accountStatus` and
 `accountExpiry` (or `accountDisableDate`) roles**, not only ordinary users —

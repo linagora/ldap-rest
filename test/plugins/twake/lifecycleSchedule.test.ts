@@ -257,6 +257,16 @@ describe('TwakeLifecycleSchedule', function () {
     return value === undefined ? undefined : String(value);
   };
 
+  // An absent attribute reads back as an empty array; normalise it to absent.
+  const attrOf = async (dnText: string, attr: string): Promise<unknown> => {
+    const res = (await server.ldap.system.search(
+      { paged: false, scope: 'base', attributes: [attr] },
+      dnText
+    )) as SearchResult;
+    const value = res.searchEntries[0]?.[attr];
+    return Array.isArray(value) && value.length === 0 ? undefined : value;
+  };
+
   const exists = async (dnText: string): Promise<boolean> => {
     try {
       await server.ldap.system.search(
@@ -346,6 +356,29 @@ describe('TwakeLifecycleSchedule', function () {
 
     it('is idempotent: a second run changes nothing', () => {
       expect(second).to.deep.equal({ disabled: 0, deleted: 0 });
+    });
+
+    it('clears the disable date of an account it disabled', async () => {
+      expect(await attrOf(dn(DISABLE_DUE), 'twakeDisableDate')).to.equal(
+        undefined
+      );
+    });
+
+    it('leaves no deletion date on the trashed copy', async () => {
+      expect(
+        await attrOf(`uid=${DELETE_DUE},${trashBase}`, 'twakeDeletionDate')
+      ).to.equal(undefined);
+    });
+
+    it('does not re-disable an account re-enabled by hand', async () => {
+      await server.ldap.system.modify(dn(DISABLE_DUE), {
+        replace: { twakeAccountStatus: activeDn },
+      });
+      const again = await schedule.run();
+      expect(again.disabled).to.equal(0);
+      expect((await statusOf(DISABLE_DUE))?.toLowerCase()).to.equal(
+        activeDn.toLowerCase()
+      );
     });
   });
 

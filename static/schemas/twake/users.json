@@ -380,21 +380,6 @@
         "mn": "Устгах огноо"
       }
     },
-    "twakeDisableDate": {
-      "type": "date",
-      "required": false,
-      "role": "accountDisableDate",
-      "hint": {
-        "en": "A date from today onwards",
-        "fr": "Une date à partir d’aujourd’hui",
-        "mn": "Өнөөдөр эсвэл түүнээс хойшхи огноо"
-      },
-      "label": {
-        "en": "Disable date",
-        "fr": "Date de désactivation",
-        "mn": "Идэвхгүй болгох огноо"
-      }
-    },
     "twakeDelegatedUsers": {
       "type": "array",
       "items": {
