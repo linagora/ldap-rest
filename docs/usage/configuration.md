@@ -621,6 +621,7 @@ Automatically creates/updates/deletes applicative account entries when users are
 | `--twake-lifecycle-deleted-attribute`    | `DM_TWAKE_LIFECYCLE_DELETED_ATTRIBUTE`    |                              | Attribute marking a tombstone                                                                                    |
 | `--twake-lifecycle-deleted-value`        | `DM_TWAKE_LIFECYCLE_DELETED_VALUE`        | `TRUE`                       | Value marking a tombstone                                                                                        |
 | `--twake-lifecycle-deleted-at-attribute` | `DM_TWAKE_LIFECYCLE_DELETED_AT_ATTRIBUTE` |                              | Deletion date attribute                                                                                          |
+| `--twake-lifecycle-disable-at-attribute` | `DM_TWAKE_LIFECYCLE_DISABLE_AT_ATTRIBUTE` |                              | Disable date attribute for the schedule; overrides the `accountDisableDate` schema role when set                 |
 | `--twake-lifecycle-deleted-at-format`    | `DM_TWAKE_LIFECYCLE_DELETED_AT_FORMAT`    | `iso8601`                    | `iso8601` or `generalizedTime`                                                                                   |
 | `--twake-lifecycle-rules`                | `DM_TWAKE_LIFECYCLE_RULES`                |                              | Rules: a JSON file, or the JSON itself                                                                           |
 | `--twake-lifecycle-member-attribute`     | `DM_TWAKE_LIFECYCLE_MEMBER_ATTRIBUTE`     | `member`                     | Attribute holding a group's members                                                                              |
@@ -628,6 +629,19 @@ Automatically creates/updates/deletes applicative account entries when users are
 See [lifecycle events](plugins/integrations/lifecycle-events.md).
 
 **Requires:** `core/ldap/onChange`, `core/rabbitmq`
+
+#### `core/twake/lifecycleSchedule`
+
+| CLI                                   | Env                                    | Default | Description                               |
+| ------------------------------------- | -------------------------------------- | ------- | ----------------------------------------- |
+| `--twake-lifecycle-schedule-enabled`  | `DM_TWAKE_LIFECYCLE_SCHEDULE_ENABLED`  | `false` | Run the scheduled task (off by default)   |
+| `--twake-lifecycle-schedule-interval` | `DM_TWAKE_LIFECYCLE_SCHEDULE_INTERVAL` | `3600`  | Seconds between runs (an hour by default) |
+
+The disable date attribute is `--twake-lifecycle-disable-at-attribute`, or the
+`accountDisableDate` schema role; the deletion date attribute is the
+`accountExpiry` schema role.
+
+See [scheduled lifecycle actions](plugins/twake/lifecycle-schedule.md).
 
 #### `core/twake/instances`
 

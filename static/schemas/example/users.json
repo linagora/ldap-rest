@@ -237,6 +237,13 @@
       "hint": "A date in MM/DD/YYYY form, from today onwards",
       "label": "Deletion date"
     },
+    "twakeDisableDate": {
+      "type": "date",
+      "required": false,
+      "role": "accountDisableDate",
+      "hint": "A date in MM/DD/YYYY form, from today onwards",
+      "label": "Disable date"
+    },
     "memberOf": {
       "type": "array",
       "items": {

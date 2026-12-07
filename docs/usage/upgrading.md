@@ -4,6 +4,40 @@ What to check before deploying, newest first. Only releases that need a
 decision or a configuration change appear here; see the
 [CHANGELOG](../../CHANGELOG.md) for everything else.
 
+## Unreleased
+
+### Scheduled lifecycle task
+
+**Who is affected:** every Twake-schema deployment. The scheduled disable date
+is new; what you must do depends on whether you want the feature.
+
+A new disable date sits beside the existing deletion date: on it, the scheduled
+task moves an account to the disabled state, as it deletes the account on the
+deletion date. The date lives in `twakeDisableDate` (role `accountDisableDate`),
+which is **not** in the stock schema: a console shows a "Disable date" field
+only where the deployment adds the attribute to its own user schema.
+
+- **Not using scheduled disable:** nothing to do. Without the attribute the
+  field does not appear; without the plugin no date is acted on.
+- **Using it:** add the attribute to the directory — apply
+  [`twake-disable-date-schema-amendment.ldif`](../client-development/examples/ldif/twake-disable-date-schema-amendment.ldif)
+  (or name an existing attribute with `--twake-lifecycle-disable-at-attribute`)
+  and declare it in your user schema — **and** load `core/twake/lifecycleSchedule`.
+  Storing a disable date without the plugin loaded does nothing: no task acts on
+  it.
+
+The task is **off by default**, because it disables and deletes accounts: load
+alone is not enough, turn it on with `--twake-lifecycle-schedule-enabled`
+(`DM_TWAKE_LIFECYCLE_SCHEDULE_ENABLED`). It then runs on a plain interval
+(`--twake-lifecycle-schedule-interval`, an hour by default); the first run, one
+interval after start-up, catches up on every date already past, so review the
+disable and deletion dates in the directory before enabling it.
+
+`GET ${api_prefix}/v1/lifecycle/upcoming` requires an authorization plugin that
+filters searches (one registering an `ldapsearchfilter` hook); with none it
+answers `503` rather than read unscoped. It is only as scoped to the caller as
+that plugin is configured to be.
+
 ## From 2.9.0
 
 ### LemonLDAP::NG location keys are written decoded
