@@ -39,6 +39,30 @@
     "env": "DM_APPLICATIVE_ACCOUNT_BASE"
   },
   {
+    "cli": "--audit-enabled",
+    "type": "boolean",
+    "default": false,
+    "env": "DM_AUDIT_ENABLED"
+  },
+  {
+    "cli": "--audit-postgres-url",
+    "type": "string",
+    "default": "",
+    "env": "DM_AUDIT_POSTGRES_URL"
+  },
+  {
+    "cli": "--audit-retention-days",
+    "type": "number",
+    "default": 365,
+    "env": "DM_AUDIT_RETENTION_DAYS"
+  },
+  {
+    "cli": "--audit-table",
+    "type": "string",
+    "default": "audit_history",
+    "env": "DM_AUDIT_TABLE"
+  },
+  {
     "cli": "--auth-fake-user",
     "type": "string",
     "default": "",

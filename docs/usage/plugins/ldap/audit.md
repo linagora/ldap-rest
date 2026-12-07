@@ -1,0 +1,107 @@
+# Audit history (`core/ldap/audit`)
+
+`core/ldap/audit` records one entry per directory write, for the console
+"History" view: who changed what, when, and in which organization. It is
+disabled by default; load it and set `--audit-enabled` to turn it on.
+
+```
+--plugin core/ldap/audit \
+--audit-enabled
+```
+
+It reads `entryUUID` on the entries it audits, so load it alongside
+`core/ldap/onChange`, which emits the change events it subscribes to.
+
+## Two paths: emit and query
+
+The plugin keeps the recording and the querying apart.
+
+### Emit — always, through winston
+
+While enabled, every write is emitted as one structured JSON line through a
+dedicated `audit` logger, on **stdout** by default. This is the source of
+truth: it does not depend on any database, and a failure to store a record
+elsewhere never stops it or breaks the directory write being audited.
+
+syslog, Loki, a file, Elasticsearch and the like are **winston transports**.
+Route the stream the way your platform already collects stdout — a container
+runtime shipping stdout to Loki, `journald` forwarding to syslog — so no
+per-sink option is needed on the server. Each line is a single JSON object
+carrying the fields of the [record model](#record-model).
+
+### Query — only with PostgreSQL
+
+When `--audit-postgres-url` is set, each record is **also** written to an
+indexed PostgreSQL table, and the History endpoint is mounted to read it back.
+PostgreSQL is the only queryable sink. The `pg` package is an optional
+dependency: install it where you configure the URL (see
+[upgrading](../../upgrading.md)). Without a URL, the plugin only emits the
+winston stream, the endpoint is absent, and `/v1/config` does not advertise
+History.
+
+```
+--plugin core/ldap/audit \
+--audit-enabled \
+--audit-postgres-url 'postgres://user:pass@db/audit' \
+--audit-table audit_history \
+--audit-retention-days 365
+```
+
+`--audit-table` is quoted like `storage/postgres`: `schema.table` or `table`.
+The table is this plugin's own — distinct from the keyed `core/storage` store
+— with columns for the fields the History endpoint filters and sorts on, and
+indexes on `entry_uuid`, `time`, `org` and `actor`. A write that cannot reach
+the table is logged as a warning and dropped; the stream still has it.
+
+## History endpoint
+
+`GET ${api-prefix}/v1/audit` returns audit records, newest first.
+
+- **Scope**: a caller sees only records whose stored organization is a branch
+  they may read, judged by the authorization plugins exactly as the trash
+  listing is. A record of a move is shown to a caller who may read either end.
+  With no authorization plugin loaded, every record is returned.
+- **Paging**: `limit` (default 100, max 1000) and an opaque `cursor`. When a
+  response carries a `cursor`, pass it back to read the next page.
+- **Filters**: `entryUuid`, `dn`, `actor`, `org`, `operation`
+  (`created`/`changed`/`moved`/`deleted`), and the `from`/`to` date range.
+
+## Record model
+
+Each record carries: `time`, `actor`, `source`, `requestId`, `dn`,
+`entryUUID`, the entry `type`, the `operation`, the organization at write time,
+and the attribute deltas.
+
+- **entryUUID** keys a card's history, so it survives a move or a rename where
+  the DN changes.
+- **Organization at write time** is read off the entry: its organization link
+  attribute when it carries one, else the enclosing organization branch of its
+  DN. A move records both ends (`org` before, `orgTo` after) when they differ;
+  the scope resolves on the stored organization, because a deleted entry no
+  longer has a place of its own.
+- **Operation** is `created` (no before), `deleted` (no after), `moved` (the
+  DN changed), or `changed`.
+- **Attribute deltas** are recorded as the values **added** and **removed**,
+  never the whole before and after lists: adding one member to a large group
+  stores one value, not the group.
+
+### Redaction
+
+A password-like or binary attribute is only ever recorded as having
+**changed**, with no value — never its bytes. This covers credential
+attributes (`userPassword`, the Samba, Kerberos and AD spellings…) and any
+value the directory returns as binary (certificates, `jpegPhoto`).
+
+## Retention
+
+Records older than `--audit-retention-days` (365 by default) are pruned by a
+sweep that runs at the next local midnight and then once a day. Retention
+applies to the PostgreSQL table; the winston stream is retained by whatever
+collects it.
+
+## Actor attribution
+
+A trash **restore** and **purge** act on the directory as the server, but the
+record names the administrator who asked for them, so a permanent deletion is
+attributed. Scheduled lifecycle actions have no actor by design — the console
+labels them automatic.

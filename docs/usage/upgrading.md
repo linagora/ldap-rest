@@ -6,6 +6,18 @@ decision or a configuration change appear here; see the
 
 ## Unreleased
 
+### Audit history
+
+**Who is affected:** a deployment that wants to enable the new `audit` plugin
+with its queryable History endpoint.
+
+The plugin is off until `--audit-enabled` is set, and emits only the winston
+stream until `--audit-postgres-url` names a PostgreSQL database. That queryable
+sink needs the optional `pg` package installed in the deployment; without it,
+the server refuses to start with a URL configured. Leave `--audit-postgres-url`
+empty to run with the stream alone — then `pg` is not needed, and the console
+hides the History tab. See [audit](plugins/ldap/audit.md).
+
 ### Helpdesk and reader roles need a schema amendment
 
 **Who is affected:** a deployment that wants to grant the new `authzLinid1`

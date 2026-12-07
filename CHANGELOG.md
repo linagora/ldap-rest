@@ -4,6 +4,21 @@
 
 ### Added
 
+- `audit`: a directory change history for the console "History" view. It is
+  **off by default**; enable it with `--audit-enabled`. Every write is emitted
+  as one structured line through a dedicated winston logger (stdout by default,
+  routed to syslog, Loki or a file as a winston transport at deployment). When
+  `--audit-postgres-url` is set, each record is also written to an indexed
+  PostgreSQL table and `GET /v1/audit` serves a scoped, paged History read
+  backed by it; without it, the plugin only emits the stream and `/v1/config`
+  does not advertise History. Records key on `entryUUID` so a card keeps its
+  history across a move, store the organization at write time, record
+  multi-valued changes as added/removed deltas, and redact password-like and
+  binary attributes to a value-less "changed". The table is pruned at
+  `--audit-retention-days` (365 by default). A trash restore and purge are now
+  audited with the administrator who asked for them. See
+  [audit](docs/usage/plugins/ldap/audit.md) and the
+  [upgrade note](docs/usage/upgrading.md#audit-history) (#864).
 - `authzLinid1`: two per-organization roles beside the local administrator,
   each off until its attribute is named. A **reader**
   (`--authz-reader-attribute`) reads and exports a branch and writes nothing;

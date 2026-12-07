@@ -171,6 +171,14 @@ interface Config {
     // (undocumented)
     applicative_account_base?: string;
     // (undocumented)
+    audit_enabled?: boolean;
+    // (undocumented)
+    audit_postgres_url?: string;
+    // (undocumented)
+    audit_retention_days?: number;
+    // (undocumented)
+    audit_table?: string;
+    // (undocumented)
     auth_fake_user?: string;
     // (undocumented)
     auth_hmac?: string[];
@@ -1012,7 +1020,7 @@ class ldapActions {
     logger: winston.Logger;
     // (undocumented)
     modify(dn: string, changes: ModifyRequest, req?: Request_2, options?: ModifyOptions): Promise<boolean>;
-    move(dn: string, newDn: string, req?: Request_2): Promise<boolean>;
+    move(dn: string, newDn: string, req?: Request_2, options?: Pick<ModifyOptions, 'context'>): Promise<boolean>;
     // (undocumented)
     opNumber(): number;
     // (undocumented)
