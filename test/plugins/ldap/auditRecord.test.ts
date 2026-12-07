@@ -13,6 +13,7 @@ import {
   type AuditTopology,
 } from '../../../src/plugins/ldap/auditRecord';
 import { enclosingOrganization } from '../../../src/lib/utils';
+import { isBinaryAttributeName } from '../../../src/lib/ldapSchema';
 
 const BASE = 'dc=example,dc=com';
 const TOP = `ou=organization,${BASE}`;
@@ -178,6 +179,33 @@ describe('audit record builder', function () {
     expect(JSON.stringify(rec)).to.not.include('not-a-real-photo');
   });
 
+  it('redacts a known binary attribute by name, without the live schema', function () {
+    // The conservative fallback the audit uses until the schema resolves (and
+    // should it never): a well-known binary attribute surfaced as text is still
+    // redacted rather than emitted.
+    const fallback: AuditTopology = {
+      ...topology,
+      isBinaryAttribute: isBinaryAttributeName,
+    };
+    const before = user('jdoe', ORG_A);
+    const after = user('jdoe', ORG_A, {
+      jpegPhoto: 'text-shaped-photo',
+      'userCertificate;binary': 'text-shaped-cert',
+    } as Partial<Entry>);
+    const rec = buildAuditRecord(
+      after.dn as string,
+      before,
+      after,
+      context,
+      fallback
+    );
+    expect(rec!.deltas.jpegPhoto).to.deep.equal({ changed: true });
+    expect(rec!.deltas['userCertificate;binary']).to.deep.equal({
+      changed: true,
+    });
+    expect(JSON.stringify(rec)).to.not.include('text-shaped');
+  });
+
   it('returns null when a modify changed nothing', function () {
     const before = user('jdoe', ORG_A, { title: 'dev' });
     const after = user('jdoe', ORG_A, { title: 'dev' });
@@ -300,6 +328,25 @@ describe('audit record builder', function () {
     expect(rec!.deltas.member.truncated).to.equal(true);
   });
 
+  it('truncates a single oversized value and marks it truncated', function () {
+    const capped: AuditTopology = { ...topology, maxValueLength: 8 };
+    const before = { dn: `uid=jdoe,ou=users,${BASE}`, uid: 'jdoe' } as Entry;
+    const after = {
+      dn: `uid=jdoe,ou=users,${BASE}`,
+      uid: 'jdoe',
+      description: 'x'.repeat(100),
+    } as Entry;
+    const rec = buildAuditRecord(
+      after.dn as string,
+      before,
+      after,
+      context,
+      capped
+    );
+    expect(rec!.deltas.description.added).to.deep.equal(['xxxxxxxx']);
+    expect(rec!.deltas.description.truncated).to.equal(true);
+  });
+
   it('reads a move into the trash as a deletion keyed on the original DN', function () {
     const original = `uid=jdoe,ou=users,${BASE}`;
     const before = { ...user('jdoe', ORG_A), dn: original } as Entry;
@@ -353,26 +400,66 @@ describe('audit record builder', function () {
     expect(rec!.org).to.equal(ORG_A);
   });
 
-  it('records nothing for the trash adding or stripping its own description', function () {
+  it('records nothing for a write the caller marked its own bookkeeping', function () {
     const dn = `uid=jdoe,${TRASH}`;
     const before = { dn, uid: 'jdoe', entryUUID: 'uuid-jdoe' } as Entry;
     const after = {
       ...before,
       description: `Deleted on 2024-01-01T00:00:00.000Z from uid=jdoe,ou=users,${BASE}`,
     } as Entry;
-    expect(buildAuditRecord(dn, before, after, context, topology)).to.equal(
-      null
-    );
+    const housekeeping = { ...context, bookkeeping: true };
+    expect(
+      buildAuditRecord(dn, before, after, housekeeping, topology)
+    ).to.equal(null);
     // And the symmetric strip on restore.
     expect(
       buildAuditRecord(
         `uid=jdoe,ou=users,${BASE}`,
         { ...after, dn: `uid=jdoe,ou=users,${BASE}` } as Entry,
         { ...before, dn: `uid=jdoe,ou=users,${BASE}` } as Entry,
-        context,
+        housekeeping,
         topology
       )
     ).to.equal(null);
+  });
+
+  it('records a real edit even when it looks like trash metadata', function () {
+    // The drop is driven by the bookkeeping flag, never by the content: a user
+    // editing their own description to a metadata-shaped string is recorded.
+    const dn = `uid=jdoe,ou=users,${BASE}`;
+    const before = {
+      dn,
+      uid: 'jdoe',
+      o: ORG_A,
+      entryUUID: 'uuid-jdoe',
+    } as Entry;
+    const after = {
+      ...before,
+      description: `Deleted on 2024-01-01T00:00:00.000Z from uid=victim,${BASE}`,
+    } as Entry;
+    const rec = buildAuditRecord(dn, before, after, context, topology);
+    expect(rec).to.not.equal(null);
+    expect(rec!.operation).to.equal('changed');
+    expect(rec!.deltas.description).to.not.equal(undefined);
+  });
+
+  it('leaves the followed operational attributes out of the deltas', function () {
+    const ignoring: AuditTopology = {
+      ...topology,
+      ignoreDeltaAttributes: ['entryUUID'],
+    };
+    const before = {
+      dn: `uid=jdoe,ou=users,${BASE}`,
+      entryUUID: 'old',
+    } as Entry;
+    const after = {
+      dn: `uid=jdoe,ou=users,${BASE}`,
+      entryUUID: 'new',
+      title: 'lead',
+    } as Entry;
+    const deltas = auditDeltas(before, after, ignoring);
+    expect(deltas.entryUUID).to.equal(undefined);
+    expect(deltas.title).to.not.equal(undefined);
   });
 
   it('labels an organization entry by its object class, not its place', function () {

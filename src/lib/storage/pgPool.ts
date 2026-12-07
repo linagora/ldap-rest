@@ -31,11 +31,9 @@ export interface PgPoolOptions {
   logger: winston.Logger;
   /** Named in the log line of a dropped connection. */
   name: string;
-  /** Pool size cap; small by default so an outage cannot fan out. */
+  /** Pool size cap; the pg default (10) when unset. */
   max?: number;
   connectionTimeoutMillis?: number;
-  /** Abort a query the server never answers, so a pool slot is not held. */
-  queryTimeoutMillis?: number;
 }
 
 /**
@@ -57,18 +55,20 @@ export async function loadPg(
 }
 
 /**
- * A pool with bounded timeouts and an `'error'` listener bound to this moment
- * — without one, a connection the server drops while idle takes the whole
- * process down.
+ * A pool bounded only by its connection timeout and size, with an `'error'`
+ * listener bound to this moment — without one, a connection the server drops
+ * while idle takes the whole process down.
+ *
+ * No `statement_timeout` or `query_timeout` is set: either would abort a
+ * retention or TTL sweep's DELETE on a large table, so rows would be kept past
+ * their deadline — a silent compliance and growth regression. A caller that
+ * wants to bound a single read sets it on that query, not on the pool.
  */
 export function createPgPool(pg: Pg, opts: PgPoolOptions): PgPool {
-  const queryTimeout = opts.queryTimeoutMillis ?? 30000;
   const pool = new pg.Pool({
     connectionString: opts.url,
     connectionTimeoutMillis: opts.connectionTimeoutMillis ?? 10000,
-    query_timeout: queryTimeout,
-    statement_timeout: queryTimeout,
-    max: opts.max ?? 10,
+    ...(opts.max === undefined ? {} : { max: opts.max }),
     allowExitOnIdle: true,
   });
   pool.on(

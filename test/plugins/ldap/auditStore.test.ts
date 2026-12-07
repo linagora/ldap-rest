@@ -23,10 +23,11 @@ const logger = {
   error: (): void => undefined,
 } as unknown as ConstructorParameters<typeof AuditStore>[0];
 
-const ORG_A = 'ou=OrgA,ou=organization,dc=example,dc=com';
-const ORG_B = 'ou=OrgB,ou=organization,dc=example,dc=com';
-// A caller who may read both organizations and the org-less records.
-const wide: AuditScope = { orgs: [ORG_A, ORG_B], includeOrgless: true };
+const ORG_ROOT = 'ou=organization,dc=example,dc=com';
+const ORG_A = `ou=OrgA,${ORG_ROOT}`;
+const ORG_B = `ou=OrgB,${ORG_ROOT}`;
+// A caller who reads the whole tree, org-less records included.
+const wide: AuditScope = { branches: [], global: true };
 
 const record = (over: Partial<AuditRecord> = {}): AuditRecord => ({
   time: new Date().toISOString(),
@@ -138,7 +139,7 @@ describe('Audit sink, in PostgreSQL', function () {
     await store.record(record({ entryUUID: 'mine', org: ORG_A }));
     await store.record(record({ entryUUID: 'theirs', org: ORG_B }));
     await store.record(record({ entryUUID: 'orgless', org: undefined }));
-    const onlyA: AuditScope = { orgs: [ORG_A], includeOrgless: false };
+    const onlyA: AuditScope = { branches: [ORG_A], global: false };
     const seen = await store.page({}, onlyA, 100);
     const uuids = seen.map(r => r.entryUUID);
     expect(uuids).to.include('mine');
@@ -148,20 +149,64 @@ describe('Audit sink, in PostgreSQL', function () {
     expect(
       await store.page({ entryUuid: 'theirs' }, onlyA, 100)
     ).to.have.lengthOf(0);
-    // Org-less records surface only for a caller allowed them.
-    const global: AuditScope = { orgs: [ORG_A], includeOrgless: true };
+    // Org-less records surface only for a caller who reads the whole tree.
     expect(
-      (await store.page({ entryUuid: 'orgless' }, global, 100)).map(
+      await store.page({ entryUuid: 'orgless' }, onlyA, 100)
+    ).to.have.lengthOf(0);
+    expect(
+      (await store.page({ entryUuid: 'orgless' }, wide, 100)).map(
         r => r.entryUUID
       )
     ).to.deep.equal(['orgless']);
   });
 
-  it('lists the distinct organizations recorded under the filters', async () => {
-    const orgs = await store.distinctOrgs({}, 100);
-    expect(orgs).to.have.members([ORG_A, ORG_B]);
-    // The org-less row contributes no organization.
-    expect(orgs).to.have.lengthOf(2);
+  it('scopes an organization under an administered branch', async () => {
+    await admin.query(`DELETE FROM ${table}`);
+    await store.record(record({ entryUUID: 'under', org: ORG_A }));
+    // A caller holding the parent branch sees the organizations beneath it…
+    const parent: AuditScope = { branches: [ORG_ROOT], global: false };
+    expect(
+      (await store.page({}, parent, 100)).map(r => r.entryUUID)
+    ).to.deep.equal(['under']);
+    // …but a sibling-prefix branch must not: the match is on the DN boundary.
+    const lookalike: AuditScope = {
+      branches: [`ou=Org,${ORG_ROOT}`],
+      global: false,
+    };
+    expect(await store.page({}, lookalike, 100)).to.have.lengthOf(0);
+  });
+
+  it('scopes a move by either end', async () => {
+    await admin.query(`DELETE FROM ${table}`);
+    await store.record(
+      record({
+        entryUUID: 'crossing',
+        operation: 'moved',
+        org: ORG_A,
+        orgTo: ORG_B,
+      })
+    );
+    // Readable from the destination even though the source is out of scope.
+    const toB: AuditScope = { branches: [ORG_B], global: false };
+    expect(
+      (await store.page({}, toB, 100)).map(r => r.entryUUID)
+    ).to.deep.equal(['crossing']);
+    // And from the source.
+    const fromA: AuditScope = { branches: [ORG_A], global: false };
+    expect(
+      (await store.page({}, fromA, 100)).map(r => r.entryUUID)
+    ).to.deep.equal(['crossing']);
+    // A third organization sees neither end.
+    const other: AuditScope = {
+      branches: [`ou=OrgC,${ORG_ROOT}`],
+      global: false,
+    };
+    expect(await store.page({}, other, 100)).to.have.lengthOf(0);
+  });
+
+  it('an empty scope that is not global sees nothing', async () => {
+    const closed: AuditScope = { branches: [], global: false };
+    expect(await store.page({}, closed, 100)).to.have.lengthOf(0);
   });
 
   it('prunes rows older than the retention window', async () => {

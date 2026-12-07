@@ -200,13 +200,23 @@ class OnLdapChange extends DmPlugin {
         // a modifyDN carries no attribute change, and the consumers reacting to
         // one must not read a trashing as an edit. It is signalled on its own
         // hook, which only the audit subscribes to.
+        // A delete, restore or move must not vanish from the audit because a
+        // read blipped: emit the event whatever the read returns — with the
+        // entry when it is there, and the new DN alone when it is not, warning
+        // so the degraded record is noticed rather than silently missing.
         const moved = await this.read(newDn);
-        if (moved)
-          this.hookBus.notify('onLdapMove', dn, newDn, moved, context ?? {});
-        else
-          this.logger.debug(
-            `${dn}: moved to ${newDn}, gone before it was read`
+        if (!moved)
+          this.logger.warn(
+            `${dn}: moved to ${newDn} but could not be read back; the move ` +
+              'is audited with its DN alone'
           );
+        this.hookBus.notify(
+          'onLdapMove',
+          dn,
+          newDn,
+          moved ?? { dn: newDn },
+          context ?? {}
+        );
         return;
       }
       this.pendingRenames.delete(op!);

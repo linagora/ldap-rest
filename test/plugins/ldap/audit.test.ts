@@ -277,12 +277,8 @@ describe('LdapAudit', function () {
       return String(res.searchEntries[0]?.entryUUID);
     };
 
-    // A scope wide enough to read back whatever the writes under test produced,
-    // built at call time: the organization DNs are only known once `before` ran.
-    const everything = (): AuditScope => ({
-      orgs: [orgA, orgB],
-      includeOrgless: true,
-    });
+    // A scope wide enough to read back whatever the writes under test produced.
+    const everything = (): AuditScope => ({ branches: [], global: true });
 
     const recordFor = async (
       uuid: string,

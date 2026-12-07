@@ -70,6 +70,18 @@ describe('isSecretAttribute', () => {
     expect(isSecretAttribute(' userPassword ')).to.equal(true);
     expect(isSecretAttribute('cn')).to.equal(false);
   });
+
+  it('matches userPassword by its short OID, option or braces notwithstanding', () => {
+    expect(isSecretAttribute('2.5.4.35')).to.equal(true);
+    expect(isSecretAttribute('{2.5.4.35}')).to.equal(true);
+    // The option may sit inside the braces: stripping the braces before the
+    // option split keeps this from slipping past as a distinct attribute.
+    expect(isSecretAttribute('{2.5.4.35;binary}')).to.equal(true);
+    expect(isSecretAttribute('2.5.4.35;binary')).to.equal(true);
+    // The LDAP password-policy history attribute, by name and by OID.
+    expect(isSecretAttribute('pwdHistory')).to.equal(true);
+    expect(isSecretAttribute('1.3.6.1.4.1.4203.1.3.4')).to.equal(true);
+  });
 });
 
 describe('maskSecretChanges', () => {

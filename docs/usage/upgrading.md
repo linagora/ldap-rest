@@ -16,7 +16,14 @@ stream until `--audit-postgres-url` names a PostgreSQL database. That queryable
 sink needs the optional `pg` package installed in the deployment; without it,
 the server refuses to start with a URL configured. Leave `--audit-postgres-url`
 empty to run with the stream alone — then `pg` is not needed, and the console
-hides the History tab. See [audit](plugins/ldap/audit.md).
+hides the History tab.
+
+The History endpoint scopes every read to the organizations the caller may
+administer, derived from the authorization plugin. A deployment that enables
+the queryable History must therefore load a search-scoping authorization plugin
+(`authzLinid1` or `authzPerBranch`); without one the endpoint refuses every
+request with `503`, rather than disclose every tenant's records. See
+[audit](plugins/ldap/audit.md).
 
 ### Helpdesk and reader roles need a schema amendment
 

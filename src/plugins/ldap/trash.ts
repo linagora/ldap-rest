@@ -30,9 +30,11 @@ import {
   TRASH_SNAPSHOT_TTL_MS,
   type TrashReference,
   type TrashSnapshot,
+  descriptionValues,
   encodeSnapshot,
   encodeTrashMetadata,
   findTrashMetadata,
+  parseTrashMetadata,
 } from '../../lib/trashSnapshot.js';
 import type Storage from '../storage.js';
 import { readOptions } from '../../config/options.js';
@@ -205,7 +207,10 @@ class TrashPlugin extends DmPlugin {
   /**
    * Remove old entry from trash if it exists (to allow overwrite)
    */
-  private async removeOldTrashEntry(trashDn: string): Promise<void> {
+  private async removeOldTrashEntry(
+    trashDn: string,
+    req?: Request
+  ): Promise<void> {
     try {
       // As the server: the trash is the server's; the delete moving an entry there was judged
       const result = (await this.server.ldap.system.search(
@@ -217,8 +222,11 @@ class TrashPlugin extends DmPlugin {
         this.logger.info(
           `Removing old trash entry ${trashDn} before overwrite`
         );
-        // As the server: the trash is the server's; the delete moving an entry there was judged
-        await this.server.ldap.system.delete(trashDn);
+        // A permanent deletion of the occupant a re-created uid displaces:
+        // carry the caller's context so the audit attributes the purge.
+        await this.server.ldap.system.delete(trashDn, undefined, {
+          context: changeContext(req),
+        });
         this.logger.debug(`Old trash entry ${trashDn} deleted`);
         // Its snapshot shares the trash DN as key: drop it so the slot never
         // keeps a snapshot describing an entry that is no longer there
@@ -241,21 +249,33 @@ class TrashPlugin extends DmPlugin {
    */
   private async addMetadataToTrash(
     trashDn: string,
-    originalDn: string
+    originalDn: string,
+    req?: Request
   ): Promise<void> {
     if (!this.addMetadata) return;
 
     try {
       const metadata = encodeTrashMetadata(originalDn, new Date());
 
-      // Add, not replace: the entry keeps its own description, and the restore
-      // takes this one line back out, so nothing the entry carried is lost.
-      // As the server: the trash is the server's; the delete moving an entry there was judged
-      await this.server.ldap.system.modify(trashDn, {
-        add: {
-          description: metadata,
-        },
-      });
+      // The entry's own description is kept so nothing it carried is lost, but
+      // any value that already parses as trash metadata is dropped first: a
+      // user could otherwise plant `Deleted on … from cn=victim` on a live
+      // entry, and the first-match read would then take the planted origin
+      // over the real one (misdirecting a restore, a purge, and the audit).
+      // The metadata the trash writes is the only one that survives, so the
+      // origin cannot be forged. Replace, not add, to set the whole list.
+      const own = descriptionValues(await this.descriptionOf(trashDn)).filter(
+        value => !parseTrashMetadata(value)
+      );
+      // As the server: the trash is the server's; the delete moving an entry
+      // there was judged. Marked bookkeeping so the audit records the move, not
+      // this stamp, and carrying the deleter's context for the audit's sake.
+      await this.server.ldap.system.modify(
+        trashDn,
+        { replace: { description: [...own, metadata] } },
+        undefined,
+        { context: { ...changeContext(req), bookkeeping: true } }
+      );
 
       this.logger.debug(`Metadata added to ${trashDn}`);
     } catch (error) {
@@ -264,6 +284,15 @@ class TrashPlugin extends DmPlugin {
       );
       // Don't throw - metadata is optional
     }
+  }
+
+  /** The `description` values the trashed entry carries, for de-duplication. */
+  private async descriptionOf(trashDn: string): Promise<unknown> {
+    const result = (await this.server.ldap.system.search(
+      { paged: false, scope: 'base', attributes: ['description'] },
+      trashDn
+    )) as SearchResult;
+    return result.searchEntries[0]?.description;
   }
 
   /** The storage plugin's store, or null when none is loaded. */
@@ -500,7 +529,7 @@ class TrashPlugin extends DmPlugin {
         const trashDn = this.buildTrashDN(currentDn);
 
         // Remove old trash entry if exists (overwrite)
-        await this.removeOldTrashEntry(trashDn);
+        await this.removeOldTrashEntry(trashDn, req);
 
         // Before the move: the group and organization plugins strip every
         // reference to the entry once it is moved, so this is the last moment
@@ -524,7 +553,7 @@ class TrashPlugin extends DmPlugin {
           if (snapshot) await this.persistSnapshot(trashDn, snapshot);
 
           // Add metadata (non-blocking)
-          await this.addMetadataToTrash(trashDn, currentDn);
+          await this.addMetadataToTrash(trashDn, currentDn, req);
 
           // Don't add to dnsToDelete - this DN is already moved to trash
         } catch (error) {

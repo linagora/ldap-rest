@@ -87,6 +87,7 @@ export type ChainedHook<T> = (arg: T) => MaybePromise<T>;
 // @public (undocumented)
 interface ChangeContext {
     actor?: string;
+    bookkeeping?: boolean;
     requestId?: string;
     source?: string;
 }

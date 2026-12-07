@@ -50,22 +50,26 @@ History.
 `--audit-table` is quoted like `storage/postgres`: `schema.table` or `table`.
 The table is this plugin's own — distinct from the keyed `core/storage` store
 — with columns for the fields the History endpoint filters and sorts on, and
-indexes on `entry_uuid`, `time`, `org`, `actor`, `dn`, `operation` and the
-composite `(org, id)` the scoped page reads on. The pool is bounded and its
-queries time out, so a slow or down database cannot pile writes up; a write
-that cannot reach the table is counted and reported once per interval, and
-dropped — the stream still has it.
+indexes on `entry_uuid`, `time`, `actor`, `dn`, `operation` and the composite
+`(org_key, id)` and `(org_to_key, id)` the scoped page reads on (the `*_key`
+columns hold the normalized organization DNs the scope matches against). The
+number of writes in flight is bounded, so a slow or down database cannot pile
+them up; a write that cannot reach the table is counted and reported once per
+interval, and dropped — the stream still has it.
 
 ## History endpoint
 
 `GET ${api-prefix}/v1/audit` returns audit records, newest first.
 
-- **Scope**: a caller sees only records whose stored organization is a branch
-  they may read, judged by the authorization plugins exactly as the trash
-  listing is, pushed into the query so no cross-tenant row is read. A global
-  administrator also sees records that carry no organization. The endpoint
-  **fails closed**: without an authorization plugin that scopes searches it
-  refuses with **503** rather than disclose every tenant's records.
+- **Scope**: the caller's readable branches come from the authorization layer
+  (the branches it administers), resolved once and pushed whole into the query,
+  so the History never enumerates its own organizations and never caps them. A
+  record is shown when either end — its organization, or a move's far end — is
+  one of those branches or sits under it. A global administrator (one who
+  administers a branch holding the whole tree) also sees the records that carry
+  no organization. The endpoint **fails closed**: without an authorization
+  plugin that scopes searches it refuses with **503**, and a caller the
+  authorization layer cannot place is refused rather than shown everything.
 - **Paging**: `limit` (default 100, max 1000) and an opaque `cursor`. When a
   response carries a `cursor`, pass it back to read the next page.
 - **Filters**: `entryUuid`, `dn`, `actor`, `org`, `operation`
@@ -96,7 +100,10 @@ and the attribute deltas.
   the original DN** and scoped by the entry's real organization, not the trash
   branch, so `?dn=` finds the whole life of an entry. A restore's follow-up
   writes — references reapplied on other entries — carry the restore's
-  `requestId`, so a console can group them.
+  `requestId`, so a console can group them. A bare modifyDN (a trashing, a
+  restore, an out-of-band move) carries no attribute change and so is not an
+  `onLdapEntryChange`; it reaches the audit on its own `onLdapMove` hook, which
+  the audit alone subscribes (see the hook's declaration for why).
 - **Attribute deltas** are recorded as the values **added** and **removed**,
   never the whole before and after lists: adding one member to a large group
   stores one value, not the group. A delta beyond a bounded count is

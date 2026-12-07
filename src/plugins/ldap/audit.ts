@@ -24,8 +24,14 @@ import type { Entry } from 'ldapts';
 import winston from 'winston';
 
 import DmPlugin, { defineRoute, type Role } from '../../abstract/plugin.js';
+import type { DmRequest } from '../../lib/auth/base.js';
 import type { ChangeContext } from '../../lib/changeContext.js';
-import { BadRequestError, ServiceUnavailableError } from '../../lib/errors.js';
+import {
+  BadRequestError,
+  ForbiddenError,
+  ServiceUnavailableError,
+} from '../../lib/errors.js';
+import { isBinaryAttributeName } from '../../lib/ldapSchema.js';
 import { UnusableBackend } from '../../lib/storage/store.js';
 
 import {
@@ -44,8 +50,6 @@ import { auditOptions } from './audit.options.js';
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Records `GET /v1/audit` returns at most when the caller names no limit. */
 const DEFAULT_LIMIT = 100;
-/** Distinct organizations the scope is built from, at most, per request. */
-const MAX_SCOPE_ORGS = 1000;
 /** Record writes allowed in flight before further ones are dropped (logged). */
 const MAX_INFLIGHT_WRITES = 200;
 /** How long drops are counted before a single aggregated warning. */
@@ -93,12 +97,16 @@ export default class LdapAudit extends DmPlugin {
   private store: AuditStore | null = null;
   private retentionDays = 365;
   private emitLogger?: winston.Logger;
+  // The write path stays synchronous: it must not sit behind a directory read
+  // (the schema is resolved once, below), so a slow directory cannot slow the
+  // write being audited. The store write alone is deferred, bounded and dropped
+  // under pressure.
   private onChange = (
     dn: string,
     before: Entry | null,
     after: Entry | null,
     context: ChangeContext
-  ): Promise<void> => this.record(dn, before, after, context);
+  ): void => this.record(dn, before, after, context);
   // A bare modifyDN (trash in/out, out-of-band move) reaches the audit alone,
   // on its own hook: the moved entry reads the same on both ends, so it is
   // recorded as a move from the old DN to the new.
@@ -107,13 +115,21 @@ export default class LdapAudit extends DmPlugin {
     newDn: string,
     entry: Entry,
     context: ChangeContext
-  ): Promise<void> =>
+  ): void =>
     this.record(
       newDn,
       { ...entry, dn: oldDn },
       { ...entry, dn: newDn },
       context
     );
+  // Whether an attribute holds octets, resolved once from the live schema and
+  // cached. Until then — and should the schema never load — the static
+  // name-based test stands in, so a known binary value is never emitted as
+  // text; only a custom binary attribute known by its syntax alone could slip
+  // through before the schema resolves.
+  private binaryTest: (name: string) => boolean = isBinaryAttributeName;
+  private binaryResolved = false;
+  private closed = false;
   private midnightTimer?: ReturnType<typeof setTimeout>;
   private dailyTimer?: ReturnType<typeof setInterval>;
   private dropWarnTimer?: ReturnType<typeof setTimeout>;
@@ -141,6 +157,10 @@ export default class LdapAudit extends DmPlugin {
       format: winston.format.json(),
       transports: [new winston.transports.Console()],
     });
+    this.closed = false;
+    // Resolve the binary-attribute test now, off the write path. Best-effort:
+    // the static fallback holds until it does.
+    void this.resolveBinaryTest();
     this.hookBus.subscribe('onLdapEntryChange', this.onChange);
     this.hookBus.subscribe('onLdapMove', this.onMove);
 
@@ -171,7 +191,23 @@ export default class LdapAudit extends DmPlugin {
     }
   }
 
+  /**
+   * Warn once, when every plugin is loaded, that History will refuse every
+   * request unless an authorization plugin scopes searches — the same gate
+   * {@link history} enforces at request time, surfaced at startup.
+   */
+  afterLoad(): void {
+    if (this.enabled && this.store && !this.hookBus.has('ldapsearchfilter'))
+      this.logger.warn(
+        `${this.name}: nothing filters searches (no ldapsearchfilter hook), ` +
+          `${this.config.api_prefix}/v1/audit will refuse every request`
+      );
+  }
+
   async close(): Promise<void> {
+    // Mark closed before draining so a write still in flight does not re-arm
+    // the drop-warning timer or start a new store write after the drain.
+    this.closed = true;
     this.hookBus.unsubscribe('onLdapEntryChange', this.onChange);
     this.hookBus.unsubscribe('onLdapMove', this.onMove);
     if (this.midnightTimer) clearTimeout(this.midnightTimer);
@@ -182,6 +218,19 @@ export default class LdapAudit extends DmPlugin {
     this.dropWarnTimer = undefined;
     await Promise.allSettled([...this.pending]);
     await this.store?.close();
+  }
+
+  /** Resolve the binary-attribute test from the live schema, once. */
+  private async resolveBinaryTest(): Promise<void> {
+    if (this.binaryResolved) return;
+    try {
+      const index = await this.server.ldap.schemaIndex();
+      this.binaryTest = (name: string): boolean =>
+        index.isBinaryAttribute(name);
+      this.binaryResolved = true;
+    } catch {
+      // Keep the static fallback and try again on the next write.
+    }
   }
 
   getConfigApiData(): Record<string, unknown> | undefined {
@@ -197,7 +246,7 @@ export default class LdapAudit extends DmPlugin {
     };
   }
 
-  private topology(extra: Partial<AuditTopology> = {}): AuditTopology {
+  private topology(): AuditTopology {
     return {
       linkAttr: this.config.ldap_organization_link_attribute,
       topOrg: this.config.ldap_top_organization,
@@ -206,30 +255,25 @@ export default class LdapAudit extends DmPlugin {
       orgClasses: (this.config.ldap_organization_class ?? [])
         .map(c => c.toLowerCase())
         .filter(c => c !== 'top'),
-      ...extra,
+      isBinaryAttribute: this.binaryTest,
+      // entryUUID is read to follow an entry across move and rename, not to be
+      // diffed: every rename would otherwise show a spurious entryUUID delta.
+      ignoreDeltaAttributes: this.followedOperationalAttributes,
     };
   }
 
   /** Build, emit and (best-effort) store the record for one change. */
-  private async record(
+  private record(
     dn: string,
     before: Entry | null,
     after: Entry | null,
     context: ChangeContext
-  ): Promise<void> {
-    let topology = this.topology();
-    try {
-      const index = await this.server.ldap.schemaIndex();
-      topology = this.topology({
-        isBinaryAttribute: (name: string) => index.isBinaryAttribute(name),
-      });
-    } catch {
-      // The schema could not be read: the Buffer check still guards binary
-      // values, only a binary value surfaced as text would not be caught.
-    }
+  ): void {
+    // Refresh the binary test off the write path if the schema was not up yet.
+    if (!this.binaryResolved) void this.resolveBinaryTest();
     let rec: AuditRecord | null;
     try {
-      rec = buildAuditRecord(dn, before, after, context, topology);
+      rec = buildAuditRecord(dn, before, after, context, this.topology());
     } catch (err) {
       this.logger.warn(
         `${this.name}: could not build a record: ${String(err)}`
@@ -248,7 +292,7 @@ export default class LdapAudit extends DmPlugin {
    * reported once per interval, not once per record.
    */
   private storeRecord(rec: AuditRecord): void {
-    if (!this.store) return;
+    if (!this.store || this.closed) return;
     if (this.pending.size >= MAX_INFLIGHT_WRITES) {
       this.noteDropped('too many audit writes in flight');
       return;
@@ -263,7 +307,8 @@ export default class LdapAudit extends DmPlugin {
   private noteDropped(reason: string): void {
     this.dropped += 1;
     this.lastDropError = reason;
-    if (this.dropWarnTimer) return;
+    // A write failing during the close drain must not re-arm the timer.
+    if (this.dropWarnTimer || this.closed) return;
     this.dropWarnTimer = setTimeout(() => {
       this.logger.warn(
         `${this.name}: ${this.dropped} record(s) not stored (the stream still ` +
@@ -359,19 +404,10 @@ export default class LdapAudit extends DmPlugin {
     const limit = query.limit ?? DEFAULT_LIMIT;
     const { filters, cursor } = parseHistoryQuery(query);
 
-    // Build the caller's scope once, in SQL terms: the organizations they may
-    // read, among those actually recorded under the filters, plus — for a
-    // global administrator — the org-less records (a purge whose original
-    // place could not be resolved).
-    const candidates = await store.distinctOrgs(filters, MAX_SCOPE_ORGS);
-    const orgs: string[] = [];
-    for (const org of candidates)
-      if (await this.readableSafe(org, req)) orgs.push(org);
-    const scope: AuditScope = {
-      orgs,
-      includeOrgless: await this.readableSafe(this.server.ldap.base, req),
-    };
-
+    // Scope is derived from the authorization layer, once — the branches the
+    // caller may read — not from the rows: the History never enumerates its own
+    // organizations (no cap), and the scope is pushed whole into the query.
+    const scope = await this.scopeFor(req);
     const rows = await store.page(filters, scope, limit + 1, cursor);
     const hasMore = rows.length > limit;
     const page = rows.slice(0, limit);
@@ -382,20 +418,37 @@ export default class LdapAudit extends DmPlugin {
   }
 
   /**
-   * Whether the caller may read a branch, failing CLOSED on any error: a
-   * transient directory failure must hide a row, never disclose it or 500.
+   * The caller's read scope, from the first authorization plugin that places
+   * them. Fails CLOSED: an anonymous or unplaceable caller is refused rather
+   * than shown everything, and a plugin that cannot answer hides the rows it
+   * governs rather than disclosing them.
    */
-  private async readableSafe(dn: string, req: Request): Promise<boolean> {
-    try {
-      return await this.server.ldap.readableBy(dn, req);
-    } catch (err) {
-      this.logger.warn(
-        `${this.name}: could not judge read access to ${dn}, hiding it: ${String(err)}`
-      );
-      return false;
+  private async scopeFor(req: Request): Promise<AuditScope> {
+    for (const plugin of Object.values(this.server.loadedPlugins)) {
+      const scoper = plugin as { readableScope?: ScopingAuthz };
+      if (!plugin.roles?.includes('authz') || !scoper.readableScope) continue;
+      let scope;
+      try {
+        scope = await scoper.readableScope(req as DmRequest);
+      } catch (err) {
+        this.logger.warn(
+          `${this.name}: ${plugin.name} could not scope the request, ` +
+            `hiding its branches: ${String(err)}`
+        );
+        return { branches: [], global: false };
+      }
+      if (scope) return scope;
     }
+    throw new ForbiddenError(
+      `${this.name}: no authorization plugin can scope this request`
+    );
   }
 }
+
+/** The scope method the History reads from an authorization plugin. */
+type ScopingAuthz = (
+  req: DmRequest
+) => Promise<{ branches: string[]; global: boolean } | undefined>;
 
 /**
  * The parsed, validated filters. An unparseable `from`/`to` or a non-numeric
@@ -408,12 +461,21 @@ function parseHistoryQuery(query: Static<typeof AuditHistoryQuery>): {
   const date = (name: string, raw: string | undefined): Date | undefined => {
     if (raw === undefined) return undefined;
     const value = new Date(raw);
+    // A JS Date's range (±271821 AD) sits inside PostgreSQL's timestamptz
+    // range, so a value that is not NaN is one the column accepts.
     if (Number.isNaN(value.getTime()))
       throw new BadRequestError(`Invalid ${name} date: ${raw}`);
     return value;
   };
-  if (query.cursor !== undefined && !/^\d+$/.test(query.cursor))
-    throw new BadRequestError(`Invalid cursor: ${query.cursor}`);
+  // The cursor is a bigint row id. A non-digit string, or a number past the
+  // bigint range, would reach the query and 500; both are a client error.
+  if (query.cursor !== undefined) {
+    if (
+      !/^\d+$/.test(query.cursor) ||
+      BigInt(query.cursor) > 9223372036854775807n
+    )
+      throw new BadRequestError(`Invalid cursor: ${query.cursor}`);
+  }
   return {
     filters: {
       entryUuid: query.entryUuid,

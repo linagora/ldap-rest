@@ -115,6 +115,22 @@ const BINARY_ATTRIBUTES = new Set([
 ]);
 
 /**
+ * Whether an attribute name is binary by its name alone — the `;binary`
+ * option, or a well-known binary attribute — without the parsed schema. The
+ * conservative fallback for a consumer that must not leak a binary value as
+ * text when the live schema cannot be read; {@link SchemaIndex.isBinaryAttribute}
+ * additionally resolves it by syntax.
+ *
+ * @param name attribute name, options included (`jpegPhoto;binary`)
+ */
+export function isBinaryAttributeName(name: string): boolean {
+  const base = name.split(';')[0].toLowerCase();
+  const options = name.split(';').slice(1);
+  if (options.some(o => o.toLowerCase() === 'binary')) return true;
+  return BINARY_ATTRIBUTES.has(base);
+}
+
+/**
  * Split an RFC 4512 definition into tokens: parentheses are single tokens,
  * single-quoted strings keep their spaces (quotes stripped), everything else
  * is separated by whitespace.

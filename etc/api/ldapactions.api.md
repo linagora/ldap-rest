@@ -150,6 +150,7 @@ type ChainedValue<K extends keyof Hooks> = NonNullable<Hooks[K]> extends (arg: i
 // @public (undocumented)
 interface ChangeContext {
     actor?: string;
+    bookkeeping?: boolean;
     requestId?: string;
     source?: string;
 }

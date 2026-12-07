@@ -6,17 +6,13 @@
 
 - `audit`: a directory change history for the console "History" view, **off by
   default** (enable with `--audit-enabled`). Every write is emitted as one
-  structured line through a dedicated winston logger (stdout by default, routed
-  to syslog, Loki or a file as a winston transport at deployment). With
-  `--audit-postgres-url` set, each record is also written to an indexed
-  PostgreSQL table and `GET /v1/audit` serves a History read scoped to the
-  organizations the caller may read, paged by cursor; it refuses (503) unless
-  an authorization plugin scopes searches, and `/v1/config` advertises History
-  only then. A create, change, move, delete, restore and purge are each
-  recorded as what they are and attributed to the administrator who made them;
-  password-like and binary values are never recorded. The table is pruned at
-  `--audit-retention-days` (365 by default). See
-  [audit](docs/usage/plugins/ldap/audit.md) and the
+  structured winston line (stdout by default). With `--audit-postgres-url` set,
+  each record is also stored in an indexed PostgreSQL table and `GET /v1/audit`
+  serves a cursor-paged History scoped to the organizations the caller
+  administers; it refuses (503) unless an authorization plugin scopes searches.
+  Writes are attributed to the administrator who made them, and password-like
+  and binary values are never recorded. Pruned at `--audit-retention-days` (365
+  by default). See [audit](docs/usage/plugins/ldap/audit.md) and the
   [upgrade note](docs/usage/upgrading.md#audit-history).
 - `authzLinid1`: two per-organization roles beside the local administrator,
   each off until its attribute is named. A **reader**

@@ -26,6 +26,7 @@ import {
   type PgPool,
 } from '../../lib/storage/pgPool.js';
 import { outsideAnyRequest } from '../../lib/requestContext.js';
+import { normalizeDn } from '../../lib/utils.js';
 
 import type { AuditRecord } from './auditRecord.js';
 
@@ -42,13 +43,14 @@ export interface AuditQuery {
 }
 
 /**
- * The organizations a caller may see. `includeOrgless` lets a global
- * administrator see records that carry no organization (a purge whose original
- * place could not be resolved).
+ * The branches a caller may read, from the authorization layer. A record is in
+ * scope when either end of it — its organization or, for a move, the far end —
+ * is one of these branches or sits under it. `global` lifts the scope: the
+ * caller reads the whole tree and the org-less records too.
  */
 export interface AuditScope {
-  orgs: string[];
-  includeOrgless: boolean;
+  branches: string[];
+  global: boolean;
 }
 
 /** A stored record as read back, with the row id the cursor is built from. */
@@ -138,6 +140,10 @@ export default class AuditStore {
     if (await tableExists(pool, this.quoted)) return;
     const table = this.quoted;
     const bare = this.table.split('.').pop() as string;
+    // `org`/`org_to` are the organization DNs as recorded, for display;
+    // `org_key`/`org_to_key` are their normalized form, which the scope matches
+    // against the caller's branches (equal, or under them) — a normalized key
+    // is what makes `=`/`LIKE` on a DN sound.
     await pool.query(
       `CREATE TABLE IF NOT EXISTS ${table} (
         id bigserial PRIMARY KEY,
@@ -151,6 +157,8 @@ export default class AuditStore {
         operation text NOT NULL,
         org text,
         org_to text,
+        org_key text,
+        org_to_key text,
         deltas jsonb NOT NULL
       )`
     );
@@ -165,8 +173,9 @@ export default class AuditStore {
     await index('actor', 'actor');
     await index('dn', 'dn');
     await index('operation', 'operation');
-    // The History page scopes by org and pages by id, newest first.
-    await index('org_id', 'org, id DESC');
+    // The History page scopes by the two org keys and pages by id, newest first.
+    await index('org_key_id', 'org_key, id DESC');
+    await index('org_to_key_id', 'org_to_key, id DESC');
     this.logger.info(`audit: created table ${this.table}`);
   }
 
@@ -176,8 +185,8 @@ export default class AuditStore {
     await pool.query(
       `INSERT INTO ${this.quoted}
         (time, actor, source, request_id, dn, entry_uuid, entry_type,
-         operation, org, org_to, deltas)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+         operation, org, org_to, org_key, org_to_key, deltas)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
       [
         new Date(rec.time),
         rec.actor ?? null,
@@ -189,6 +198,8 @@ export default class AuditStore {
         rec.operation,
         rec.org ?? null,
         rec.orgTo ?? null,
+        rec.org ? normalizeDn(rec.org) : null,
+        rec.orgTo ? normalizeDn(rec.orgTo) : null,
         JSON.stringify(rec.deltas),
       ]
     );
@@ -219,28 +230,35 @@ export default class AuditStore {
   }
 
   /**
-   * The distinct organizations recorded under the filters, at most `cap` of
-   * them. The History endpoint asks `readableBy` of each to build the caller's
-   * scope, so the scope is pushed into the page query rather than every row
-   * being judged one by one.
+   * The scope as a WHERE fragment, or null when the caller reads the whole tree
+   * (no organization restriction, org-less rows included). A record is in scope
+   * when either end — the organization it carries or, for a move, the far end —
+   * equals one of the caller's branches or sits under it. An empty branch set
+   * matches nothing: the scope fails closed, never open. `LIKE` is anchored on
+   * the `,` that joins an RDN to its parent so `o=ab` cannot match `o=abc`, and
+   * the branch is escaped so a DN value cannot smuggle a wildcard.
    */
-  async distinctOrgs(filters: AuditQuery, cap: number): Promise<string[]> {
-    const pool = await this.pool();
-    const args: unknown[] = [];
-    const where = ['org IS NOT NULL', ...this.filterClauses(filters, args)];
-    args.push(cap);
-    const res = await pool.query<{ org: string }>(
-      `SELECT DISTINCT org FROM ${this.quoted}
-         WHERE ${where.join(' AND ')} LIMIT $${args.length}`,
-      args
-    );
-    return res.rows.map(row => row.org);
+  private scopeClause(scope: AuditScope, args: unknown[]): string | null {
+    if (scope.global) return null;
+    const branches = scope.branches
+      .map(normalizeDn)
+      .filter(branch => branch.length > 0);
+    if (branches.length === 0) return 'false';
+    const terms: string[] = [];
+    for (const column of ['org_key', 'org_to_key']) {
+      args.push(branches);
+      terms.push(`${column} = ANY($${args.length}::text[])`);
+      for (const branch of branches) {
+        args.push(`%,${likeEscape(branch)}`);
+        terms.push(`${column} LIKE $${args.length} ESCAPE '\\'`);
+      }
+    }
+    return `(${terms.join(' OR ')})`;
   }
 
   /**
    * A page of rows the caller may see, newest first, with `id` below `cursor`
-   * when one is given. Scope is enforced in SQL — `org = ANY(allowed)`, plus
-   * org-less rows for a global administrator — so no cross-tenant row is read
+   * when one is given. Scope is enforced in SQL so no cross-tenant row is read
    * only to be filtered out. Reads fail closed by rethrowing.
    */
   async page(
@@ -252,18 +270,18 @@ export default class AuditStore {
     const pool = await this.pool();
     const args: unknown[] = [];
     const where = this.filterClauses(filters, args);
-    args.push(scope.orgs);
-    const orgless = scope.includeOrgless ? ' OR org IS NULL' : '';
-    where.push(`(org = ANY($${args.length}::text[])${orgless})`);
+    const clause = this.scopeClause(scope, args);
+    if (clause) where.push(clause);
     if (cursor !== undefined) {
       args.push(cursor);
       where.push(`id < $${args.length}`);
     }
     args.push(limit);
+    const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
     const res = await pool.query(
       `SELECT id, time, actor, source, request_id, dn, entry_uuid, entry_type,
               operation, org, org_to, deltas
-         FROM ${this.quoted} WHERE ${where.join(' AND ')}
+         FROM ${this.quoted} ${whereSql}
          ORDER BY id DESC LIMIT $${args.length}`,
       args
     );
@@ -294,6 +312,11 @@ interface DbRow {
   org: string | null;
   org_to: string | null;
   deltas: AuditRecord['deltas'];
+}
+
+/** Escape the `LIKE` metacharacters, with `\` as the escape character. */
+function likeEscape(value: string): string {
+  return value.replace(/[\\%_]/g, ch => `\\${ch}`);
 }
 
 function rowToAuditRow(row: DbRow): AuditRow {

@@ -15,6 +15,13 @@ export interface ChangeContext {
   requestId?: string;
   /** `rest`, `scim`, or what the plugin serving the request declared */
   source?: string;
+  /**
+   * A write a plugin makes for its own bookkeeping, not an edit the caller
+   * asked for: the trash stamping or unstamping its metadata on an entry it
+   * moves. The audit skips it, so a move in or out of the trash is recorded
+   * once (as the move it is) and not again as a spurious description change.
+   */
+  bookkeeping?: boolean;
 }
 
 const sources = new WeakMap<Request, string>();

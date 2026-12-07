@@ -14,10 +14,7 @@ import type { Entry } from 'ldapts';
 import type { AttributeValue } from '../../lib/ldapActions.js';
 import type { ChangeContext } from '../../lib/changeContext.js';
 import { isSecretAttribute } from '../../lib/secretAttributes.js';
-import {
-  findTrashMetadata,
-  parseTrashMetadata,
-} from '../../lib/trashSnapshot.js';
+import { findTrashMetadata } from '../../lib/trashSnapshot.js';
 import {
   entryKind,
   isDnInBranch,
@@ -29,6 +26,13 @@ import { diffEntries } from './onChange.js';
 
 /** Values beyond this count are summarised, not listed, in a delta. */
 export const DEFAULT_MAX_DELTA_VALUES = 100;
+
+/**
+ * A single value longer than this is truncated in a delta, so one large
+ * attribute (a base64 blob mis-declared as text, say) cannot make a record —
+ * and the winston line it must also fit on — unbounded.
+ */
+export const DEFAULT_MAX_VALUE_LENGTH = 1024;
 
 export const AuditDeltaSchema = Type.Object({
   added: Type.Optional(Type.Array(Type.String())),
@@ -86,6 +90,10 @@ export interface AuditTopology {
   isBinaryAttribute?: (name: string) => boolean;
   /** Cap on the values a single delta lists; the rest is summarised. */
   maxDeltaValues?: number;
+  /** Cap on a single value's length; a longer one is truncated. */
+  maxValueLength?: number;
+  /** Attribute names (lowercased) left out of the deltas, e.g. `entryUUID`. */
+  ignoreDeltaAttributes?: string[];
 }
 
 const lower = (name: string): string => name.toLowerCase();
@@ -130,22 +138,26 @@ function deltaFor(
   const afterSet = new Set(toStrings(after));
   const added = [...afterSet].filter(v => !beforeSet.has(v));
   const removed = [...beforeSet].filter(v => !afterSet.has(v));
-  const cap = topology.maxDeltaValues ?? DEFAULT_MAX_DELTA_VALUES;
+  const countCap = topology.maxDeltaValues ?? DEFAULT_MAX_DELTA_VALUES;
+  const lengthCap = topology.maxValueLength ?? DEFAULT_MAX_VALUE_LENGTH;
   const delta: AttributeDelta = {};
   let truncated = false;
-  if (added.length) {
-    delta.added = added.slice(0, cap);
-    if (added.length > cap) {
-      delta.addedCount = added.length;
+  const cap = (values: string[]): string[] => {
+    const kept = values.slice(0, countCap).map(v => {
+      if (v.length <= lengthCap) return v;
       truncated = true;
-    }
+      return v.slice(0, lengthCap);
+    });
+    if (values.length > countCap) truncated = true;
+    return kept;
+  };
+  if (added.length) {
+    delta.added = cap(added);
+    if (added.length > countCap) delta.addedCount = added.length;
   }
   if (removed.length) {
-    delta.removed = removed.slice(0, cap);
-    if (removed.length > cap) {
-      delta.removedCount = removed.length;
-      truncated = true;
-    }
+    delta.removed = cap(removed);
+    if (removed.length > countCap) delta.removedCount = removed.length;
   }
   if (truncated) delta.truncated = true;
   return delta;
@@ -158,20 +170,17 @@ export function auditDeltas(
   topology: AuditTopology = {}
 ): Record<string, AttributeDelta> {
   const diff = diffEntries(before, after);
+  // `entryUUID` and the like are followed only so a card keeps its identity
+  // across a move; they change value or read as "touched" on every write, and
+  // would otherwise fill every record's deltas with meaningless noise.
+  const ignore = new Set(
+    (topology.ignoreDeltaAttributes ?? []).map(name => name.toLowerCase())
+  );
   const deltas: Record<string, AttributeDelta> = {};
   for (const [attribute, [b, a]] of Object.entries(diff))
-    deltas[attribute] = deltaFor(attribute, b, a, topology);
+    if (!ignore.has(attribute.toLowerCase()))
+      deltas[attribute] = deltaFor(attribute, b, a, topology);
   return deltas;
-}
-
-/** Whether a `changed` delta is nothing but the trash's own description line. */
-function onlyTrashBookkeeping(deltas: Record<string, AttributeDelta>): boolean {
-  const keys = Object.keys(deltas);
-  if (keys.length !== 1 || keys[0].toLowerCase() !== 'description')
-    return false;
-  const { added = [], removed = [] } = deltas[keys[0]];
-  const values = [...added, ...removed];
-  return values.length > 0 && values.every(v => Boolean(parseTrashMetadata(v)));
 }
 
 interface Placed {
@@ -210,9 +219,13 @@ function place(
     if (inTrash(beforeDn)) {
       // A purge: the permanent removal of an already-trashed entry, stated as
       // its own operation so the console can tell it from the soft delete that
-      // put it there. Re-keyed onto the original DN the trash recorded, so it
-      // sits with the rest of the entry's history and scopes by its real
-      // organization rather than the trash branch.
+      // put it there. Re-keyed onto the original DN, so it sits with the rest
+      // of the entry's history. The DN is the one line the trash canonicalises
+      // on the entry when it moves it there — not any `description` a caller
+      // could plant, which the trash strips first — so the origin is not
+      // forgeable. The organization still comes from `orgFor`, which prefers
+      // the entry's own link over the DN; only when the origin is unknown does
+      // the record stay keyed on the trash DN rather than claim a place.
       const original = findTrashMetadata(before.description)?.originalDn;
       const dn = original ?? beforeDn;
       return placedOne('purged', dn, before, orgFor);
@@ -255,7 +268,8 @@ function placedOne(
 
 /**
  * The record for one `onLdapEntryChange`, or null when it carries nothing to
- * record (a modify that changed nothing, or only the trash's own bookkeeping).
+ * record: a write a plugin marked as its own bookkeeping (the trash stamping
+ * an entry it moved), or a modify that changed nothing.
  */
 export function buildAuditRecord(
   _dn: string,
@@ -265,15 +279,14 @@ export function buildAuditRecord(
   topology: AuditTopology,
   now: Date = new Date()
 ): AuditRecord | null {
+  // A plugin's own bookkeeping write is tied to the operation that made it
+  // (the trash metadata stamp/unstamp), not guessed from the content, so a
+  // real edit that happens to look like trash metadata is never dropped.
+  if (context.bookkeeping) return null;
   const placed = place(before, after, topology);
   const deltas = auditDeltas(before, after, topology);
-  if (placed.operation === 'changed') {
-    if (Object.keys(deltas).length === 0) return null;
-    // The trash writes its own description line on the entry it moves and
-    // strips it on restore: that is bookkeeping, not a change an administrator
-    // made, and the move itself is already recorded.
-    if (onlyTrashBookkeeping(deltas)) return null;
-  }
+  if (placed.operation === 'changed' && Object.keys(deltas).length === 0)
+    return null;
 
   const uuid =
     valueOf(placed.entry, 'entryUUID') ??

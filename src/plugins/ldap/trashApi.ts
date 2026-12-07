@@ -568,11 +568,13 @@ export default class TrashApi extends DmPlugin {
     );
     if (lines.length === 0) return;
     try {
+      // Bookkeeping: unstamping the trash's own line is not an edit the caller
+      // made, so the audit records the restore (the move) and not this.
       await this.server.ldap.system.modify(
         originalDn,
         { delete: { description: lines } },
         undefined,
-        { context }
+        { context: { ...context, bookkeeping: true } }
       );
     } catch (error) {
       this.logger.warn(
