@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `authzLinid1`: two per-organization roles beside the local administrator,
+  each off until its attribute is named. A **reader**
+  (`--authz-reader-attribute`) reads and exports a branch and writes nothing;
+  a **helpdesk** (`--authz-helpdesk-attribute`) reads the branch and may only
+  reset a password, lock or unlock, and switch an account between the enabled
+  and disabled state — every other write is refused. `GET /authz/scope`
+  reports each branch's role so a console can hide what it disallows
+  ([details](docs/usage/plugins/auth/authz-linid1.md#helpdesk-and-reader-roles),
+  #866).
+
 ## v2.9.2 (2026-12-06)
 
 ### Security

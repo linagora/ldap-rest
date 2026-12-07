@@ -300,6 +300,49 @@ in the ordinary listing and can be read directly.
 The delegation is read from the group entry, so a change takes effect at
 once; the plugin does not keep a second copy of it.
 
+### Helpdesk and reader roles
+
+Beside the local administrator, an organization may name two narrower roles,
+scoped to the branch and its sub-organizations. Both are off by default: name
+the attribute holding the account DNs to turn each on.
+
+```bash
+--authz-helpdesk-attribute twakeHelpdeskLink
+--authz-reader-attribute twakeReaderLink
+```
+
+A **reader** reads and exports the branch and is refused every write with
+`403`: no attribute change, no password reset, no state change, no create,
+delete, rename or move.
+
+A **helpdesk** reads the branch and may change, on an account attached to it,
+only:
+
+- the **password** (the `password` role, and the `passwordReset` flag that
+  goes with a reset);
+- the **lock** (`--twake-lifecycle-lock-attribute`, or the SCIM lock
+  attribute): set it to lock, remove it to unlock;
+- the **lifecycle state** (the `accountStatus` role), and only to the
+  `enabled` or `disabled` value its schema declares — never `noAccess`,
+  `toDelete`, or any other.
+
+Everything else is refused, fail-closed: any other attribute, a cleared
+password or state, a create, delete, rename or move, and any write on an
+account that is itself an administrator, helpdesk or reader of a branch the
+helpdesk does not hold with write (taking it over would borrow its rights).
+
+A full administrator of the branch keeps every right: the helpdesk refinement
+only applies to a caller who holds the helpdesk role there and not write.
+Both roles are scoped to their own organization; neither reaches another
+tenant.
+
+`GET /api/v1/authz/scope` reports each branch's `role` (`admin`, `helpdesk`
+or `reader`) and its permissions, so a client offers only what the role
+allows ([scope](authz-scope.md)). The roles are read from the organization,
+so removing an account from the attribute revokes its rights at the next
+token, and deleting the account removes it from the attribute as from the
+local administrators.
+
 ## Configuration
 
 No configuration file needed - permissions are read from LDAP. Simply load the plugin:
@@ -599,6 +642,16 @@ User makes request → Check cache → (if expired) Search LDAP once → Cache f
   administrators manage their own members
   ([delegated group membership](#delegated-group-membership)). The directory's
   `twakeGroup` and `twakeStaticGroup` object classes must allow it.
+
+**Organizations, when `--authz-helpdesk-attribute` or
+`--authz-reader-attribute` is set:**
+
+- `twakeHelpdeskLink` / `twakeReaderLink` (multi-valued) - DNs of the accounts
+  holding the helpdesk and reader roles on the organization
+  ([helpdesk and reader roles](#helpdesk-and-reader-roles)). The directory's
+  `twakeDepartment` object class must allow the attribute named, and the Twake
+  organization schema declares both (`helpdesk` and `readers` roles,
+  `referentialIntegrity: remove`).
 
 ### Example Schema
 

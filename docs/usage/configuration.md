@@ -504,6 +504,8 @@ whichever of the two names it selects. A value other than `req.user` or
 | `--authz-global-write-branch` / `--authz-global-write-branches` | `DM_AUTHZ_GLOBAL_WRITE_BRANCHES` |                           | Branches outside the tree every administrator reads and only the administrators of `--authz-global-organization` write and delete in, [details](plugins/auth/authz-linid1.md#global-branches)      |
 | `--authz-global-organization`                                   | `DM_AUTHZ_GLOBAL_ORGANIZATION`   | `--ldap-top-organization` | The organization holding the global branches and global write branches                                                                                                                             |
 | `--authz-group-admin-attribute`                                 | `DM_AUTHZ_GROUP_ADMIN_ATTRIBUTE` |                           | Attribute on a group naming the organizations whose administrators manage their own members; empty means the delegation is off, [details](plugins/auth/authz-linid1.md#delegated-group-membership) |
+| `--authz-helpdesk-attribute`                                    | `DM_AUTHZ_HELPDESK_ATTRIBUTE`    |                           | Attribute on an organization naming the accounts holding the helpdesk role (read, reset password, lock/unlock, set state to enabled or disabled); empty means off, [details](plugins/auth/authz-linid1.md#helpdesk-and-reader-roles) |
+| `--authz-reader-attribute`                                      | `DM_AUTHZ_READER_ATTRIBUTE`      |                           | Attribute on an organization naming the accounts holding the reader role (read and export, no write); empty means off, [details](plugins/auth/authz-linid1.md#helpdesk-and-reader-roles) |
 
 ### Security Plugins
 

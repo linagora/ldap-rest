@@ -161,6 +161,16 @@ export const linid1Options = defineOptions({
     default: '',
     emptyIsValue: true,
   }),
+  authz_helpdesk_attribute: opt.string({
+    env: 'DM_AUTHZ_HELPDESK_ATTRIBUTE',
+    default: '',
+    emptyIsValue: true,
+  }),
+  authz_reader_attribute: opt.string({
+    env: 'DM_AUTHZ_READER_ATTRIBUTE',
+    default: '',
+    emptyIsValue: true,
+  }),
 });
 export type Linid1Options = OptionsOf<typeof linid1Options>;
 

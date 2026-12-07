@@ -658,7 +658,7 @@ export default abstract class AuthzBase extends DmPlugin {
    * @param dn the entry about to be written
    * @throws AuthzRefusedError when the caller does not hold one of them
    */
-  private async guardAdministratorAccount(
+  protected async guardAdministratorAccount(
     user: string,
     dn: string
   ): Promise<void> {

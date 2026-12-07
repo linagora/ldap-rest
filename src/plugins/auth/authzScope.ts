@@ -47,6 +47,8 @@ interface AuthzLike extends DmPlugin {
   mayLinkAnyDomain?(user: string): Promise<boolean>;
   /** Why the caller may not search under a base, if they may not. */
   searchRefusal?(user: string, base: string): Promise<string | undefined>;
+  /** The role a branch grants the caller (admin, helpdesk, reader). */
+  branchRole?(user: string, branch: string): Promise<string | undefined>;
 }
 
 /** One entity, and whether the caller may create one. */
@@ -80,6 +82,7 @@ export const ScopeResponse = Type.Object({
       read: Type.Optional(Type.Boolean()),
       write: Type.Optional(Type.Boolean()),
       delete: Type.Optional(Type.Boolean()),
+      role: Type.Optional(Type.String()),
       name: Type.Optional(Type.String()),
       path: Type.Optional(Type.String()),
     })
@@ -135,6 +138,13 @@ export default class AuthzScope extends DmPlugin {
      *   `--authz-scope-source` names — so a client can tell a scope from one
      *   model among several from the server's whole answer.
      *
+     *   Each branch carries its `read`, `write` and `delete` permissions and,
+     *   with `authzLinid1`, a `role`: `admin` (full), `helpdesk`, or `reader`.
+     *   A `helpdesk` branch has `write: false` but still lets the caller reset
+     *   a password, lock or unlock, and set the lifecycle state to the enabled
+     *   or disabled value; a client uses the role to offer those and hide the
+     *   rest. It is absent when the describing plugin cannot name one.
+     *
      *   `transit` is the transit branch (`--authz-transit-branch`) when the
      *   describing plugin judges entries by their attachment, `null`
      *   otherwise. Every administrator may put an entry they manage there,
@@ -183,6 +193,7 @@ export default class AuthzScope extends DmPlugin {
      *               read: true
      *               write: true
      *               delete: true
+     *               role: admin
      *           transit: ou=Transit,ou=organization,dc=example,dc=com
      *           delegatedGroups:
      *             - dn: cn=all-staff,ou=groups,dc=example,dc=com
@@ -452,7 +463,15 @@ export default class AuthzScope extends DmPlugin {
     };
     for (const dn of branchDns) {
       const permissions = await permissionsOn(dn);
-      branches.push({ dn, ...permissions, ...(await this.branchLabel(dn)) });
+      // A helpdesk branch reads but does not write; the role tells the client
+      // it may still reset passwords, lock and set the state there.
+      const role = await authz.branchRole?.(user, dn);
+      branches.push({
+        dn,
+        ...permissions,
+        ...(role ? { role } : {}),
+        ...(await this.branchLabel(dn)),
+      });
     }
 
     // "Can I create a user?" is not a question about the user branch: an entry

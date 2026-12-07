@@ -29,9 +29,20 @@ import {
   normalizeDn,
   organizationLink,
 } from '../../lib/utils.js';
+import { lifecycleAttributes } from '../twake/lifecycleAttributes.js';
+
+/** The delegated role a branch grants a caller, strongest first. */
+type BranchRole = 'admin' | 'helpdesk' | 'reader';
+const ROLE_RANK: Record<BranchRole, number> = {
+  admin: 3,
+  helpdesk: 2,
+  reader: 1,
+};
 
 interface CachedPermissions {
   branches: Map<string, BranchPermissions>;
+  /** The role each branch grants, for the scope endpoint and the write refinement. */
+  roles: Map<string, BranchRole>;
   timestamp: number;
 }
 
@@ -117,6 +128,9 @@ export default class AuthzLinid1 extends AuthzBase {
   /** The delegation attribute, when the feature is on. */
   private readonly groupAdminAttr: string;
   private readonly adminAttr: string;
+  /** The per-organization helpdesk and reader attributes, empty when off. */
+  private readonly helpdeskAttr: string;
+  private readonly readerAttr: string;
   private reducedFilterNames?: Promise<ReducedFilterNames>;
 
   /**
@@ -150,6 +164,8 @@ export default class AuthzLinid1 extends AuthzBase {
     this.adminAttr = this.options(linid1Options).authz_local_admin_attribute;
     this.groupAdminAttr =
       this.options(linid1Options).authz_group_admin_attribute;
+    this.helpdeskAttr = this.options(linid1Options).authz_helpdesk_attribute;
+    this.readerAttr = this.options(linid1Options).authz_reader_attribute;
     this.logger.info(
       `AuthzLinid1: Authorization based on ${this.adminAttr} attribute enabled`
     );
@@ -157,6 +173,15 @@ export default class AuthzLinid1 extends AuthzBase {
       this.logger.info(
         `AuthzLinid1: group membership delegated through the ` +
           `${this.groupAdminAttr} attribute`
+      );
+    if (this.helpdeskAttr)
+      this.logger.info(
+        `AuthzLinid1: helpdesk role granted through the ` +
+          `${this.helpdeskAttr} attribute`
+      );
+    if (this.readerAttr)
+      this.logger.info(
+        `AuthzLinid1: reader role granted through the ${this.readerAttr} attribute`
       );
 
     // Its administrators would be held to it by itself: nobody would
@@ -195,7 +220,9 @@ export default class AuthzLinid1 extends AuthzBase {
     // map then. A rename or delete moves the organization naming them, so
     // it drops the map too. The base hooks run after, as they do for the
     // other in-process writes.
-    const watched = [this.adminAttr];
+    const watched = [this.adminAttr, this.helpdeskAttr, this.readerAttr].filter(
+      Boolean
+    );
     const touches = (changes: ModifyRequest, attrs: string[]): boolean => {
       const names = [
         ...Object.keys(changes.add ?? {}),
@@ -219,7 +246,7 @@ export default class AuthzLinid1 extends AuthzBase {
       ldapmodifyrequest: (
         args
       ): MaybePromise<[string, ModifyRequest, number, DmRequest?]> =>
-        this.judgeDelegatedGroup(args),
+        this.judgeRestrictedWrite(args),
       ldapmodifydone: (dn, changes, op, context): MaybePromise<void> => {
         if (touches(changes, watched)) this.forgetPermissions();
         // A suspension through this server takes effect on the next request
@@ -403,75 +430,69 @@ export default class AuthzLinid1 extends AuthzBase {
   }
 
   /**
-   * Judge a change to a group whose membership is delegated: a delegated
-   * administrator may add or remove members they manage, and change nothing
-   * else on the group.
+   * Refine a write a helpdesk-only caller or a delegated group administrator
+   * may make, and leave every other write to the base checks.
    *
-   * An ordinary administrator of the group goes through the base checks
-   * untouched, as does a caller the delegation does not reach.
+   * A caller who is helpdesk — and not a full-write administrator — on the
+   * organization an account is attached to may change only its password, its
+   * lock and its lifecycle state, and nothing else (see
+   * {@link assertHelpdeskChanges}). A delegated group administrator may add or
+   * remove members they manage, and change nothing else on the group (see
+   * {@link assertDelegatedChanges}). An ordinary administrator, and a caller
+   * neither role reaches, go through the base checks untouched.
    */
-  private async judgeDelegatedGroup([dn, changes, op, req]: [
+  private async judgeRestrictedWrite([dn, changes, op, req]: [
     string,
     ModifyRequest,
     number,
     DmRequest?,
   ]): Promise<[string, ModifyRequest, number, DmRequest?]> {
     const baseModify = this.declaredByBase.ldapmodifyrequest!;
-    const attr = this.groupAdminAttr;
-    if (!attr || this.shouldSkipAuthorization(req))
-      return (await baseModify([dn, changes, op, req])) as [
-        string,
-        ModifyRequest,
-        number,
-        DmRequest?,
-      ];
+    const pass = (): Promise<[string, ModifyRequest, number, DmRequest?]> =>
+      baseModify([dn, changes, op, req]) as Promise<
+        [string, ModifyRequest, number, DmRequest?]
+      >;
+    const groupAttr = this.groupAdminAttr;
+    if ((!groupAttr && !this.helpdeskAttr) || this.shouldSkipAuthorization(req))
+      return pass();
     const user = await this.resolveCaller(req!);
-    if (!user)
-      return (await baseModify([dn, changes, op, req])) as [
-        string,
-        ModifyRequest,
-        number,
-        DmRequest?,
-      ];
+    if (!user) return pass();
 
     const judged = await this.storedDn(dn);
-    if (this.isGlobalBranch(judged))
-      return (await baseModify([dn, changes, op, req])) as [
-        string,
-        ModifyRequest,
-        number,
-        DmRequest?,
-      ];
-    const group = await this.storedGroup(judged, attr);
-    if (!group || group.delegations.length === 0)
-      return (await baseModify([dn, changes, op, req])) as [
-        string,
-        ModifyRequest,
-        number,
-        DmRequest?,
-      ];
+    if (this.isGlobalBranch(judged)) return pass();
+
+    // Helpdesk: narrow the writes a helpdesk-only caller may make on an account
+    // of their organization. A full-write administrator of the branch is not a
+    // helpdesk here, and goes through the base checks.
+    if (this.helpdeskAttr) {
+      const branch = await this.effectiveBranch(judged);
+      const isHelpdesk = (await this.helpdeskBranchesOf(user)).some(held =>
+        this.within(branch, held)
+      );
+      if (isHelpdesk && !(await this.getUserPermissions(user, branch)).write) {
+        // The base reached from here is skipped, so its guard against taking
+        // over a delegated-role account is applied by hand: a helpdesk holds
+        // write on no branch, so this refuses every account that is itself an
+        // administrator, helpdesk or reader of one.
+        await this.guardAdministratorAccount(user, judged);
+        this.assertHelpdeskChanges(user, changes, judged);
+        return [dn, changes, op, req];
+      }
+    }
+
+    if (!groupAttr) return pass();
+    const group = await this.storedGroup(judged, groupAttr);
+    if (!group || group.delegations.length === 0) return pass();
 
     const linkAttr = this.config.ldap_organization_link_attribute;
     const branch =
       (linkAttr ? organizationLink(group.entry[linkAttr]) : undefined) ??
       this.extractBranchDn(judged);
     // The group's own administrators keep every right they had
-    if ((await this.getUserPermissions(user, branch)).write)
-      return (await baseModify([dn, changes, op, req])) as [
-        string,
-        ModifyRequest,
-        number,
-        DmRequest?,
-      ];
+    if ((await this.getUserPermissions(user, branch)).write) return pass();
 
     const branches = await this.getAuthorizedBranches(user);
-    if (!delegationsIntersect(branches, group.delegations))
-      return (await baseModify([dn, changes, op, req])) as [
-        string,
-        ModifyRequest,
-        number,
-        DmRequest?,
-      ];
+    if (!delegationsIntersect(branches, group.delegations)) return pass();
 
     await this.assertDelegatedChanges(user, group.delegations, changes, judged);
     return [dn, changes, op, req];
@@ -762,18 +783,26 @@ export default class AuthzLinid1 extends AuthzBase {
   }
 
   /**
-   * The organizations naming `dn` an administrator. Taking one of those
-   * accounts over grants its branches, so the base refuses a caller who
-   * does not hold them all.
+   * The organizations naming `dn` one of their administrators, helpdesks or
+   * readers. Taking one of those accounts over grants its branches and the
+   * operations its role allows, so the base refuses a caller who does not hold
+   * them all with write — a helpdesk, holding write on none, may change no
+   * such account at all.
    */
   protected async administeredBranches(dn: string): Promise<string[]> {
     const orgBase =
       this.config.ldap_top_organization || this.config.ldap_base || '';
     if (!orgBase) return [];
+    const attrs = [this.adminAttr, this.helpdeskAttr, this.readerAttr].filter(
+      Boolean
+    );
+    const escaped = escapeLdapFilter(dn);
+    const terms = attrs.map(attr => `(${attr}=${escaped})`);
+    const filter = terms.length === 1 ? terms[0] : `(|${terms.join('')})`;
     const result = (await this.server.ldap.system.search(
       {
         paged: false,
-        filter: `(${this.adminAttr}=${escapeLdapFilter(dn)})`,
+        filter,
         attributes: ['dn'],
         scope: 'sub',
       },
@@ -841,6 +870,156 @@ export default class AuthzLinid1 extends AuthzBase {
    */
   protected sourcePermission(branch: string): keyof BranchPermissions {
     return this.isGlobalWrite(branch) ? 'delete' : 'read';
+  }
+
+  /** The organizations naming `user` a helpdesk, for the write refinement. */
+  private async helpdeskBranchesOf(user: string): Promise<string[]> {
+    if (!this.helpdeskAttr) return [];
+    const roles = await this.rolesOf(user);
+    const out: string[] = [];
+    for (const [dn, role] of roles) if (role === 'helpdesk') out.push(dn);
+    return out;
+  }
+
+  /**
+   * The role each branch grants the caller, cached with the permissions.
+   *
+   * @param userDn the caller's DN
+   */
+  private async rolesOf(userDn: string): Promise<Map<string, BranchRole>> {
+    const now = Date.now();
+    const cached = this.permissionsCache.get(userDn);
+    if (cached && now - cached.timestamp < this.cacheTTL) return cached.roles;
+    await this.refreshUserPermissions(userDn);
+    return this.permissionsCache.get(userDn)?.roles ?? new Map();
+  }
+
+  /**
+   * The role a branch grants the caller, for `GET /authz/scope`: `admin`,
+   * `helpdesk`, or `reader`. Only a branch {@link getAuthorizedBranches}
+   * returns has one.
+   *
+   * @param user the caller's DN
+   * @param branch one of the caller's branches
+   */
+  async branchRole(user: string, branch: string): Promise<string | undefined> {
+    return (await this.rolesOf(user)).get(branch);
+  }
+
+  /** The schema of the flat entity holding `dn`, the most specific first. */
+  private holdingSchema(dn: string): Schema | undefined {
+    const flat = this.server.loadedPlugins['ldapFlatGeneric'] as
+      { instances?: { base: string; schema?: Schema }[] } | undefined;
+    return (flat?.instances ?? [])
+      .filter(
+        instance =>
+          instance.schema && instance.base && isDnInBranch(dn, instance.base)
+      )
+      .sort(
+        (left, right) =>
+          normalizeDn(right.base).length - normalizeDn(left.base).length
+      )[0]?.schema;
+  }
+
+  /**
+   * The attributes a helpdesk may write on the account at `dn`, read from its
+   * schema and the lifecycle options: the password and its reset flag (any
+   * value), the lifecycle state (only the enabled and disabled values), and
+   * the lock (any value, or removed to unlock).
+   */
+  private helpdeskWritable(dn: string): {
+    password?: string;
+    passwordReset?: string;
+    status?: { attribute: string; values: string[] };
+    lock?: string;
+  } {
+    const schema = this.holdingSchema(dn);
+    const statusAttr = schema
+      ? roleAttribute(schema, 'accountStatus')
+      : undefined;
+    const states = statusAttr
+      ? schema?.attributes[statusAttr]?.states
+      : undefined;
+    const values = [states?.enabled, states?.disabled]
+      .map(value => organizationLink(value))
+      .filter((value): value is string => Boolean(value));
+    return {
+      password: schema ? roleAttribute(schema, 'password') : undefined,
+      passwordReset: schema
+        ? roleAttribute(schema, 'passwordReset')
+        : undefined,
+      status:
+        statusAttr && values.length > 0
+          ? { attribute: statusAttr, values }
+          : undefined,
+      lock: lifecycleAttributes(this.config).lock || undefined,
+    };
+  }
+
+  /**
+   * Refuse a helpdesk change that is not a password reset, a lock change, or a
+   * lifecycle state set to the enabled or disabled value. Anything else — any
+   * other attribute, a cleared password or state, a state that is neither
+   * value, a delete of anything but the lock — is refused.
+   */
+  private assertHelpdeskChanges(
+    user: string,
+    changes: ModifyRequest,
+    dn: string
+  ): void {
+    const spec = this.helpdeskWritable(dn);
+    const refuse = (what: string): never => {
+      throw new AuthzRefusedError(
+        `User ${user} may only reset the password, lock, or set the state ` +
+          `of ${dn}, not ${what}`
+      );
+    };
+    const same = (name: string, attr?: string): boolean =>
+      Boolean(attr) && name.split(';')[0].toLowerCase() === attr!.toLowerCase();
+    const sameValue = (a: string, b: string): boolean => {
+      try {
+        return normalizeDn(a) === normalizeDn(b);
+      } catch {
+        return a.trim().toLowerCase() === b.trim().toLowerCase();
+      }
+    };
+    const valuesOf = (value: unknown): string[] =>
+      value === undefined || value === null
+        ? []
+        : (Array.isArray(value) ? value : [value]).map(String);
+    type Kind = 'password' | 'passwordReset' | 'status' | 'lock';
+    const classify = (name: string): Kind | undefined => {
+      if (same(name, spec.password)) return 'password';
+      if (same(name, spec.passwordReset)) return 'passwordReset';
+      if (spec.status && same(name, spec.status.attribute)) return 'status';
+      if (same(name, spec.lock)) return 'lock';
+      return undefined;
+    };
+
+    const set = (name: string, raw: unknown): void => {
+      const kind = classify(name);
+      if (!kind) refuse(name);
+      const values = valuesOf(raw);
+      // Only the lock is cleared by writing no value (an unlock); clearing a
+      // password or a required state is refused.
+      if (values.length === 0 && kind !== 'lock') refuse(`clear ${name}`);
+      if (kind === 'status')
+        for (const value of values)
+          if (!spec.status!.values.some(allowed => sameValue(value, allowed)))
+            refuse(`set the state to ${value}`);
+    };
+
+    for (const part of [changes.replace, changes.add])
+      if (part)
+        for (const [name, value] of Object.entries(part)) set(name, value);
+
+    // A delete removes an attribute: only the lock (an unlock) is a helpdesk
+    // operation; deleting a password or a state is not.
+    const deletes = Array.isArray(changes.delete)
+      ? changes.delete
+      : Object.keys(changes.delete ?? {});
+    for (const name of deletes)
+      if (classify(name) !== 'lock') refuse(`delete ${name}`);
   }
 
   /**
@@ -1004,6 +1183,12 @@ export default class AuthzLinid1 extends AuthzBase {
   /**
    * Refresh user permissions from LDAP.
    *
+   * The local-admin attribute grants read, write and delete on an
+   * organization; the helpdesk and reader attributes, when configured, grant
+   * read only — the helpdesk's narrow write is vetted per request by
+   * {@link judgeRestrictedWrite}. A branch named by several attributes keeps
+   * the union of their permissions and the strongest of their roles.
+   *
    * @param userDn the administrator's DN
    * @returns the branches this lookup read, whether or not it was cached
    */
@@ -1012,35 +1197,68 @@ export default class AuthzLinid1 extends AuthzBase {
   ): Promise<Map<string, BranchPermissions>> {
     const generation = this.permissionsGeneration;
     const branches = new Map<string, BranchPermissions>();
+    const roles = new Map<string, BranchRole>();
+    const orgBase =
+      this.config.ldap_top_organization || this.config.ldap_base || '';
+    const escaped = escapeLdapFilter(userDn);
 
-    try {
-      // Search for all organizations where this user is in local admin attribute
-      const filter = `(${this.adminAttr}=${escapeLdapFilter(userDn)})`;
-      const orgBase =
-        this.config.ldap_top_organization || this.config.ldap_base || '';
-
-      // As the server: the caller's rights, read before any judgement
-      const result = (await this.server.ldap.system.search(
-        {
-          paged: false,
-          filter,
-          attributes: ['dn'],
-          scope: 'sub',
-        },
-        orgBase
-      )) as SearchResult;
-
-      if (result.searchEntries) {
-        for (const entry of result.searchEntries) {
+    const grant = async (
+      attr: string,
+      permissions: BranchPermissions,
+      role: BranchRole
+    ): Promise<void> => {
+      if (!attr) return;
+      try {
+        // As the server: the caller's rights, read before any judgement
+        const result = (await this.server.ldap.system.search(
+          {
+            paged: false,
+            filter: `(${attr}=${escaped})`,
+            attributes: ['dn'],
+            scope: 'sub',
+          },
+          orgBase
+        )) as SearchResult;
+        for (const entry of result.searchEntries ?? []) {
           const dn = typeof entry.dn === 'string' ? entry.dn : String(entry.dn);
-          // Grant full permissions (read, write, delete) for managed branches
-          branches.set(dn, { read: true, write: true, delete: true });
+          const held = branches.get(dn);
+          branches.set(
+            dn,
+            held
+              ? {
+                  read: held.read || permissions.read,
+                  write: held.write || permissions.write,
+                  delete: held.delete || permissions.delete,
+                }
+              : { ...permissions }
+          );
+          const previous = roles.get(dn);
+          if (!previous || ROLE_RANK[role] > ROLE_RANK[previous])
+            roles.set(dn, role);
         }
+      } catch (err) {
+        this.logger.error(
+          // eslint-disable-next-line @typescript-eslint/restrict-template-expressions
+          `Failed to refresh ${attr} permissions for user ${userDn}: ${err}`
+        );
       }
-    } catch (err) {
-      this.logger.error(
-        // eslint-disable-next-line @typescript-eslint/restrict-template-expressions
-        `Failed to refresh permissions for user ${userDn}: ${err}`
+    };
+
+    if (orgBase) {
+      await grant(
+        this.adminAttr,
+        { read: true, write: true, delete: true },
+        'admin'
+      );
+      await grant(
+        this.helpdeskAttr,
+        { read: true, write: false, delete: false },
+        'helpdesk'
+      );
+      await grant(
+        this.readerAttr,
+        { read: true, write: false, delete: false },
+        'reader'
       );
     }
 
@@ -1049,6 +1267,7 @@ export default class AuthzLinid1 extends AuthzBase {
     if (generation === this.permissionsGeneration)
       this.permissionsCache.set(userDn, {
         branches,
+        roles,
         timestamp: Date.now(),
       });
     return branches;
