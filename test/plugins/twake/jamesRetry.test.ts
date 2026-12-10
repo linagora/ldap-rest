@@ -276,10 +276,13 @@ describe('James Plugin - replication lag', () => {
     dm.config.james_retry_delay = 300;
     james = Object.assign(new James(dm), { logger: james.logger });
     const order: string[] = [];
+    let slowSent!: () => void;
+    const slowHasSlot = new Promise<void>(resolve => (slowSent = resolve));
     nock(url)
       .put('/quota/users/slow@test.org/size')
       .reply(() => {
         order.push('slow:404');
+        slowSent();
         return [404, ''];
       })
       .put('/quota/users/slow@test.org/size')
@@ -294,8 +297,10 @@ describe('James Plugin - replication lag', () => {
       });
 
     const slow = james.hooks.onLdapQuotaChange!(dn, 'slow@test.org', 0, 1);
-    // Queued behind the first attempt of the slow one
-    await new Promise(resolve => setTimeout(resolve, 50));
+    // Queued behind the first attempt of the slow one. Waiting for that
+    // attempt, not for a delay: each call reads the entry in LDAP before it
+    // takes a slot, and on a loaded runner that read may outlast any delay
+    await slowHasSlot;
     const other = james.hooks.onLdapQuotaChange!(dn, 'other@test.org', 0, 1);
     await Promise.all([slow, other]);
 
