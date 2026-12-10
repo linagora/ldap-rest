@@ -940,6 +940,7 @@ export default class TwakeInstances extends DmPlugin {
       );
     }
     const matrix = matrixId(account.email);
+    const sentAt = new Date().toISOString();
     await this.announce(
       this.settings.twake_instance_auth_exchange,
       this.settings.twake_instance_user_created_key,
@@ -956,12 +957,13 @@ export default class TwakeInstances extends DmPlugin {
             }
           : {}),
         ...(account.phone ? { mobile: account.phone } : {}),
+        timestamp: sentAt,
       }
     );
     await this.marking.run(true, () =>
       this.server.ldap.modify(
         dn,
-        { replace: { [this.sentAttribute]: new Date().toISOString() } },
+        { replace: { [this.sentAttribute]: sentAt } },
         req,
         options
       )

@@ -46,8 +46,9 @@ gets no instance.
   `--twake-instance-timeout` bounds each call, so a lookup, a creation and,
   with cozy-stack, the onboarding can hold an add up to three times as long.
 - Once the instance exists, its address is written if the provider gave another,
-  `user.created` is published on the auth exchange, without a password hash, and
-  the entry is marked with the date. The event is sent at least once: a failure
+  `user.created` is published on the auth exchange, without a password hash and
+  with the time it is sent as `timestamp`, and the entry is marked with that
+  time. The event is sent at least once: a failure
   between the publication and the mark sends it again on the next attempt, and
   two replicas handling the same account at once may both send it. Within one
   replica, the work on one account is done one step at a time.

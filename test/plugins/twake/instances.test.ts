@@ -31,6 +31,8 @@ class StubRabbitMq {
   name = 'rabbitmq';
   up = true;
   published: { key: string; message: Record<string, unknown> }[] = [];
+  // Kept apart so deep-equal on published messages ignores the send time
+  timestamps: unknown[] = [];
   handler?: (message: unknown) => Promise<void>;
   async getRawClient(): Promise<unknown> {
     return this.up ? {} : null;
@@ -48,7 +50,9 @@ class StubRabbitMq {
     key: string,
     message: Record<string, unknown>
   ): Promise<void> {
-    this.published.push({ key, message });
+    const { timestamp, ...rest } = message;
+    if (timestamp !== undefined) this.timestamps.push(timestamp);
+    this.published.push({ key, message: rest });
   }
 }
 
@@ -172,6 +176,7 @@ describe('Twake instances plugin', function () {
 
     beforeEach(() => {
       rabbit.published = [];
+      rabbit.timestamps = [];
       rabbit.up = true;
     });
 
@@ -995,6 +1000,7 @@ describe('Twake instances plugin', function () {
       const entry = await read(dm, dnOf('in-alice'));
       expect(entry).to.have.property('description', 'in-alice.example.org');
       expect(Date.parse(entry?.businessCategory as string)).to.be.a('number');
+      expect(rabbit.timestamps).to.deep.equal([entry?.businessCategory]);
       expect(rabbit.published).to.deep.equal([
         {
           key: 'user.created',
