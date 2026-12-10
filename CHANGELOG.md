@@ -49,6 +49,9 @@
   default). `GET /api/v1/config` reports the trash and watched bases, so a
   console can tell which deletes can be undone. See [trash](docs/usage/plugins/ldap/trash.md#listing-restoring-and-purging)
   (#865).
+- `twake/instances`: `user.created` carries `timestamp`, the time it is sent
+  and marked, so a consumer can tell a redelivered one from a newer account
+  (#892).
 
 ### Changed
 
