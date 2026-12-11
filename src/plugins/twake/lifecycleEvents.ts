@@ -79,6 +79,8 @@ interface Rule {
 }
 
 interface EventContext {
+  /** The entry's DN as written */
+  entryDn: string;
   after: AttributesList;
   before: AttributesList;
   dn: Record<string, string>;
@@ -221,16 +223,18 @@ function dnKey(dn: string): string {
   }
 }
 
+/** The attribute a source reads, in any of its forms. */
+const ATTRIBUTE_SOURCE =
+  /^\$(?:previous\.|changed\.)?([A-Za-z][A-Za-z0-9-]*)(?:\|domain)?$/;
+
 /** Every entry attribute the rules read outside member lists. */
 function ruleAttributes(rules: Rule[]): string[] {
-  const attribute =
-    /^\$(?:previous\.|changed\.)?([A-Za-z][A-Za-z0-9-]*)(?:\|domain)?$/;
   return rules
     .flatMap(rule => Object.values(rule.targets).flat())
     .flatMap(t => [...Object.values(t.payload), ...Object.keys(t.when)])
     .flatMap(s =>
       typeof s === 'string' && !COMPUTED.has(s)
-        ? attribute.exec(s)?.[1] || []
+        ? ATTRIBUTE_SOURCE.exec(s)?.[1] || []
         : []
     );
 }
@@ -309,8 +313,10 @@ export default class TwakeLifecycleEvents extends DmPlugin {
     this.rules = parseRules(settings.twake_lifecycle_rules);
     // An operational attribute such as pwdAccountLockedTime or entryUUID is
     // in neither side of onLdapEntryChange unless asked for by name.
+    // The deletion date too: `$deletedAt` reads it without a rule naming it.
     this.followedOperationalAttributes = [
       this.attrs.lock,
+      ...(this.attrs.deletedAt ? [this.attrs.deletedAt] : []),
       ...ruleAttributes(this.rules),
     ];
     if (this.rules.length === 0)
@@ -380,6 +386,7 @@ export default class TwakeLifecycleEvents extends DmPlugin {
     // The date the tombstone holds, never the replay's: see
     // docs/architecture/adr/0007-trash-and-tombstone.md
     await this.publish(found.rule, 'deleted', {
+      entryDn: dn,
       before: entry,
       after: entry,
       dn: found.groups,
@@ -424,13 +431,15 @@ export default class TwakeLifecycleEvents extends DmPlugin {
     if (!found || (before && isTombstone(before, this.attrs))) return;
     const { rule } = found;
     const ctx: EventContext = {
+      entryDn: dn,
       before: before || {},
       after: after || before || {},
       dn: found.groups,
       change,
     };
-    // Dated when seen, whatever date the entry held: on a live entry that
-    // attribute is any caller's to write, not a record of this removal.
+    // Dated when the removal is observed, just after the write, whatever date
+    // the entry held: on a live entry that attribute is any caller's to
+    // write, not a record of this removal.
     if (!after)
       return this.publish(rule, 'deleted', { ...ctx, deletedAt: seen });
     // The date written with the tombstone, which a replay reads back
@@ -586,9 +595,14 @@ export default class TwakeLifecycleEvents extends DmPlugin {
     );
   }
 
-  /** Whether a payload source carries the time of the deletion. */
+  /**
+   * Whether a payload source reads the time of the deletion: `$deletedAt`,
+   * or the deletion-date attribute in any form a source names it.
+   */
   private carriesDeletion(source: string): boolean {
-    return source === DELETED_AT || this.isDeletedAt(source.slice(1));
+    if (source === DELETED_AT) return true;
+    const attr = ATTRIBUTE_SOURCE.exec(source)?.[1];
+    return attr !== undefined && this.isDeletedAt(attr);
   }
 
   private async publish(
@@ -620,6 +634,7 @@ export default class TwakeLifecycleEvents extends DmPlugin {
         this.logger.error({
           plugin: this.name,
           event,
+          dn: ctx.entryDn,
           exchange: target.exchange,
           routingKey: target.routingKey,
           result: 'undated',

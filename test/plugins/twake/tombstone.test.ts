@@ -913,3 +913,130 @@ describe('Twake tombstone plugin', function () {
     });
   });
 });
+
+describe('Twake tombstone with a GeneralizedTime deletion date', function () {
+  let dm: DM;
+  let raw: DM;
+  let rabbit: StubRabbitMq;
+  let handled: Promise<unknown>[] = [];
+  const dn = `uid=tsg-alice,${USERS}`;
+
+  before(async () => {
+    dm = new DM();
+    Object.assign(dm.config, {
+      twake_lifecycle_lock_attribute: 'pwdAccountLockedTime',
+      twake_lifecycle_lock_value: '000001010000Z',
+      twake_lifecycle_deleted_attribute: 'employeeNumber',
+      twake_lifecycle_deleted_value: 'deleted',
+      twake_lifecycle_deleted_at_attribute: 'twakeDeletionDate',
+      twake_lifecycle_deleted_at_format: 'generalizedTime',
+      twake_lifecycle_reason_attribute: '',
+      twake_lifecycle_rules: JSON.stringify([
+        {
+          dn: `^uid=(?<id>tsg-[^,]+),${USERS}$`,
+          exchange: 'accounts',
+          payload: { id: '$dn.id', deletedAt: '$deletedAt' },
+          events: { deleted: 'deleted' },
+        },
+      ]),
+      twake_tombstone_dn: [`^uid=tsg-[^,]+,${USERS}$`],
+      rabbitmq_url: 'amqp://stub',
+    });
+    await dm.ready;
+    raw = new DM();
+    await raw.ready;
+    rabbit = new StubRabbitMq();
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    dm.loadedPlugins['rabbitmq'] = rabbit as any;
+    await dm.registerPlugin('core/ldap/onChange', new OnLdapChange(dm));
+    const events = new TwakeLifecycleEvents(dm);
+    for (const name of ['onLdapEntryChange', 'twakedeletionreplay'] as const) {
+      const hook = events.hooks[name] as (...a: unknown[]) => unknown;
+      (events.hooks as Record<string, unknown>)[name] = (
+        ...args: unknown[]
+      ): Promise<unknown> => {
+        const done = Promise.resolve(hook(...args));
+        handled.push(done);
+        return done;
+      };
+    }
+    await dm.registerPlugin('core/twake/lifecycleEvents', events);
+    const tombstone = new TwakeTombstone(dm);
+    await dm.registerPlugin('core/twake/tombstone', tombstone);
+    tombstone.afterLoad();
+  });
+
+  beforeEach(async () => {
+    await raw.ldap.delete(dn).catch(() => undefined);
+    await raw.ldap.add(dn, {
+      objectClass: ['top', 'twakeAccount'],
+      uid: 'tsg-alice',
+      mail: 'tsg-alice@example.org',
+    });
+    rabbit.published = [];
+    handled = [];
+  });
+
+  after(async () => {
+    await raw.ldap.delete(dn).catch(() => undefined);
+  });
+
+  /** Wait for `n` deleted events, and for every handler to be done. */
+  async function published(n: number): Promise<void> {
+    await waitFor(() => rabbit.published.length >= n, {
+      what: `${n} deleted event(s)`,
+    });
+    await Promise.all(handled);
+  }
+
+  it('writes the date to the millisecond, and replays it unchanged', async () => {
+    await dm.ldap.delete(dn);
+    await published(1);
+    const res = (await raw.ldap.search(
+      { scope: 'base', paged: false, attributes: ['twakeDeletionDate'] },
+      dn
+    )) as SearchResult;
+    const stored = res.searchEntries[0]?.twakeDeletionDate as string;
+    expect(stored).to.match(/^\d{14}\.\d{3}Z$/);
+    const iso = `${stored.slice(0, 4)}-${stored.slice(4, 6)}-${stored.slice(
+      6,
+      8
+    )}T${stored.slice(8, 10)}:${stored.slice(10, 12)}:${stored.slice(12)}`;
+    expect(rabbit.published[0].message).to.deep.equal({
+      id: 'tsg-alice',
+      deletedAt: iso,
+    });
+    await dm.ldap.delete(dn);
+    await published(2);
+    expect(rabbit.published[1].message).to.deep.equal(
+      rabbit.published[0].message
+    );
+  });
+
+  it('reads the deletion date by name, as it would an operational one', async () => {
+    const asked: unknown[] = [];
+    const { search } = dm.ldap.system;
+    dm.ldap.system.search = ((
+      opts: { attributes?: string[] },
+      ...rest: unknown[]
+    ) => {
+      asked.push(opts.attributes);
+      return (search as (...a: unknown[]) => unknown).call(
+        dm.ldap.system,
+        opts,
+        ...rest
+      );
+    }) as typeof search;
+    try {
+      await dm.ldap.delete(dn);
+    } finally {
+      dm.ldap.system.search = search;
+    }
+    await published(1);
+    expect(asked).to.deep.include([
+      '*',
+      'pwdAccountLockedTime',
+      'twakeDeletionDate',
+    ]);
+  });
+});

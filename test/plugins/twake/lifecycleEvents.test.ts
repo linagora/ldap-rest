@@ -218,6 +218,17 @@ describe('Twake lifecycle events plugin', function () {
     return rabbit.published.map(p => p.routingKey);
   }
 
+  /** A plugin of the same server reading other rules, not registered. */
+  function withRules(rules: unknown[]): TwakeLifecycleEvents {
+    const saved = dm.config.twake_lifecycle_rules;
+    dm.config.twake_lifecycle_rules = JSON.stringify(rules);
+    try {
+      return new TwakeLifecycleEvents(dm);
+    } finally {
+      dm.config.twake_lifecycle_rules = saved;
+    }
+  }
+
   before(async () => {
     dm = new DM();
     dm.config.twake_lifecycle_role_attribute = 'title';
@@ -319,6 +330,18 @@ describe('Twake lifecycle events plugin', function () {
     expect(
       plugin.followedOperationalAttributes?.map(a => a.toLowerCase())
     ).not.to.include('deletedat');
+  });
+
+  it('asks for the deletion date by name when only $deletedAt reads it', () => {
+    const dated = withRules([
+      {
+        dn: '.',
+        exchange: 'x',
+        events: { deleted: { routingKey: 'k', payload: { at: '$deletedAt' } } },
+      },
+    ]);
+    // An operational attribute is in neither side of a change unless named
+    expect(dated.followedOperationalAttributes).to.include('roomNumber');
   });
 
   it('reads the operational attributes a rule references', async () => {
@@ -593,10 +616,46 @@ describe('Twake lifecycle events plugin', function () {
       });
       // The target carrying no date is still replayed
       expect(keys()).to.deep.equal(['account.deleted.notify']);
-      expect(logged.map(l => [l.level, l.entry.result])).to.deep.include([
-        'error',
-        'undated',
+      expect(
+        logged.map(l => [l.level, l.entry.result, l.entry.dn])
+      ).to.deep.include(['error', 'undated', dnOf('lc-alice')]);
+    });
+
+    it('does not replay undated a target naming the date in any form', async () => {
+      const forms = [
+        '$previous.roomNumber',
+        '$changed.roomNumber',
+        '$roomNumber|domain',
+        '$ROOMNUMBER',
+      ];
+      const forming = withRules([
+        {
+          dn: `^uid=(?<id>lc-[^,]+),${BASE}$`,
+          exchange: 'accounts',
+          events: {
+            deleted: [
+              ...forms.map(source => ({
+                routingKey: source,
+                payload: { id: '$dn.id', at: source },
+              })),
+              { routingKey: 'undated', payload: { id: '$dn.id' } },
+            ],
+          },
+        },
       ]);
+      const logged = await logsOf(async () => {
+        await forming.hooks.twakedeletionreplay!(
+          dnOf('lc-alice'),
+          { employeeType: 'deleted', mail: 'lc-alice@example.org' },
+          {}
+        );
+      });
+      expect(keys()).to.deep.equal(['undated']);
+      expect(
+        logged
+          .filter(l => l.entry.result === 'undated')
+          .map(l => l.entry.routingKey)
+      ).to.deep.equal(forms);
     });
 
     it('publishes deleted and not disabled when the lock follows in a second write', async () => {
@@ -659,7 +718,7 @@ describe('Twake lifecycle events plugin', function () {
       expect(rabbit.published).to.deep.equal([]);
     });
 
-    it('publishes deleted when a live entry is removed, dated by the removal', async () => {
+    it('publishes deleted when a live entry is removed, dated when the removal is observed', async () => {
       // A date a live entry holds is no record of its removal
       await dm.ldap.modify(dnOf('lc-alice'), {
         replace: { roomNumber: '2020-01-01T00:00:00.000Z' },

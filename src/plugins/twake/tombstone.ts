@@ -489,8 +489,15 @@ export default class TwakeTombstone extends DmPlugin {
   private async read(dn: string): Promise<AttributesList | undefined> {
     try {
       // As the server: the tombstone of a judged delete is the server's bookkeeping
+      // Named, so an operational lock or deletion date is read too
       const res = (await this.server.ldap.system.search(
-        { paged: false, scope: 'base', attributes: ['*', this.attrs.lock] },
+        {
+          paged: false,
+          scope: 'base',
+          attributes: ['*', this.attrs.lock, this.attrs.deletedAt].filter(
+            Boolean
+          ),
+        },
         dn
       )) as SearchResult;
       return res.searchEntries[0];
