@@ -315,16 +315,33 @@ POST /api/v1/ldap/organizations/:dn/move
   `core/ldap/departmentSync` loaded, the path of the organization and of every
   sub-organization is recomputed, then the linked entities take the new link
   and path; without it, those paths keep naming the former parent
-- With `core/ldap/departmentSync` and `core/ldap/enterpriseRules` loaded, every
-  other reference to the moved organization or to an entry below it takes the
-  new DN: a group's delegation (`twakeGroupAdminOrgLink`,
-  `--authz-group-admin-attribute`), any pointer a loaded schema declares, the
-  member and owner lists. Without `enterpriseRules`, those keep naming the
-  former DN. These writes are made with the server's rights, whoever moved the
-  organization; the response does not wait for them
 - Cannot move an organization into itself or its own descendants (circular reference prevention)
 - Cannot move to the same parent (no-op)
 - Target must be a valid organizational unit
+
+**References to the moved organization:**
+
+With `core/ldap/departmentSync` and `core/ldap/enterpriseRules` loaded, every
+other reference to the moved organization or to an entry below it takes the new
+DN: a group's delegation (`twakeGroupAdminOrgLink`,
+`--authz-group-admin-attribute`), every pointer a loaded schema declares whose
+`branch` admits the entry, and the member and owner lists, whatever their
+`referentialIntegrity`. Without `enterpriseRules`, they keep naming the former
+DN.
+
+- The writes are made with the server's rights, whoever moved the
+  organization, and attributed to them. The response does not wait for them.
+- Each entry of the moved subtree costs one search per attribute that could
+  name it: a handful for a tree of organizations, many more when accounts or
+  groups live under the organizations. An equality index on each of these
+  attributes keeps the searches cheap.
+- No route renames an organization in place; one renamed by code using the
+  server (`ldap.rename`) is followed the same way. A change made in the
+  directory without LDAP-Rest is not.
+- Organizations served by a `core/ldap/flatGeneric` instance are not
+  supported: such an instance serves one level only, and its `rename` rewrites
+  the references itself, so it may update a link before the path is
+  recomputed, leaving the entry with its former path.
 
 **Authorization:**
 

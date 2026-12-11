@@ -185,11 +185,9 @@ pointer's `branch` tells the plugin which deletions concern it:
   `remove`: give them an equality index.
 - `ignore`, the default, leaves the reference dangling.
 
-Whatever `referentialIntegrity` says, a renamed entry is followed: the flat
-`rename` route points every reference found this way at the new DN, and so
-does [departmentSync](../../configuration.md#coreldapdepartmentsync) for an
-organization moved or renamed, for the organization and every entry below
-it.
+Whatever `referentialIntegrity` says, the flat `rename` route and an
+organization's move ([details](organizations.md#move-organization)) point
+every reference found this way at the new DN.
 
 `deleteGuard: "nonEmpty"` refuses to delete a group that still has members.
 The placeholder member some directories keep to satisfy `groupOfNames`

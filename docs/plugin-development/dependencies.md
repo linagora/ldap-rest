@@ -170,7 +170,8 @@ the registration rules.
   - `ldaprenamedone` - After organization rename/move, updates all resources
 - **Consumes Hooks**: None
 - **Notes**: Synchronizes department links when organizations are renamed;
-  with `ldapEnterpriseRules`, also every other reference to the moved subtree
+  with `ldapEnterpriseRules`, also the other references, see
+  [Move Organization](../usage/plugins/ldap/organizations.md#move-organization)
 
 #### `externalUsersInGroups` (core/ldap/externalUsersInGroups)
 
