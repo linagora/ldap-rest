@@ -950,11 +950,21 @@ export default class LdapOrganizations extends DmPlugin {
 
   async isEmptyOrganization(dn: string): Promise<void> {
     // As the server: an organization still holding entries is not empty, whoever may read them
-    const res = await this.server.ldap.system.search({
+    const res = (await this.server.ldap.system.search({
       paged: false,
       filter: `(${this.settings.ldap_organization_link_attribute}=${escapeLdapFilter(dn)})`,
-    });
-    if ((res as SearchResult).searchEntries.length > 0)
+      attributes: ['dn'],
+    })) as SearchResult;
+    // A trashed entry keeps its link, but the console lists and trees leave
+    // the trash out: the organization looks empty and a refusal naming nothing
+    // visible would hold for the whole retention. The entry is not lost: a
+    // restore accepts `{organization}` to attach it elsewhere (and refuses an
+    // organization that does not exist) when its original one is gone.
+    const trashBase = this.config.trash_base;
+    const live = res.searchEntries.filter(
+      e => !trashBase || !isDnInBranch(e.dn, trashBase)
+    );
+    if (live.length > 0)
       throw new ConflictError(`Organization ${dn} is not empty`);
   }
 
