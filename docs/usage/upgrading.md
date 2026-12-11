@@ -12,20 +12,15 @@ decision or a configuration change appear here; see the
 `core/bcl` that upgraded from a release before 2.9.0 to 2.9.0-2.9.2 while
 logout marks were held.
 
-A `sub` mark written before 2.9.0 holds the value `1` instead of the logout
-time. Those releases refused every session of that person, a fresh login
-included, until the mark expired (`--bcl-retention`, a week by default): the
-browser looped between the application and the provider
-(`ERR_TOO_MANY_REDIRECTS`). This release reads such a mark as a logout at the
-later of its deadline minus `--bcl-retention` and the server's start (an
-estimate in the future, from a retention lowered since, is ignored), so older
-sessions stay ended and a new login goes through. Nothing to do; marks removed
-by hand are fine too. A refusal by a mark is now logged at `info` (kind and
-issuer, and whether the mark is legacy).
-
-With the LDAP storage backend, a record's `description` reads
-`<deadline> bcl:<iss>|sub|<sub>` then, on the next line, its value; a legacy
-mark has the value `1`.
+Those releases refused every session of a person whose logout mark was
+written by a release before 2.9.0, a fresh login included, until the mark
+expired (a week by default): the browser looped between the application and
+the provider (`ERR_TOO_MANY_REDIRECTS`). Now older sessions stay ended and a
+new login goes through. Until those legacy marks expire, at most
+`--bcl-retention` after the upgrade, a restart may make these people log in
+again, silently when their provider session is alive. Nothing to do. See
+[back-channel logout](plugins/auth/back-channel-logout.md) for how a legacy
+mark is dated and how to find it in LDAP to remove it by hand.
 
 ### Audit history
 

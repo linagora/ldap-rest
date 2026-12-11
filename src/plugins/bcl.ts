@@ -202,16 +202,13 @@ export default class Bcl extends DmPlugin {
         // read as a logout at an estimated time, and weighed like a dated
         // mark: only the sessions that predate it are ended.
         //
-        // The estimate errs late, which refuses more old sessions and never
-        // lets an older one through: the later of the mark's deadline minus
-        // the retention, and the start of this process. A pre-2.9.0 mark was
-        // written by a pre-2.9.0 server, so before this process started
-        // (single instance), while `deadline - retention` covers a mark an
-        // old instance writes during a rolling upgrade, as long as the
-        // retention was not changed. Taking the later of the two never lets
-        // an older session through. An estimate in the future, which a
-        // retention lowered since the write produces, is ignored: a logout
-        // cannot have happened later than now, and keeping it would refuse
+        // The estimate errs late, so it never lets an older session through:
+        // the later of the mark's deadline minus the retention (a mark an
+        // old instance wrote during a rolling upgrade) and this process's
+        // start (a pre-2.9.0 mark predates it). A restart therefore re-dates
+        // the logout, for at most `--bcl-retention` after the upgrade, as
+        // '1' marks are only written by older releases. An estimate in the
+        // future (a retention lowered since) is ignored: it would refuse
         // every fresh login until then.
         const legacy = mark === '1';
         const nowSeconds = Math.floor(Date.now() / 1000);

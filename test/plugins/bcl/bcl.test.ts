@@ -260,22 +260,37 @@ describe('Back-Channel Logout, over the shared store', function () {
       );
 
     it('ends the sessions that predate it, and lets a fresh login through', async () => {
-      // Written 10 minutes ago by an instance of the previous release,
-      // during a rolling upgrade: the estimate is that write time or this
-      // process's start, whichever is later.
-      await writtenAgo('rolling', 600);
+      await writtenAgo('predate', 600);
       expect(
-        await alive({ iss: ISS, sub: 'rolling', iat: now() - 7200 }),
+        await alive({ iss: ISS, sub: 'predate', iat: now() - 7200 }),
         'a session issued two hours ago'
       ).to.equal(false);
       expect(
-        await alive({ iss: ISS, sub: 'rolling', iat: now() - 1200 }),
-        'a session issued twenty minutes ago'
-      ).to.equal(false);
-      expect(
-        await alive({ iss: ISS, sub: 'rolling', iat: now() }),
+        await alive({ iss: ISS, sub: 'predate', iat: now() }),
         'a login made now is no session the logout ended'
       ).to.equal(true);
+    });
+
+    it('dates the logout at the write time when it is later than this process start', async () => {
+      // A rolling upgrade: an old instance wrote the mark after this process
+      // started. Start the process two hours back so the estimate (written
+      // 10 minutes ago) is the later, which only the estimate can refuse.
+      const probe = bcl as unknown as { processStart: number };
+      const saved = probe.processStart;
+      probe.processStart = now() - 7200;
+      try {
+        await writtenAgo('rolling', 600);
+        expect(
+          await alive({ iss: ISS, sub: 'rolling', iat: now() - 1200 }),
+          'issued after the process start, before the estimate'
+        ).to.equal(false);
+        expect(
+          await alive({ iss: ISS, sub: 'rolling', iat: now() }),
+          'issued after the estimate'
+        ).to.equal(true);
+      } finally {
+        probe.processStart = saved;
+      }
     });
 
     it('ends a session that carries no issued-at', async () => {

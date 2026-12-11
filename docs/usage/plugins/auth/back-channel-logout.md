@@ -111,7 +111,15 @@ A `sub` mark a release before 2.9.0 wrote holds the constant `1` instead of a
 time. It is read as a logout at the later of its deadline minus
 `--bcl-retention` and the server's start (an estimate in the future, from a
 retention lowered since, is ignored), so the sessions that predate it are
-ended and a login made since goes through.
+ended and a login made since goes through. As the server's start is part of
+that date, a restart re-dates the logout, so those people may have to log in
+again (silently when their provider session is alive) until the legacy marks
+expire, at most `--bcl-retention` after the upgrade: only older releases write
+them.
+
+With the LDAP storage backend, a record's `description` reads
+`<deadline> bcl:<iss>|sub|<sub>` then, on the next line, its value; a legacy
+mark has the value `1`, and can be removed by hand.
 
 Two consequences follow from weighing the issued-at:
 
