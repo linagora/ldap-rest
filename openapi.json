@@ -3728,7 +3728,7 @@
             }
           },
           "409": {
-            "description": "Identifier or mail retaken",
+            "description": "Identifier or mail retaken, or the original organization is gone and no organization was given",
             "content": {
               "application/json": {
                 "schema": {
@@ -3803,7 +3803,7 @@
                 "type": "object",
                 "properties": {
                   "organization": {
-                    "description": "The organization to attach the restored entry to when its original one is gone (its DN). Defaults to the original one.",
+                    "description": "The organization to attach the restored entry to (its DN). Defaults to the original one; required when that one is gone.",
                     "type": "string"
                   }
                 }

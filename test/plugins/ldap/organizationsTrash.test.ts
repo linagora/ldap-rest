@@ -1,11 +1,17 @@
 import { expect } from 'chai';
+import supertest from 'supertest';
 
 import { DM } from '../../../src/bin';
 import LdapEnterpriseRules from '../../../src/plugins/ldap/enterpriseRules';
 import LdapFlatGeneric from '../../../src/plugins/ldap/flatGeneric';
 import LdapOrganizations from '../../../src/plugins/ldap/organizations';
 import TrashPlugin from '../../../src/plugins/ldap/trash';
-import { trashDnFor, trashContainerOf } from '../../../src/lib/trashSlot';
+import TrashApi from '../../../src/plugins/ldap/trashApi';
+import {
+  trashDnFor,
+  trashContainerOf,
+  trashSlotId,
+} from '../../../src/lib/trashSlot';
 import {
   skipIfMissingEnvVars,
   LDAP_ENV_VARS_WITH_ORG,
@@ -22,6 +28,7 @@ describe('LDAP Organizations Plugin - trashed entries', function () {
   const stamp = Date.now();
   const orgDn = `ou=trashorg${stamp},${process.env.DM_LDAP_TOP_ORGANIZATION}`;
   const childDn = `ou=trashchild${stamp},${orgDn}`;
+  const otherOrgDn = `ou=trashother${stamp},${process.env.DM_LDAP_TOP_ORGANIZATION}`;
   const trashBase =
     process.env.DM_TRASH_BASE || `ou=trash,${process.env.DM_LDAP_BASE}`;
 
@@ -52,6 +59,7 @@ describe('LDAP Organizations Plugin - trashed entries', function () {
     plugin = new LdapOrganizations(server);
     await server.registerPlugin('ldapOrganizations', plugin);
     await server.registerPlugin('trash', new TrashPlugin(server));
+    await server.registerPlugin('trashApi', new TrashApi(server));
     linkAttr = server.config.ldap_organization_link_attribute as string;
   });
 
@@ -84,6 +92,7 @@ describe('LDAP Organizations Plugin - trashed entries', function () {
     }
     await server.ldap.system.delete(childDn).catch(() => undefined);
     await server.ldap.system.delete(orgDn).catch(() => undefined);
+    await server.ldap.system.delete(otherOrgDn).catch(() => undefined);
     // Left by a failed run only: an organization is not trashed
     const trashedOrg = trashDnFor(orgDn, trashBase);
     await server.ldap.system.delete(trashedOrg).catch(() => undefined);
@@ -119,6 +128,36 @@ describe('LDAP Organizations Plugin - trashed entries', function () {
       )
       .catch(e => (notTrashed = e));
     expect(String(notTrashed)).to.match(/NoSuchObject/);
+  });
+
+  it('restores the account of a deleted organization into another one only', async function () {
+    this.timeout(15000);
+    const dn = await addUser(`trashgone${stamp}`);
+    await server.ldap.delete(dn);
+    await server.ldap.delete(orgDn);
+    const request = supertest(server.app);
+    const id = trashSlotId(trashDnFor(dn, trashBase), trashBase)!;
+
+    // Back with its stored link, it would hang from nothing
+    const refused = await request.post(`/api/v1/trash/${id}/restore`);
+    expect(refused.status).to.equal(409);
+    expect(refused.body.error).to.match(/no longer exists/);
+
+    await server.ldap.add(otherOrgDn, {
+      objectClass: ['organizationalUnit', 'top'],
+      ou: `trashother${stamp}`,
+    });
+    const res = await request
+      .post(`/api/v1/trash/${id}/restore`)
+      .send({ organization: otherOrgDn });
+    expect(res.status).to.equal(200);
+    expect(res.body).to.have.property('restored', dn);
+    const back = (await server.ldap.system.search(
+      { paged: false, scope: 'base', attributes: [linkAttr] },
+      dn
+    )) as { searchEntries: Record<string, unknown>[] };
+    expect(back.searchEntries).to.have.length(1);
+    expect(back.searchEntries[0][linkAttr]).to.equal(otherOrgDn);
   });
 
   it('still refuses an organization holding a live account', async function () {

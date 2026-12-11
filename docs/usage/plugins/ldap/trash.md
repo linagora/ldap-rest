@@ -88,8 +88,9 @@ attaches them to another organization.
 refused with a 400. `GET /api/v1/trash`
 accepts `?organization=<dn>` to keep only entries deleted from one
 organization, and `?limit=<n>`. `POST …/restore` accepts
-`{ "organization": "<dn>" }` to attach the entry to another organization when
-its original one is gone.
+`{ "organization": "<dn>" }` to attach the entry to another organization. It
+is required when the organization the entry links is gone: without it, the
+restore is refused with `409`.
 
 **Scope.** An entry is listed, restored or purged only to a caller who could
 write it in the organization it was deleted from, judged by the authorization

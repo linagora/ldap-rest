@@ -10,6 +10,9 @@
   `{organization}` (#889).
 - `ldap/organizations`: deleting an organization that has sub-organizations or
   other child entries is refused with `409` instead of failing with `500`.
+- `ldap/trashApi`: restoring an entry whose organization was deleted is
+  refused with `409` until another organization is chosen, instead of bringing
+  the entry back attached to no organization.
 - `ldap/trash`: an organization is deleted, not moved to the trash, even under
   a watched base
   ([upgrade note](docs/usage/upgrading.md#organizations-are-no-longer-trashed)).

@@ -83,8 +83,8 @@ export const TrashRestoreBody = Type.Object(
     organization: Type.Optional(
       Type.String({
         description:
-          'The organization to attach the restored entry to when its ' +
-          'original one is gone (its DN). Defaults to the original one.',
+          'The organization to attach the restored entry to (its DN). ' +
+          'Defaults to the original one; required when that one is gone.',
       })
     ),
   },
@@ -206,7 +206,12 @@ export default class TrashApi extends DmPlugin {
         200: { schema: TrashRestored, description: 'Entry restored' },
         403: { schema: TrashError, description: 'Organization not allowed' },
         404: { schema: TrashError, description: 'No such trashed entry' },
-        409: { schema: TrashError, description: 'Identifier or mail retaken' },
+        409: {
+          schema: TrashError,
+          description:
+            'Identifier or mail retaken, or the original organization is ' +
+            'gone and no organization was given',
+        },
         503: {
           schema: TrashError,
           description: 'Uniqueness could not be verified',
@@ -453,6 +458,7 @@ export default class TrashApi extends DmPlugin {
         linkAttr,
         req
       );
+    else await this.assertOrganizationKept(originalDn, entry);
 
     // Held until the entry is back in place, so a concurrent restore or write
     // cannot take a value this one just found free (the move enforces none).
@@ -521,6 +527,23 @@ export default class TrashApi extends DmPlugin {
     if (!(await this.isOrganization(organization)))
       throw new BadRequestError(
         `${organization} is not an organization to restore into`
+      );
+  }
+
+  /**
+   * Refuse a restore with the stored link when that organization is gone:
+   * the entry would come back attached to nothing a console lists, out of
+   * every local administrator's reach. Called once the caller is known to
+   * manage the entry, so the answer reveals nothing to anyone else.
+   */
+  private async assertOrganizationKept(
+    originalDn: string,
+    entry: AttributesList
+  ): Promise<void> {
+    const linked = this.organizationOf(entry);
+    if (linked && !(await this.isOrganization(linked)))
+      throw new ConflictError(
+        `Cannot restore ${originalDn}: its organization ${linked} no longer exists, name the organization to restore it into`
       );
   }
 
