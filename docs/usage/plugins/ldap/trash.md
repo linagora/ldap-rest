@@ -66,11 +66,12 @@ restored and purged.
 
 An organization — an entry under `--ldap-top-organization` holding one of
 `--ldap-organization-class` — is deleted, not trashed, even under a watched
-base: its delete cannot be undone. The trash restores single entries, not an
-organization tree. With [`core/ldap/organizations`](organizations.md) loaded,
+base: its delete cannot be undone. The trash is meant to restore single entries,
+not an organization tree. With [`core/ldap/organizations`](organizations.md) loaded,
 the delete is refused while the organization still holds a live entry or a
 sub-organization; the entries waiting in the trash do not count, and a restore
-attaches them to another organization.
+attaches them to another organization. Without that plugin the directory
+itself refuses a non-leaf organization and the API answers `500`.
 
 ## Listing, restoring and purging
 

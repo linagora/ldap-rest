@@ -151,6 +151,7 @@ export const OrganizationSearchQuery = Type.Object({
 
 import {
   organizationOptions,
+  hasOrganizationClass,
   type OrganizationOptions,
 } from './ldap.options.js';
 
@@ -993,14 +994,7 @@ export default class LdapOrganizations extends DmPlugin {
    * @returns True if entry is an organisation, false otherwise
    */
   isOu(entry: AttributesList): boolean {
-    if (!entry.objectClass) return false;
-    // A single value is read back as a string, not a one-element array.
-    const entryClasses = ([] as unknown[])
-      .concat(entry.objectClass)
-      .map(c => String(c).toLowerCase());
-    return this.settings.ldap_organization_class
-      .filter(c => c.toLowerCase() !== 'top')
-      .some(c => entryClasses.includes(c.toLowerCase()));
+    return hasOrganizationClass(entry.objectClass, this.settings);
   }
 
   /**
@@ -1035,7 +1029,7 @@ export default class LdapOrganizations extends DmPlugin {
     }
     if (!entry || !top || !isDnInBranch(dn, top))
       throw new NotFoundError(`Organization ${dn} not found`);
-    if (!this.isOu(entry))
+    if (!hasOrganizationClass(entry.objectClass, this.settings))
       throw new BadRequestError(`${dn} is not an organizational unit`);
   }
 

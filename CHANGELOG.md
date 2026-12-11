@@ -17,9 +17,6 @@
 - `ldap/trashApi`: restoring an entry whose organization was deleted is
   refused with `409` until another organization is chosen, instead of bringing
   the entry back attached to no organization.
-- `ldap/trash`: an organization is deleted, not moved to the trash, even under
-  a watched base
-  ([upgrade note](docs/usage/upgrading.md#organizations-are-no-longer-trashed)).
 - `ldap/trash`: a delete another plugin refuses — a group with members, an
   organization or a mail domain still in use — is refused instead of being
   moved to the trash, whatever order the plugins load in. `twake/james` no
@@ -81,6 +78,9 @@
 
 ### Changed
 
+- `ldap/trash`: an organization is deleted, not moved to the trash, even under
+  a watched base
+  ([upgrade note](docs/usage/upgrading.md#organizations-are-no-longer-trashed)).
 - `core/ldap/trash`: a deleted entry is filed under a container named after
   its original parent, `<rdn>,ou=<digest>,<trash base>`, and keeps the last
   deletion of each DN. A delete no longer destroys a trashed entry of the same

@@ -51,7 +51,6 @@ import {
 import {
   entryKind,
   getRdn,
-  isDnInBranch,
   normalizeDn,
   organizationLink,
 } from '../../lib/utils.js';
@@ -59,7 +58,11 @@ import type Storage from '../storage.js';
 
 import type LdapEnterpriseRules from './enterpriseRules.js';
 import type TrashPlugin from './trash.js';
-import { trashOptionsOf } from './ldap.options.js';
+import {
+  isOrganizationEntry,
+  organizationOptionsOf,
+  trashOptionsOf,
+} from './ldap.options.js';
 
 export const TrashIdParams = Type.Object({
   id: Type.String({
@@ -562,23 +565,16 @@ export default class TrashApi extends DmPlugin {
    * post-move link write is not refused after the move already happened.
    */
   private async isOrganization(dn: string): Promise<boolean> {
-    const top = this.config.ldap_top_organization;
-    if (top && !isDnInBranch(dn, top)) return false;
-    const classes = (this.config.ldap_organization_class ?? [])
-      .filter(name => name.toLowerCase() !== 'top')
-      .map(name => name.toLowerCase());
     try {
       const result = (await this.server.ldap.system.search(
         { paged: false, scope: 'base', attributes: ['objectClass'] },
         dn
       )) as SearchResult;
-      const entry = result.searchEntries?.[0];
-      if (!entry) return false;
-      if (classes.length === 0) return true;
-      const held = ([] as unknown[])
-        .concat(entry.objectClass ?? [])
-        .map(name => String(name).toLowerCase());
-      return classes.some(name => held.includes(name));
+      return isOrganizationEntry(
+        dn,
+        result.searchEntries?.[0]?.objectClass,
+        organizationOptionsOf(this.config)
+      );
     } catch {
       return false;
     }

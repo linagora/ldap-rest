@@ -6,6 +6,7 @@ import { fileURLToPath } from 'url';
 
 import type { Config } from '../../config/args.js';
 import type { AttributesList } from '../../lib/ldapActions.js';
+import { isDnInBranch } from '../../lib/utils.js';
 import {
   defineOptions,
   opt,
@@ -246,6 +247,46 @@ export type PasswordPolicyOptions = OptionsOf<typeof passwordPolicyOptions>;
 export function organizationOptionsOf(config: Config): OrganizationOptions {
   return readOptions(organizationOptions, config);
 }
+
+/**
+ * Whether objectClass values hold one of `--ldap-organization-class`, `top`
+ * aside. A single value is read back as a string, not a one-element array.
+ * An empty class list matches nothing.
+ */
+export function hasOrganizationClass(
+  objectClass: unknown,
+  options: Pick<OrganizationOptions, 'ldap_organization_class'>
+): boolean {
+  const held = ([] as unknown[])
+    .concat(objectClass ?? [])
+    .map(name => String(name).toLowerCase());
+  return options.ldap_organization_class
+    .map(name => name.toLowerCase())
+    .filter(name => name !== 'top')
+    .some(name => held.includes(name));
+}
+
+/**
+ * Whether an entry is an organization: `dn` is under
+ * `--ldap-top-organization` and `objectClass` holds an organization class.
+ * Fails towards "not an organization": no top organization or no class
+ * configured answers false.
+ */
+export function isOrganizationEntry(
+  dn: string,
+  objectClass: unknown,
+  options: Pick<
+    OrganizationOptions,
+    'ldap_top_organization' | 'ldap_organization_class'
+  >
+): boolean {
+  return (
+    !!options.ldap_top_organization &&
+    isDnInBranch(dn, options.ldap_top_organization) &&
+    hasOrganizationClass(objectClass, options)
+  );
+}
+
 export function groupsOptionsOf(config: Config): GroupsOptions {
   return readOptions(groupsOptions, config);
 }
