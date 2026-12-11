@@ -13,6 +13,7 @@ import TwakeLifecycleEvents, {
   parseRules,
 } from '../../../src/plugins/twake/lifecycleEvents';
 import {
+  formatDeletedAt,
   lifecycleAttributes,
   parseDeletedAt,
 } from '../../../src/plugins/twake/lifecycleAttributes';
@@ -928,6 +929,14 @@ describe('Twake lifecycle events plugin', function () {
       '2026-01-02T03:04:05.000Z'
     );
     expect(parseDeletedAt('yesterday')).to.equal(undefined);
+  });
+
+  it('writes a GeneralizedTime deletion date to the millisecond', () => {
+    const at = new Date('2026-12-10T15:24:00.123Z');
+    const written = formatDeletedAt(at, 'generalizedTime');
+    expect(written).to.equal('20261210152400.123Z');
+    expect(parseDeletedAt(written)?.getTime()).to.equal(at.getTime());
+    expect(formatDeletedAt(at, 'iso8601')).to.equal(at.toISOString());
   });
 
   it('reads an ISO 8601 deletion date', () => {

@@ -103,11 +103,17 @@ export const isLocked = (
   attrs: LifecycleAttributes
 ): boolean => holdsValue(entry, attrs.lock, attrs.lockValue);
 
+/**
+ * A deletion date as the directory stores it, to the millisecond in either
+ * format: a consumer orders the deletion against a creation stamped in
+ * milliseconds, and two writes within the same second would otherwise read
+ * the wrong way round. A GeneralizedTime keeps its fraction
+ * (`20261210152400.123Z`), which RFC 4517 allows and {@link parseDeletedAt}
+ * reads, as it reads the whole seconds written before.
+ */
 export function formatDeletedAt(date: Date, format: DeletedAtFormat): string {
   const iso = date.toISOString();
-  return format === 'iso8601'
-    ? iso
-    : iso.replace(/[-:T]/g, '').replace(/\.\d+Z$/, 'Z');
+  return format === 'iso8601' ? iso : iso.replace(/[-:T]/g, '');
 }
 
 /**
