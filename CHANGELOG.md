@@ -5,9 +5,8 @@
 ### Fixed
 
 - `ldap/organizations`: an organization whose accounts wait in the trash can be
-  deleted. Entries under `--trash-base` no longer count in the "not empty"
-  check; a trashed entry is restored to another organization with
-  `{organization}` (#889).
+  deleted; they can still be restored into another organization
+  ([details](docs/usage/plugins/ldap/trash.md#organizations), #889).
 - `ldap/organizations`: deleting an organization that has sub-organizations or
   other child entries is refused with `409` instead of failing with `500`.
 - `ldap/trashApi`: restoring an entry whose organization was deleted is
