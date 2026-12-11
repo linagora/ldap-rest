@@ -85,7 +85,18 @@ interface EventContext {
   change: ChangeContext;
   added?: string[];
   removed?: string[];
+  /**
+   * On `deleted`, when the entry was deleted; unset on a replay of a
+   * tombstone that holds no readable date.
+   */
+  deletedAt?: Date;
 }
+
+/** The time of a deletion, as `deleted` publishes it. */
+const DELETED_AT = '$deletedAt';
+
+/** Sources that read no attribute of the entry. */
+const COMPUTED = new Set(['$now', DELETED_AT]);
 
 /**
  * Role attributes such as `title` match case-insensitively: a change of case
@@ -147,9 +158,11 @@ function optionalCondition(
 
 /**
  * A member's sources are its own attributes or plain values: `$dn.`,
- * `$context.` or `$now` would be read as attribute names and dropped.
+ * `$context.`, `$now` or `$deletedAt` would be read as attribute names and
+ * dropped.
  */
-const MEMBER_SOURCE = /^(?:[^$].*|\$(?!now$)[A-Za-z][A-Za-z0-9-]*)$/;
+const MEMBER_SOURCE =
+  /^(?:[^$].*|\$(?!(?:now|deletedAt)$)[A-Za-z][A-Za-z0-9-]*)$/;
 
 function memberList(value: unknown): MemberList | undefined {
   if (!isObject(value)) return undefined;
@@ -215,8 +228,11 @@ function ruleAttributes(rules: Rule[]): string[] {
   return rules
     .flatMap(rule => Object.values(rule.targets).flat())
     .flatMap(t => [...Object.values(t.payload), ...Object.keys(t.when)])
-    .flatMap(s => (typeof s === 'string' ? attribute.exec(s)?.[1] || [] : []))
-    .filter(a => a !== 'now');
+    .flatMap(s =>
+      typeof s === 'string' && !COMPUTED.has(s)
+        ? attribute.exec(s)?.[1] || []
+        : []
+    );
 }
 
 export function parseRules(source: string): Rule[] {
@@ -361,12 +377,21 @@ export default class TwakeLifecycleEvents extends DmPlugin {
   ): Promise<void> {
     const found = this.match(dn);
     if (!found || !isTombstone(entry, this.attrs)) return;
+    // The date the tombstone holds, never the replay's: see
+    // docs/architecture/adr/0007-trash-and-tombstone.md
     await this.publish(found.rule, 'deleted', {
       before: entry,
       after: entry,
       dn: found.groups,
       change,
+      deletedAt: this.storedDeletion(entry),
     });
+  }
+
+  /** The deletion date a tombstone holds, if readable. */
+  private storedDeletion(entry: AttributesList): Date | undefined {
+    const raw = first(valueOf(entry, this.attrs.deletedAt));
+    return raw === undefined ? undefined : parseDeletedAt(raw);
   }
 
   private match(
@@ -390,6 +415,9 @@ export default class TwakeLifecycleEvents extends DmPlugin {
     after: AttributesList | null,
     change: ChangeContext
   ): Promise<void> {
+    // Taken before anything is awaited: core/ldap/onChange calls this once
+    // the write has landed.
+    const seen = new Date();
     const found = this.match(dn);
     // Past the write that made it, a tombstone announces nothing: not its
     // later changes, not its removal.
@@ -401,9 +429,18 @@ export default class TwakeLifecycleEvents extends DmPlugin {
       dn: found.groups,
       change,
     };
-    if (!after) return this.publish(rule, 'deleted', ctx);
+    // Dated when seen, whatever date the entry held: on a live entry that
+    // attribute is any caller's to write, not a record of this removal.
+    if (!after)
+      return this.publish(rule, 'deleted', { ...ctx, deletedAt: seen });
+    // The date written with the tombstone, which a replay reads back
     if (isTombstone(after, this.attrs))
-      return before ? this.publish(rule, 'deleted', ctx) : undefined;
+      return before
+        ? this.publish(rule, 'deleted', {
+            ...ctx,
+            deletedAt: this.storedDeletion(after) ?? seen,
+          })
+        : undefined;
     if (!before) {
       await this.publish(rule, 'created', ctx);
       if (isLocked(after, this.attrs))
@@ -506,6 +543,7 @@ export default class TwakeLifecycleEvents extends DmPlugin {
   private resolve(source: string, ctx: EventContext): string | undefined {
     if (!source.startsWith('$')) return source;
     if (source === '$now') return new Date().toISOString();
+    if (source === DELETED_AT) return ctx.deletedAt?.toISOString();
     let expr = source.slice(1);
     const domain = expr.endsWith('|domain');
     if (domain) expr = expr.slice(0, -'|domain'.length);
@@ -526,17 +564,31 @@ export default class TwakeLifecycleEvents extends DmPlugin {
       const now = valueOf(ctx.after, attr);
       // A removed value is a change too: it reads as empty.
       if (!sameValues(valueOf(ctx.before, attr), now)) value = first(now) ?? '';
+    } else if (ctx.deletedAt && this.isDeletedAt(attr)) {
+      // On `deleted`, a rule naming the deletion-date attribute gets what
+      // `$deletedAt` gives, so a removal is dated too.
+      value = ctx.deletedAt.toISOString();
+      attr = '';
     } else {
       value = first(valueOf(ctx.after, attr));
     }
-    if (
-      value !== undefined &&
-      this.attrs.deletedAt &&
-      attr.toLowerCase() === this.attrs.deletedAt.toLowerCase()
-    )
+    if (value !== undefined && this.isDeletedAt(attr))
       value = parseDeletedAt(value)?.toISOString();
     if (domain) value = value?.split('@')[1];
     return value;
+  }
+
+  private isDeletedAt(attr: string): boolean {
+    return (
+      !!attr &&
+      !!this.attrs.deletedAt &&
+      attr.toLowerCase() === this.attrs.deletedAt.toLowerCase()
+    );
+  }
+
+  /** Whether a payload source carries the time of the deletion. */
+  private carriesDeletion(source: string): boolean {
+    return source === DELETED_AT || this.isDeletedAt(source.slice(1));
   }
 
   private async publish(
@@ -556,6 +608,27 @@ export default class TwakeLifecycleEvents extends DmPlugin {
           : value === wanted;
       });
       if (!applies) continue;
+      // Only a replay of an undated tombstone leaves the time unknown, and
+      // its own time is not the deletion's (ADR 0007)
+      if (
+        event === 'deleted' &&
+        !ctx.deletedAt &&
+        Object.values(target.payload).some(
+          s => typeof s === 'string' && this.carriesDeletion(s)
+        )
+      ) {
+        this.logger.error({
+          plugin: this.name,
+          event,
+          exchange: target.exchange,
+          routingKey: target.routingKey,
+          result: 'undated',
+          error:
+            'the tombstone holds no readable deletion date ' +
+            '(--twake-lifecycle-deleted-at-attribute): not replayed',
+        });
+        continue;
+      }
       const message: Record<string, unknown> = {};
       // A payload made of `$changed.` fields says what changed: with none of
       // them changed, there is nothing to say.

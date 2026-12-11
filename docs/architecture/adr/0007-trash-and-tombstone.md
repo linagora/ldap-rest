@@ -47,6 +47,15 @@ tombstone writes nothing and fires `twakedeletionreplay`, so lifecycle events
 can replay a lost deletion. A SCIM DELETE never gets there: its existence
 check hides the tombstone and answers 404.
 
+A consumer such as Twake Quota orders a deletion against a creation by their
+times, so a replay carries the date the tombstone holds, never the time of the
+replay: dated by the replay, a lost deletion would read as newer than an
+account created since. A tombstone written without a deletion-date attribute
+holds no such date; a replay then leaves out every target that would carry
+it, rather than date it wrongly. Requiring the attribute would close that gap
+but break deployments started without it, so the tombstone only warns at
+startup.
+
 The server refuses to start when the tombstone is loaded beside the trash and
 any watched branch overlaps a `--twake-tombstone-dn` pattern: the trash would
 move the entry before the tombstone saw the delete, and no tombstone would be

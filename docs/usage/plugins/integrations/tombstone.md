@@ -12,8 +12,9 @@ is old enough, or right away when forced.
 
 - A delete of an entry whose DN matches `--twake-tombstone-dn` — under any
   spelling the directory folds, so spaces, case and escapes do not matter —
-  writes, in one modify: the deleted attribute, the deletion date (now), the
-  reason, the lock, and removes `--twake-tombstone-clear-attributes`. Other
+  writes, in one modify: the deleted attribute, the deletion date (now, to
+  the millisecond), the reason, the lock, and removes
+  `--twake-tombstone-clear-attributes`. Other
   entries are deleted as usual. A multi-valued RDN may not match: an
   expression anchored on `uid=` misses a DN written `cn=…+uid=…`, and that
   delete removes the entry for good.
@@ -21,7 +22,9 @@ is old enough, or right away when forced.
   It fires the `twakedeletionreplay` hook with the tombstone, so
   [lifecycle events](lifecycle-events.md) publishes the deletion again, with
   the date of the first one. This is the way to replay a `deleted` event that
-  was lost, for instance while the broker was down.
+  was lost, for instance while the broker was down. A tombstone written
+  without `--twake-lifecycle-deleted-at-attribute` holds no date: a target
+  publishing the deletion's time is then not replayed.
 - The tombstone is written by the server, not as the caller: the caller's
   delete right is what was judged, and a write right is not required on top.
   So the `deleted` event of that write has no `$context.actor`,
@@ -104,6 +107,10 @@ The tombstone attributes are the lifecycle ones, shared with
 ```
 
 - `--twake-lifecycle-deleted-attribute`: required.
+- `--twake-lifecycle-deleted-at-attribute`: where the deletion date is
+  written, in `--twake-lifecycle-deleted-at-format`. Empty, the default, means
+  tombstones are not dated, and the server warns at startup: an erase always
+  needs `force`, and a deletion cannot be replayed with its time.
 - `--twake-lifecycle-lock-attribute`, `--twake-lifecycle-lock-value`: the
   lock written on a tombstone, read as
   [lifecycle events](lifecycle-events.md) reads it. A lock attribute other

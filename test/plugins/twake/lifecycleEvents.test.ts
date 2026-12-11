@@ -130,6 +130,7 @@ const RULES = [
             email: '$mail',
             reasonCode: '$businessCategory',
             deletedAt: '$roomNumber',
+            at: '$deletedAt',
           },
         },
         {
@@ -312,6 +313,12 @@ describe('Twake lifecycle events plugin', function () {
       ['other.created', 'neg-member'],
       ['other.created', 'neg-none'],
     ]);
+  });
+
+  it('asks for no attribute named after $deletedAt', () => {
+    expect(
+      plugin.followedOperationalAttributes?.map(a => a.toLowerCase())
+    ).not.to.include('deletedat');
   });
 
   it('reads the operational attributes a rule references', async () => {
@@ -537,8 +544,58 @@ describe('Twake lifecycle events plugin', function () {
             email: 'lc-alice@example.org',
             reasonCode: 'member_deleted',
             deletedAt,
+            at: deletedAt,
           },
         ],
+      ]);
+    });
+
+    it('dates a tombstone written without a date by its write', async () => {
+      const from = Date.now();
+      await dm.ldap.modify(dnOf('lc-alice'), {
+        replace: { employeeType: 'deleted' },
+      });
+      await seen(dnOf('lc-alice'), 2);
+      const [{ message }] = rabbit.published;
+      const at = Date.parse(message.at);
+      expect(at).to.be.within(from, Date.now());
+      expect(message.deletedAt).to.equal(message.at);
+    });
+
+    it('replays a deletion with the date its tombstone holds', async () => {
+      const tombstone = {
+        employeeType: 'deleted',
+        roomNumber: '20260102030405.678Z',
+        mail: 'lc-alice@example.org',
+      };
+      await plugin.hooks.twakedeletionreplay!(dnOf('lc-alice'), tombstone, {});
+      expect(rabbit.published.map(p => p.message)).to.deep.equal([
+        {
+          id: 'lc-alice',
+          email: 'lc-alice@example.org',
+          deletedAt: '2026-01-02T03:04:05.678Z',
+          at: '2026-01-02T03:04:05.678Z',
+        },
+      ]);
+    });
+
+    it('does not replay as now a deletion its tombstone does not date', async () => {
+      const logged = await logsOf(async () => {
+        await plugin.hooks.twakedeletionreplay!(
+          dnOf('lc-alice'),
+          {
+            employeeType: 'deleted',
+            businessCategory: 'user_request',
+            mail: 'lc-alice@example.org',
+          },
+          {}
+        );
+      });
+      // The target carrying no date is still replayed
+      expect(keys()).to.deep.equal(['account.deleted.notify']);
+      expect(logged.map(l => [l.level, l.entry.result])).to.deep.include([
+        'error',
+        'undated',
       ]);
     });
 
@@ -602,14 +659,48 @@ describe('Twake lifecycle events plugin', function () {
       expect(rabbit.published).to.deep.equal([]);
     });
 
-    it('publishes deleted when a live entry is removed', async () => {
-      await dm.ldap.delete(dnOf('lc-alice'));
+    it('publishes deleted when a live entry is removed, dated by the removal', async () => {
+      // A date a live entry holds is no record of its removal
+      await dm.ldap.modify(dnOf('lc-alice'), {
+        replace: { roomNumber: '2020-01-01T00:00:00.000Z' },
+      });
       await seen(dnOf('lc-alice'), 2);
-      expect(
-        rabbit.published.map(p => [p.routingKey, p.message])
-      ).to.deep.equal([
-        ['account.deleted', { id: 'lc-alice', email: 'lc-alice@example.org' }],
-      ]);
+      rabbit.published = [];
+      const from = Date.now();
+      await dm.ldap.delete(dnOf('lc-alice'));
+      await seen(dnOf('lc-alice'), 3);
+      const [{ routingKey, message }] = rabbit.published;
+      expect(routingKey).to.equal('account.deleted');
+      expect(Date.parse(message.at)).to.be.within(from, Date.now());
+      expect(message).to.deep.equal({
+        id: 'lc-alice',
+        email: 'lc-alice@example.org',
+        deletedAt: message.at,
+        at: message.at,
+      });
+    });
+
+    it('dates a deletion without --twake-lifecycle-deleted-at-attribute, and does not replay it undated', async () => {
+      const saved = dm.config.twake_lifecycle_deleted_at_attribute;
+      dm.config.twake_lifecycle_deleted_at_attribute = '';
+      let bare: TwakeLifecycleEvents;
+      try {
+        bare = new TwakeLifecycleEvents(dm);
+      } finally {
+        dm.config.twake_lifecycle_deleted_at_attribute = saved;
+      }
+      const dn = dnOf('lc-alice');
+      const live = { dn, mail: 'lc-alice@example.org' };
+      const tombstone = { ...live, employeeType: 'deleted' };
+      const from = Date.now();
+      await bare.hooks.onLdapEntryChange!(dn, live, tombstone, {});
+      const [{ message }] = rabbit.published;
+      expect(Date.parse(message.at)).to.be.within(from, Date.now());
+      // Read as any attribute without the option
+      expect(message).not.to.have.property('deletedAt');
+      rabbit.published = [];
+      await bare.hooks.twakedeletionreplay!(dn, tombstone, {});
+      expect(rabbit.published).to.deep.equal([]);
     });
   });
 
@@ -1097,7 +1188,7 @@ describe('Twake lifecycle events plugin', function () {
       expect(() => parseRules(rule({ $added: { username: 1 } }))).to.throw(
         /"payload" must be an object of strings/
       );
-      for (const source of ['$context.actor', '$dn.id', '$now'])
+      for (const source of ['$context.actor', '$dn.id', '$now', '$deletedAt'])
         expect(() =>
           parseRules(rule({ $added: { username: '$uid', other: source } }))
         ).to.throw(/member attributes \(\$attr\) or plain values/);

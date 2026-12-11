@@ -24,6 +24,19 @@
 - `twake/nomenclature/twakeListType`: labels for `internalList` and
   `domainRestrictedList`, and the five list types Twake Mail understands are
   documented (#891).
+- `twake/lifecycleEvents`: a `deleted` event can always carry the time of the
+  deletion, with the new `$deletedAt` source: the date written with the
+  tombstone, else the time of the write or of the removal. A replay through
+  `twakedeletionreplay` carries the tombstone's date, never its own time; a
+  target that would carry it for a tombstone holding no date is not replayed
+  and is logged. A source naming `--twake-lifecycle-deleted-at-attribute` in a
+  `deleted` event now gives the same time, so a removal is dated too.
+  `twake/tombstone` writes a `generalizedTime` deletion date to the
+  millisecond (`20261210152400.123Z`) and warns at startup when
+  `--twake-lifecycle-deleted-at-attribute` is empty. See
+  [feeding Twake Quota](docs/usage/plugins/integrations/lifecycle-events.md#feeding-twake-quota)
+  and the [upgrade note](docs/usage/upgrading.md#deletion-events-carry-their-time)
+  (#894).
 
 ### Added
 

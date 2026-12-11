@@ -115,6 +115,12 @@ export default class TwakeTombstone extends DmPlugin {
       this.logger.warn(
         `${this.name}: --twake-tombstone-dn is empty, every delete stays a delete`
       );
+    if (!this.attrs.deletedAt)
+      this.logger.warn(
+        `${this.name}: --twake-lifecycle-deleted-at-attribute is empty, ` +
+          'tombstones are not dated: an erase needs force, and a deletion ' +
+          'cannot be replayed with its date'
+      );
   }
 
   /**

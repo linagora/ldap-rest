@@ -345,6 +345,9 @@ describe('Twake tombstone plugin', function () {
         reason: 'deleted',
         deletedAt: new Date(first as string).toISOString(),
       });
+      expect(rabbit.published[1].message).to.deep.equal(
+        rabbit.published[0].message
+      );
       expect((await read(dn))?.roomNumber).to.equal(first);
     });
 
@@ -814,6 +817,25 @@ describe('Twake tombstone plugin', function () {
           expect(() => new TwakeTombstone(dm)).to.throw(
             /--twake-lifecycle-lock-value must say what marks an account locked/
           )
+      );
+    });
+
+    it('warns that tombstones are undated without a deletion date attribute', () => {
+      const warned: string[] = [];
+      withLock({ twake_lifecycle_deleted_at_attribute: '' }, () => {
+        const { warn } = dm.logger;
+        dm.logger.warn = ((m: string) => {
+          warned.push(m);
+          return dm.logger;
+        }) as typeof warn;
+        try {
+          new TwakeTombstone(dm);
+        } finally {
+          dm.logger.warn = warn;
+        }
+      });
+      expect(warned.join('\n')).to.match(
+        /--twake-lifecycle-deleted-at-attribute is empty, tombstones are not dated/
       );
     });
 

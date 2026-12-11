@@ -22,6 +22,29 @@ again, silently when their provider session is alive. Nothing to do. See
 [back-channel logout](plugins/auth/back-channel-logout.md) for how a legacy
 mark is dated and how to find it in LDAP to remove it by hand.
 
+### Deletion events carry their time
+
+**Who is affected:** a deployment publishing `deleted` with
+`core/twake/lifecycleEvents`, in particular one feeding Twake Quota, and one
+whose other tools read a deletion date written with
+`--twake-lifecycle-deleted-at-format generalizedTime`.
+
+- A consumer ordering a deletion against a creation, as Twake Quota does,
+  needs the time in the `deleted` payload: add `"deletedAt": "$deletedAt"` to
+  that target, and with `core/twake/tombstone` set
+  `--twake-lifecycle-deleted-at-attribute` (the server now warns when it is
+  empty). See
+  [feeding Twake Quota](plugins/integrations/lifecycle-events.md#feeding-twake-quota).
+- A source naming the deletion-date attribute in a `deleted` event, such as
+  `"deletedAt": "$roomNumber"`, now carries the time of a removal too, where
+  it was left out unless the entry held a date.
+- A replay of a tombstone holding no readable date no longer publishes a
+  target carrying that date: it is logged as an error (`result: undated`).
+- A `generalizedTime` deletion date is now written with its milliseconds,
+  `20261210152400.123Z`. LDAP-Rest reads both forms, and so does a
+  GeneralizedTime attribute of the directory; a tool of your own reading the
+  value as exactly `YYYYMMDDHHMMSSZ` must accept the fraction.
+
 ### Audit history
 
 **Who is affected:** a deployment that wants to enable the new `audit` plugin
