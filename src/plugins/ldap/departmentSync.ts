@@ -4,7 +4,9 @@
  *
  * Plugin to maintain consistency of department links when organizations are renamed/moved
  * Automatically updates twakeDepartmentLink and twakeDepartmentPath attributes on all
- * resources (users, groups, etc.) when their linked organization DN changes.
+ * resources (users, groups, etc.) when their linked organization DN changes, then,
+ * through `core/ldap/enterpriseRules`, every other pointer a loaded schema declares
+ * towards the moved organization or an entry below it.
  */
 
 import type { SearchResult } from 'ldapts';
@@ -13,6 +15,7 @@ import DmPlugin, { type Role } from '../../abstract/plugin.js';
 import type { DM } from '../../bin/index.js';
 import type { Hooks } from '../../hooks.js';
 import { roleAttribute, type Schema } from '../../config/schema.js';
+import type { ChangeContext } from '../../lib/changeContext.js';
 import {
   getParentDn,
   escapeLdapFilter,
@@ -33,6 +36,7 @@ import {
   organizationOptionsOf,
   type OrganizationOptions,
 } from './ldap.options.js';
+import type LdapEnterpriseRules from './enterpriseRules.js';
 
 /**
  * Whether a DN names an organization: its first RDN holds an `ou`, whatever
@@ -124,7 +128,7 @@ export default class LdapDepartmentSync extends DmPlugin {
      * (users, groups, etc.) that reference the old DN or its descendants
      * via twakeDepartmentLink
      */
-    ldaprenamedone: async (oldDn, newDn) => {
+    ldaprenamedone: async (oldDn, newDn, context) => {
       const top = this.settings.ldap_top_organization;
       // Only process organization renames: a user or a group renamed under
       // the tree is no organization
@@ -149,6 +153,10 @@ export default class LdapDepartmentSync extends DmPlugin {
           // but their DN changes, so we need to update references
           await this.updateDescendantReferences(oldDn, newDn, baseDn, attrs);
         }
+
+        // After the links: those are rewritten with their path, which the
+        // generic rewrite knows nothing of, so it only finds what is left
+        await this.rewriteSubtreeReferences(oldDn, newDn, context);
       } catch (err) {
         this.logger.error(
           // eslint-disable-next-line @typescript-eslint/restrict-template-expressions
@@ -410,6 +418,76 @@ export default class LdapDepartmentSync extends DmPlugin {
     this.logger.info(
       `Updated ${updatedCount} resources linked to descendants of the renamed organization`
     );
+  }
+
+  /**
+   * Point every other reference to the moved organization, or to an entry
+   * below it, at its new DN: the pointers the loaded schemas declare — a
+   * group's delegation among them — and the member and owner lists, as the
+   * enterprise rules find them for a flat rename.
+   *
+   * A pointer is matched by equality only, the directory having no substring
+   * rule for DNs, so each entry of the moved subtree is asked for by its
+   * former DN, rebuilt from its new one: one search per entry and per
+   * attribute that could name it. Several former DNs could share a search,
+   * `(|(attr=dn1)(attr=dn2)…)`, should a deployment keep many entries under
+   * its organizations.
+   *
+   * Written with the server's rights: the move was authorized, and the
+   * entries naming it are often outside what its author may write.
+   *
+   * @param oldDn the organization's DN before the move
+   * @param newDn its DN after it
+   * @param context change context of the move, to attribute these writes
+   */
+  private async rewriteSubtreeReferences(
+    oldDn: string,
+    newDn: string,
+    context?: ChangeContext
+  ): Promise<void> {
+    const rules = this.requirePlugin<LdapEnterpriseRules>(
+      'ldapEnterpriseRules'
+    );
+    if (!rules) return;
+
+    // As the server: the references to a moved organization are kept in step whoever moved it
+    const results = await this.server.ldap.system.search(
+      { paged: true, scope: 'sub', attributes: ['dn'] },
+      newDn
+    );
+    const moved: string[] = [];
+    for await (const result of results as AsyncGenerator<SearchResult>)
+      for (const entry of result.searchEntries) moved.push(String(entry.dn));
+
+    let updated = 0;
+    const unfinished: string[] = [];
+    // One entry at a time: each call already spreads its lookups and writes
+    // over the directory's query limit
+    for (const dn of moved) {
+      try {
+        const report = await rules.rewriteReferences(
+          [],
+          this.replaceDnTail(dn, newDn, oldDn),
+          dn,
+          undefined,
+          context
+        );
+        updated += report.updated;
+        if (report.failed.length > 0) unfinished.push(dn);
+      } catch (err) {
+        unfinished.push(dn);
+        this.logger.error(
+          `Organization moved from ${oldDn} to ${newDn}: could not look for the references to the former DN of ${dn}: ${String(err)}`
+        );
+      }
+    }
+    if (unfinished.length > 0)
+      this.logger.error(
+        `Organization moved from ${oldDn} to ${newDn}: references left on the former DN of ${unfinished.join('; ')}`
+      );
+    const summary = `Updated ${updated} other references to the moved organization ${newDn} and the entries below it`;
+    if (updated > 0) this.logger.info(summary);
+    else this.logger.debug(summary);
   }
 
   /**

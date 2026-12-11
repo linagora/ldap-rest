@@ -4,6 +4,12 @@
 
 ### Fixed
 
+- `ldap/departmentSync`: moving an organization, or renaming one through
+  `ldap.rename`, also rewrites the other references to it and to the entries
+  below it — a group's delegation (`--authz-group-admin-attribute`), the
+  pointers the loaded schemas declare, the member and owner lists — instead of
+  leaving them on the former DN. Needs `core/ldap/enterpriseRules`
+  ([details](docs/usage/plugins/ldap/organizations.md#move-organization), #885).
 - `bcl`: a `sub` logout mark written before 2.9.0 (value `1`) no longer
   refuses every session of its person, fresh logins included (redirect loop
   with the provider, #890): older sessions stay ended and a new login goes

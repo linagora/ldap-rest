@@ -185,6 +185,10 @@ pointer's `branch` tells the plugin which deletions concern it:
   `remove`: give them an equality index.
 - `ignore`, the default, leaves the reference dangling.
 
+Whatever `referentialIntegrity` says, the flat `rename` route and an
+organization's move ([details](organizations.md#move-organization)) point
+every reference found this way at the new DN.
+
 `deleteGuard: "nonEmpty"` refuses to delete a group that still has members.
 The placeholder member some directories keep to satisfy `groupOfNames`
 (`--group-dummy-user`) does not count.
