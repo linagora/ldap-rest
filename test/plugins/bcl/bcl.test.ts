@@ -26,6 +26,7 @@ describe('Back-Channel Logout, over the shared store', function () {
   let bcl: Bcl;
   let dir: string;
   const ISS = 'https://sso.example.com';
+  let suiteStart = 0;
   const previous: Record<string, string | undefined> = {};
 
   const record = async (claims: OidcSessionClaims): Promise<void> =>
@@ -59,6 +60,7 @@ describe('Back-Channel Logout, over the shared store', function () {
     await server.ready;
     storage = new Storage(server);
     await server.registerPlugin('storage', storage);
+    suiteStart = Math.floor(Date.now() / 1000);
     bcl = new Bcl(server);
     // What `registerPlugin` does, and in its order: the dependency loop
     // first, then `api()`, then the hooks.
@@ -142,15 +144,18 @@ describe('Back-Channel Logout, over the shared store', function () {
     // refused while the store is down.
     const store = (
       storage as unknown as {
-        store: { get: (ns: string, key: string) => Promise<string | null> };
+        store: {
+          getRecord: (ns: string, key: string) => Promise<unknown>;
+        };
       }
     ).store;
-    const real = store.get.bind(store);
-    store.get = () => Promise.reject(new Error('store unreachable'));
+    const real = store.getRecord.bind(store);
+    store.getRecord = (): Promise<unknown> =>
+      Promise.reject(new Error('store unreachable'));
     try {
       expect(await alive({ iss: ISS, sid: 'Sdown' })).to.equal(false);
     } finally {
-      store.get = real;
+      store.getRecord = real;
     }
   });
 
@@ -241,21 +246,93 @@ describe('Back-Channel Logout, over the shared store', function () {
     ).to.equal(true);
   });
 
-  it('should honour a legacy sub mark written as the constant "1"', async () => {
-    // A version before this one stored "1" for every mark. A `sub` one left
-    // in the shared store across an upgrade must still end the sessions it
-    // recorded, not read as a logout at epoch second 1 that every session
-    // outlives.
-    await storage.store.set(
-      'bcl',
-      `${ISS}|sub|legacy`,
-      '1',
-      Date.now() + 3600_000
-    );
-    expect(
-      await alive({ iss: ISS, sub: 'legacy', iat: 2_000_000_000 }),
-      'a legacy "1" sub mark still ends a session'
-    ).to.equal(false);
+  describe('a legacy sub mark, the constant "1" a release before 2.9.0 wrote', () => {
+    // Retention is 3600 s in this suite, so a mark written at W has the
+    // deadline W + 3600 s. The Bcl instance was built in `before()`, so a
+    // session issued before the suite started predates the process.
+    const now = (): number => Math.floor(Date.now() / 1000);
+    const writtenAgo = (sub: string, seconds: number): Promise<void> =>
+      storage.store.set(
+        'bcl',
+        `${ISS}|sub|${sub}`,
+        '1',
+        Date.now() - seconds * 1000 + 3600_000
+      );
+
+    it('ends the sessions that predate it, and lets a fresh login through', async () => {
+      await writtenAgo('predate', 600);
+      expect(
+        await alive({ iss: ISS, sub: 'predate', iat: now() - 7200 }),
+        'a session issued two hours ago'
+      ).to.equal(false);
+      expect(
+        await alive({ iss: ISS, sub: 'predate', iat: now() }),
+        'a login made now is no session the logout ended'
+      ).to.equal(true);
+    });
+
+    it('dates the logout at the write time when it is later than this process start', async () => {
+      // A rolling upgrade: an old instance wrote the mark after this process
+      // started. Start the process two hours back so the estimate (written
+      // 10 minutes ago) is the later, which only the estimate can refuse.
+      const probe = bcl as unknown as { processStart: number };
+      const saved = probe.processStart;
+      probe.processStart = now() - 7200;
+      try {
+        await writtenAgo('rolling', 600);
+        expect(
+          await alive({ iss: ISS, sub: 'rolling', iat: now() - 1200 }),
+          'issued after the process start, before the estimate'
+        ).to.equal(false);
+        expect(
+          await alive({ iss: ISS, sub: 'rolling', iat: now() }),
+          'issued after the estimate'
+        ).to.equal(true);
+      } finally {
+        probe.processStart = saved;
+      }
+    });
+
+    it('ends a session that carries no issued-at', async () => {
+      await writtenAgo('noiat', 600);
+      expect(await alive({ iss: ISS, sub: 'noiat' })).to.equal(false);
+    });
+
+    it('ignores an estimate in the future, from a retention lowered since', async () => {
+      // A deadline two hours away with a retention of one hour puts
+      // `deadline - retention` an hour ahead: no logout happened then.
+      await storage.store.set(
+        'bcl',
+        `${ISS}|sub|lowered`,
+        '1',
+        Date.now() + 2 * 3600_000
+      );
+      expect(
+        await alive({ iss: ISS, sub: 'lowered', iat: suiteStart - 10 })
+      ).to.equal(false);
+      expect(await alive({ iss: ISS, sub: 'lowered', iat: now() })).to.equal(
+        true
+      );
+    });
+
+    it('never dates the logout before this process started', async () => {
+      // A deadline a second away puts `deadline - retention` an hour back,
+      // before the process existed: the start of the process is the later.
+      await storage.store.set(
+        'bcl',
+        `${ISS}|sub|early`,
+        '1',
+        Date.now() + 1000
+      );
+      expect(
+        await alive({ iss: ISS, sub: 'early', iat: suiteStart - 10 }),
+        'a session older than the process'
+      ).to.equal(false);
+      expect(
+        await alive({ iss: ISS, sub: 'early', iat: now() + 1 }),
+        'a session newer than the process'
+      ).to.equal(true);
+    });
   });
 
   it('no longer subscribes to oidclogin', async () => {

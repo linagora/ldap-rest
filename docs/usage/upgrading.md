@@ -6,6 +6,22 @@ decision or a configuration change appear here; see the
 
 ## Unreleased
 
+### Legacy `sub` logout marks no longer lock a person out
+
+**Who is affected:** a deployment loading `core/auth/openidconnect` and
+`core/bcl` that upgraded from a release before 2.9.0 to 2.9.0-2.9.2 while
+logout marks were held.
+
+Those releases refused every session of a person whose logout mark was
+written by a release before 2.9.0, a fresh login included, until the mark
+expired (a week by default): the browser looped between the application and
+the provider (`ERR_TOO_MANY_REDIRECTS`). Now older sessions stay ended and a
+new login goes through. Until those legacy marks expire, at most
+`--bcl-retention` after the upgrade, a restart may make these people log in
+again, silently when their provider session is alive. Nothing to do. See
+[back-channel logout](plugins/auth/back-channel-logout.md) for how a legacy
+mark is dated and how to find it in LDAP to remove it by hand.
+
 ### Audit history
 
 **Who is affected:** a deployment that wants to enable the new `audit` plugin

@@ -4,8 +4,11 @@ import {
   trashContainerOf,
   trashDnFor,
   trashDnOfId,
+  trashedAtOf,
+  trashOriginOf,
   trashSlotId,
 } from '../../src/lib/trashSlot';
+import { encodeTrashMetadata } from '../../src/lib/trashSnapshot';
 
 describe('trashSlot', () => {
   const trash = 'ou=trash,dc=example,dc=com';
@@ -54,5 +57,65 @@ describe('trashSlot', () => {
     expect(trashDnOfId(`ou=${key}`, trash)).to.equal(undefined);
     expect(trashDnOfId(`uid=x,ou=${key},ou=y`, trash)).to.equal(undefined);
     expect(trashDnOfId(`uid=x,ou=${key},dc=com`, trash)).to.equal(undefined);
+  });
+
+  describe('the origin of a trashed entry', () => {
+    const dn = 'uid=x,ou=OrgA,dc=example,dc=com';
+    const elsewhere = 'uid=x,ou=OrgB,dc=example,dc=com';
+    const slot = trashDnFor(dn, trash);
+    const line = (origin: string): string =>
+      encodeTrashMetadata(origin, new Date());
+
+    it('is the line naming where the entry was filed from', () => {
+      expect(trashOriginOf([line(dn)], slot, trash)).to.equal(dn);
+      expect(
+        trashOriginOf(['own description', line(dn)], slot, trash)
+      ).to.equal(dn);
+    });
+
+    it('ignores a planted line naming another place', () => {
+      expect(trashOriginOf([line(elsewhere)], slot, trash)).to.equal(undefined);
+      expect(trashOriginOf([line(elsewhere), line(dn)], slot, trash)).to.equal(
+        dn
+      );
+      expect(
+        trashOriginOf([line('uid=y,ou=OrgA,dc=example,dc=com')], slot, trash)
+      ).to.equal(undefined);
+      expect(trashOriginOf([line('not a dn')], slot, trash)).to.equal(
+        undefined
+      );
+    });
+
+    it('accepts two spellings of the true origin', () => {
+      expect(
+        trashOriginOf(
+          [line(dn), line('UID=x, ou=orga,dc=example,dc=com')],
+          slot,
+          trash
+        )
+      ).to.equal(dn);
+    });
+
+    it('holds an entry filed flat to its RDN, and refuses two origins', () => {
+      const flat = `uid=x,${trash}`;
+      expect(trashOriginOf([line(dn)], flat, trash)).to.equal(dn);
+      expect(
+        trashOriginOf([line(`uid=y,ou=OrgA,dc=example,dc=com`)], flat, trash)
+      ).to.equal(undefined);
+      expect(trashOriginOf([line(dn), line(elsewhere)], flat, trash)).to.equal(
+        undefined
+      );
+    });
+  });
+
+  it('reads the deletion time from modifyTimestamp only', () => {
+    expect(
+      trashedAtOf({ modifyTimestamp: '20261207172526Z' })?.toISOString()
+    ).to.equal('2026-12-07T17:25:26.000Z');
+    expect(
+      trashedAtOf({
+        description: encodeTrashMetadata('uid=x', new Date('2000-01-01')),
+      })
+    ).to.equal(undefined);
   });
 });

@@ -4,6 +4,11 @@
 
 ### Fixed
 
+- `bcl`: a `sub` logout mark written before 2.9.0 (value `1`) no longer
+  refuses every session of its person, fresh logins included (redirect loop
+  with the provider, #890): older sessions stay ended and a new login goes
+  through. A refusal by a mark is logged at `info`. See the
+  [upgrade note](docs/usage/upgrading.md).
 - `ldap/organizations`: an organization whose accounts wait in the trash can be
   deleted; they can still be restored into another organization
   ([details](docs/usage/plugins/ldap/trash.md#organizations), #889).

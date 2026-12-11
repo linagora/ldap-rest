@@ -65,6 +65,18 @@ describe('Keyed storage, in files', function () {
     ).to.equal(null);
   });
 
+  it('should give back the record with its deadline, until then', async () => {
+    const deadline = inAnHour();
+    await store.set('bcl', 'rec', 'v', deadline);
+    expect(await store.getRecord('bcl', 'rec')).to.deep.equal({
+      value: 'v',
+      deadline,
+    });
+    expect(await store.getRecord('bcl', 'never')).to.equal(null);
+    await store.set('bcl', 'rec-stale', 'v', Date.now() - 1000);
+    expect(await store.getRecord('bcl', 'rec-stale')).to.equal(null);
+  });
+
   it('should forget a key on demand', async () => {
     await store.set('bcl', 'k2', 'here', inAnHour());
     await store.delete('bcl', 'k2');
