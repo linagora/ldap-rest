@@ -535,9 +535,10 @@ export default class LdapOrganizations extends DmPlugin {
      * summary: Delete organization
      * description: |
      *   Deletes the organizational unit identified by `:dn`. The operation is
-     *   rejected with **409 Conflict** when any entry still references this
-     *   organization via the organization-link attribute (i.e. the OU is not
-     *   empty).
+     *   rejected with **409 Conflict** when the OU is not empty: an entry
+     *   outside the trash still references this organization via the
+     *   organization-link attribute, or the OU has child entries
+     *   (sub-organizations).
      * responses:
      *   '200':
      *     description: Organization deleted.
@@ -966,6 +967,24 @@ export default class LdapOrganizations extends DmPlugin {
     );
     if (live.length > 0)
       throw new ConflictError(`Organization ${dn} is not empty`);
+    // The directory refuses to delete a non-leaf entry, with a code that
+    // would answer 500
+    let children: SearchResult;
+    try {
+      // As the server: a child the caller cannot read still holds the delete
+      children = (await this.server.ldap.system.search(
+        { paged: false, scope: 'one', sizeLimit: 1, attributes: ['dn'] },
+        dn
+      )) as SearchResult;
+    } catch (err) {
+      // No such entry: the delete answers that
+      if (extractLdapCode(err) === 32) return;
+      throw err;
+    }
+    if (children.searchEntries.length > 0)
+      throw new ConflictError(
+        `Organization ${dn} is not empty: it has sub-organizations or child entries`
+      );
   }
 
   /**

@@ -8,6 +8,8 @@
   deleted. Entries under `--trash-base` no longer count in the "not empty"
   check; a trashed entry is restored to another organization with
   `{organization}` (#889).
+- `ldap/organizations`: deleting an organization that has sub-organizations or
+  other child entries is refused with `409` instead of failing with `500`.
 - `ldap/trash`: an organization is deleted, not moved to the trash, even under
   a watched base
   ([upgrade note](docs/usage/upgrading.md#organizations-are-no-longer-trashed)).

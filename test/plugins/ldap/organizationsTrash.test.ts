@@ -21,6 +21,7 @@ describe('LDAP Organizations Plugin - trashed entries', function () {
   let linkAttr: string;
   const stamp = Date.now();
   const orgDn = `ou=trashorg${stamp},${process.env.DM_LDAP_TOP_ORGANIZATION}`;
+  const childDn = `ou=trashchild${stamp},${orgDn}`;
   const trashBase =
     process.env.DM_TRASH_BASE || `ou=trash,${process.env.DM_LDAP_BASE}`;
 
@@ -81,6 +82,7 @@ describe('LDAP Organizations Plugin - trashed entries', function () {
         .delete(trashDnFor(dn, trashBase))
         .catch(() => undefined);
     }
+    await server.ldap.system.delete(childDn).catch(() => undefined);
     await server.ldap.system.delete(orgDn).catch(() => undefined);
     // Left by a failed run only: an organization is not trashed
     const trashedOrg = trashDnFor(orgDn, trashBase);
@@ -125,6 +127,23 @@ describe('LDAP Organizations Plugin - trashed entries', function () {
     let refused: unknown;
     await server.ldap.delete(orgDn).catch(e => (refused = e));
     expect(String(refused)).to.match(/is not empty/);
+  });
+
+  it('refuses an organization that has a sub-organization', async function () {
+    this.timeout(15000);
+    await server.ldap.add(childDn, {
+      objectClass: ['organizationalUnit', 'top'],
+      ou: `trashchild${stamp}`,
+    });
+    let refused: { statusCode?: number } | undefined;
+    await server.ldap
+      .delete(orgDn)
+      .catch((e: { statusCode?: number }) => (refused = e));
+    expect(refused?.statusCode).to.equal(409);
+    expect(String(refused)).to.match(/has sub-organizations or child entries/);
+    // Once the child is gone, the organization is deleted
+    await server.ldap.delete(childDn);
+    await server.ldap.delete(orgDn);
   });
 });
 

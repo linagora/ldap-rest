@@ -364,8 +364,12 @@ DELETE /api/v1/ldap/organizations/:dn
 
 **Notes:**
 
-- Organization must be empty (no users, groups, or sub-organizations linked to it)
+- Organization must be empty: no users or groups linked to it, and no
+  sub-organizations or other child entries. Entries waiting in the
+  [trash](trash.md) do not count.
 - Validation happens via hooks before deletion
+- With [`core/ldap/trash`](trash.md#organizations) loaded, the organization is
+  deleted, not trashed
 
 **Response (200):**
 
@@ -375,13 +379,16 @@ DELETE /api/v1/ldap/organizations/:dn
 }
 ```
 
-**Error (500) - Non-empty:**
+**Error (409) - Non-empty:**
 
 ```json
 {
   "error": "Organization ou=IT,dc=example,dc=com is not empty"
 }
 ```
+
+With sub-organizations or child entries, the message goes on:
+`… is not empty: it has sub-organizations or child entries`.
 
 ## Validation Rules
 
@@ -402,7 +409,7 @@ The plugin enforces several validation rules through hooks:
 2. **Deletion Protection**: Organizations can only be deleted if:
    - No users have `twakeDepartmentLink` pointing to it
    - No groups have `twakeDepartmentLink` pointing to it
-   - No sub-organizations exist under it
+   - No sub-organizations or other entries exist under it
 
 3. **Path Immutability**: The `twakeDepartmentPath` attribute cannot be deleted
 
