@@ -3585,7 +3585,7 @@
                             "type": "string"
                           },
                           "deletedAt": {
-                            "description": "ISO 8601, from the trash metadata.",
+                            "description": "ISO 8601: when the entry entered the trash.",
                             "type": "string"
                           },
                           "deletedBy": {

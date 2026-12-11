@@ -9,12 +9,11 @@
  * is the only copy of them once the move has happened.
  *
  * It holds only what the trashed entry itself no longer carries: the links,
- * the entry's own `description` from before the trash overwrote it, and who
- * deleted it. Where the entry came from and when are read back from the
- * `description` the trash writes ({@link parseTrashMetadata}), so they live in
- * one place, not two. It is kept in the `storage` plugin, keyed by the trash
- * DN; the purge and the explicit delete drop it with the entry, so it carries
- * no deadline of its own beyond a far horizon against an orphaned record.
+ * and who deleted it. Where the entry came from and when are read back from
+ * the entry (`lib/trashSlot`), so they live in one place, not two. It is kept
+ * in the `storage` plugin, keyed by the trash DN; the purge and the explicit
+ * delete drop it with the entry, so it carries no deadline of its own beyond
+ * a far horizon against an orphaned record.
  * Restore re-applies the references it names and skips those already present,
  * so it is correct whether or not they were stripped.
  *
@@ -52,9 +51,9 @@ export function encodeSnapshot(snapshot: TrashSnapshot): string {
 }
 
 /**
- * The free-text `description` the trash writes on a moved entry, holding the
- * original DN and the deletion time. It survives the snapshot's retention in
- * the store, so the purge and the listing read the deletion time from it.
+ * The line the trash adds to a moved entry's `description`, naming its
+ * original DN; `trashOriginOf` says when it is believed. The date is
+ * for whoever reads the directory: the trash reads `modifyTimestamp`.
  */
 export function encodeTrashMetadata(originalDn: string, date: Date): string {
   return `Deleted on ${date.toISOString()} from ${originalDn}`;
@@ -74,21 +73,6 @@ export function parseTrashMetadata(
 export function descriptionValues(value: unknown): string[] {
   if (value === undefined || value === null) return [];
   return (Array.isArray(value) ? value : [value]).map(v => String(v));
-}
-
-/**
- * The trash metadata among an entry's `description` values. The trash adds its
- * line without dropping the entry's own description, so a value is searched
- * for rather than assumed to be the only one.
- */
-export function findTrashMetadata(
-  value: unknown
-): { originalDn: string; deletedAt: string } | undefined {
-  for (const text of descriptionValues(value)) {
-    const parsed = parseTrashMetadata(text);
-    if (parsed) return parsed;
-  }
-  return undefined;
 }
 
 /** The snapshot kept under a key, or undefined when it cannot be read. */
