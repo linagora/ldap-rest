@@ -119,6 +119,23 @@ mailet: a member change applies at once, and the list type held in
 `businessCategory` (open, members only, owners only…) decides who may write
 to it.
 
+The list type is the `cn` of the entry `businessCategory` points to, in the
+`twakeListType` nomenclature. Twake Mail knows five values, so name the
+nomenclature's entries after them:
+
+| Value                  | Who may send to the list                                                              |
+| ---------------------- | ------------------------------------------------------------------------------------- |
+| `openList`             | anyone                                                                                |
+| `internalList`         | senders of a domain the mail server hosts                                             |
+| `memberRestrictedList` | the list's members (`member`)                                                         |
+| `ownerRestrictedList`  | the list's owners (`owner`)                                                           |
+| `domainRestrictedList` | senders of the list address's own domain (or its base domain, for a `lists.` address) |
+
+A missing or unknown value means `openList`: a misspelled entry silently opens
+the list to anyone. The shipped
+[`twakeListType.json`](../../../../static/schemas/twake/nomenclature/twakeListType.json)
+carries a label for each of the five, in English, French and Mongolian.
+
 James address groups (`/address/groups`) are not used: they cannot restrict
 senders, so anyone, external senders included, could write through one to a
 members-only list.

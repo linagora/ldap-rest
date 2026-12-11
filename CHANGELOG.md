@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Fixed
+
+- `ldap/organizations`: an organization whose accounts wait in the trash can be
+  deleted. Entries under `--trash-base` no longer count in the "not empty"
+  check; a trashed entry is restored to another organization with
+  `{organization}` (#889).
+- `twake/nomenclature/twakeListType`: labels for `internalList` and
+  `domainRestrictedList`, and the five list types Twake Mail understands are
+  documented (#891).
+
 ### Added
 
 - `audit`: a directory change history for the console "History" view, **off by
