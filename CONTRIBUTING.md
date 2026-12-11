@@ -101,13 +101,14 @@ saying why it cannot apply, and remove it once the dependency is patched.
 released parent resolves to a patched version. Each one names the advisory
 that keeps it there, and the path that pulls the package in:
 
-| Override                         | Advisory                                                                            | Resolved through                                         |
-| -------------------------------- | ----------------------------------------------------------------------------------- | -------------------------------------------------------- |
-| `diff >=8.0.3`                   | `GHSA-73rr-hh4g-fpgx` (low), denial of service in `parsePatch` and `applyPatch`     | `mocha`, test only                                       |
-| `glob >=11.1.0`                  | `GHSA-5j98-mcp5-4vw2` (high), command injection through the CLI                     | build and test tools                                     |
-| `minimatch ^11.0.1`              | `GHSA-g3hv-75wg-m249` (moderate), denial of service through globparts amplification | build and test tools                                     |
-| `postcss-selector-parser ^7.1.6` | `GHSA-rj75-hqrm-r3gf` (medium), quadratic selector parsing                          | `rollup-plugin-postcss`, build only                      |
-| `serialize-javascript >=7.0.3`   | `GHSA-5c6j-r48x-rmvq` (high), remote code execution through `RegExp.flags`          | `@rollup/plugin-terser` and `mocha`, build and test only |
+| Override                         | Advisory                                                                                                                            | Resolved through                                         |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| `cssnano ^10.1.1`                | `GHSA-4x64-245j-54h4`, `GHSA-2xp8-p559-r942`, `GHSA-9j36-46c5-8qff` (moderate), `css-what` through `svgo`, which `cssnano` 10 drops | `rollup-plugin-postcss`, build only                      |
+| `diff >=8.0.3`                   | `GHSA-73rr-hh4g-fpgx` (low), denial of service in `parsePatch` and `applyPatch`                                                     | `mocha`, test only                                       |
+| `glob >=11.1.0`                  | `GHSA-5j98-mcp5-4vw2` (high), command injection through the CLI                                                                     | build and test tools                                     |
+| `minimatch ^11.0.1`              | `GHSA-g3hv-75wg-m249` (moderate), denial of service through globparts amplification                                                 | build and test tools                                     |
+| `postcss-selector-parser ^7.1.6` | `GHSA-rj75-hqrm-r3gf` (medium), quadratic selector parsing                                                                          | `rollup-plugin-postcss`, build only                      |
+| `serialize-javascript >=7.0.3`   | `GHSA-5c6j-r48x-rmvq` (high), remote code execution through `RegExp.flags`                                                          | `@rollup/plugin-terser` and `mocha`, build and test only |
 
 To check one: remove it, run `npm install`, then `npm ls <package>` and
 `npm audit`. Keep it out when every resolved version is outside the

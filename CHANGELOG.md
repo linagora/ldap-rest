@@ -99,6 +99,10 @@
   in the same store (an OIDC offline session when `oidcStorage` is unset) no
   longer works as the SSO cookie
   ([GHSA-v4p7-ghph-j7j5](https://github.com/LemonLDAPNG/lemonldap-ng.js/security/advisories/GHSA-v4p7-ghph-j7j5)).
+- Dependencies: `tar` 8, through `node-gyp` 13.2 (the install-time build of
+  `re2`), and `mongodb` 7.10, through `@lemonldap-ng/conf-mongodb` 0.10.4
+  (a LemonLDAP::NG configuration stored in MongoDB). Their advisories were
+  allowed as not reachable here; `.github/audit-allowlist.json` is now empty.
 
 ## v2.9.1 (2026-12-06)
 
