@@ -428,7 +428,10 @@ export default class LdapDepartmentSync extends DmPlugin {
    *
    * A pointer is matched by equality only, the directory having no substring
    * rule for DNs, so each entry of the moved subtree is asked for by its
-   * former DN, rebuilt from its new one.
+   * former DN, rebuilt from its new one: one search per entry and per
+   * attribute that could name it. Several former DNs could share a search,
+   * `(|(attr=dn1)(attr=dn2)…)`, should a deployment keep many entries under
+   * its organizations.
    *
    * Written with the server's rights: the move was authorized, and the
    * entries naming it are often outside what its author may write.
@@ -457,27 +460,34 @@ export default class LdapDepartmentSync extends DmPlugin {
       for (const entry of result.searchEntries) moved.push(String(entry.dn));
 
     let updated = 0;
-    let failed = 0;
+    const unfinished: string[] = [];
     // One entry at a time: each call already spreads its lookups and writes
     // over the directory's query limit
     for (const dn of moved) {
-      const report = await rules.rewriteReferences(
-        [],
-        this.replaceDnTail(dn, newDn, oldDn),
-        this.replaceDnTail(dn, newDn, newDn),
-        undefined,
-        context
-      );
-      updated += report.updated;
-      for (const { count } of report.failed) failed += count;
+      try {
+        const report = await rules.rewriteReferences(
+          [],
+          this.replaceDnTail(dn, newDn, oldDn),
+          dn,
+          undefined,
+          context
+        );
+        updated += report.updated;
+        if (report.failed.length > 0) unfinished.push(dn);
+      } catch (err) {
+        unfinished.push(dn);
+        this.logger.error(
+          `Organization moved from ${oldDn} to ${newDn}: could not look for the references to the former DN of ${dn}: ${String(err)}`
+        );
+      }
     }
-    if (failed > 0)
+    if (unfinished.length > 0)
       this.logger.error(
-        `Organization moved from ${oldDn} to ${newDn}: ${failed} references still name a former DN`
+        `Organization moved from ${oldDn} to ${newDn}: references left on the former DN of ${unfinished.join('; ')}`
       );
-    this.logger.info(
-      `Updated ${updated} other references to the moved organization ${newDn} and the entries below it`
-    );
+    const summary = `Updated ${updated} other references to the moved organization ${newDn} and the entries below it`;
+    if (updated > 0) this.logger.info(summary);
+    else this.logger.debug(summary);
   }
 
   /**
