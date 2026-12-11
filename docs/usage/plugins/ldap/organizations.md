@@ -315,6 +315,13 @@ POST /api/v1/ldap/organizations/:dn/move
   `core/ldap/departmentSync` loaded, the path of the organization and of every
   sub-organization is recomputed, then the linked entities take the new link
   and path; without it, those paths keep naming the former parent
+- With `core/ldap/departmentSync` and `core/ldap/enterpriseRules` loaded, every
+  other reference to the moved organization or to an entry below it takes the
+  new DN: a group's delegation (`twakeGroupAdminOrgLink`,
+  `--authz-group-admin-attribute`), any pointer a loaded schema declares, the
+  member and owner lists. Without `enterpriseRules`, those keep naming the
+  former DN. These writes are made with the server's rights, whoever moved the
+  organization; the response does not wait for them
 - Cannot move an organization into itself or its own descendants (circular reference prevention)
 - Cannot move to the same parent (no-op)
 - Target must be a valid organizational unit

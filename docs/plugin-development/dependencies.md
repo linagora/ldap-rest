@@ -164,11 +164,13 @@ the registration rules.
 
 #### `ldapDepartmentSync` (core/ldap/departmentSync)
 
-- **Dependencies**: None
+- **Dependencies**: None; uses `ldapEnterpriseRules` (core/ldap/enterpriseRules)
+  when loaded
 - **Provides Hooks**:
   - `ldaprenamedone` - After organization rename/move, updates all resources
 - **Consumes Hooks**: None
-- **Notes**: Synchronizes department links when organizations are renamed
+- **Notes**: Synchronizes department links when organizations are renamed;
+  with `ldapEnterpriseRules`, also every other reference to the moved subtree
 
 #### `externalUsersInGroups` (core/ldap/externalUsersInGroups)
 

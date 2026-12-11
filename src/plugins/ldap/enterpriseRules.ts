@@ -1588,26 +1588,32 @@ export default class LdapEnterpriseRules extends DmPlugin {
    * @param oldDn DN as it was
    * @param newDn DN as it now is
    * @param req request the rename came from, so each write is authorized
+   * @param context change context of the rename, to attribute the writes
+   *   made without a request
    * @returns how many references now name the new DN, and what was left behind
    */
   async rewriteReferences(
     references: DnReference[],
     oldDn: string,
     newDn: string,
-    req?: Request
+    req?: Request,
+    context?: ChangeContext
   ): Promise<ReferenceRewriteReport> {
     const stale = asDn(oldDn);
     const target = asDn(newDn);
     if (stale === target) return { updated: 0, failed: [] };
 
     // Bound to the request when there is one, so each rewrite is authorized
-    // on the branch it writes in. A caller-less rename — a migration script —
-    // writes with the server's own rights, as everything else here does.
+    // on the branch it writes in. A caller-less rename — a migration script,
+    // an organization's move followed from `departmentSync`'s hook — writes
+    // with the server's own rights, as everything else here does.
     const ldap = req
       ? this.server.ldap.forRequest(req)
       : {
           modify: (dn: string, changes: ModifyRequest): Promise<boolean> =>
-            this.server.ldap.system.modify(dn, changes),
+            this.server.ldap.system.modify(dn, changes, undefined, {
+              context,
+            }),
         };
 
     // What still names the old DN, and how the directory spells it now.
