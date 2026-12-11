@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Fixed
+
+- `bcl`: a `sub` logout mark written before 2.9.0 (value `1`) no longer
+  refuses every session of its person, fresh logins included (redirect loop
+  with the provider, #890): older sessions stay ended and a new login goes
+  through. A refusal by a mark is logged at `info`. See the
+  [upgrade note](docs/usage/upgrading.md).
+
 ### Added
 
 - `audit`: a directory change history for the console "History" view, **off by

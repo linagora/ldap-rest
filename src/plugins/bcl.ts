@@ -21,6 +21,7 @@ import DmPlugin from '../abstract/plugin.js';
 import type { DM } from '../bin/index.js';
 import type { OidcLogoutToken, OidcSessionClaims } from '../hooks.js';
 import type Store from '../lib/storage/store.js';
+import type { StoredRecord } from '../lib/storage/store.js';
 
 import type Storage from './storage.js';
 import { bclOptions } from './bcl.options.js';
@@ -36,10 +37,28 @@ export default class Bcl extends DmPlugin {
   private storage?: Storage;
   /** How long a tombstone is kept, in milliseconds. */
   private retention: number;
+  /** When this process built the plugin, in epoch seconds. */
+  private readonly processStart: number;
 
   constructor(server: DM) {
     super(server);
+    this.processStart = Math.floor(Date.now() / 1000);
     this.retention = this.options(bclOptions).bcl_retention * 1000;
+  }
+
+  /**
+   * Say that a session was refused because of a mark. The kind and the issuer
+   * only: the `sub` and `sid` identify a person and a session, and the
+   * mark's key already holds them where an operator can look.
+   */
+  private refused(
+    kind: string,
+    claims: OidcSessionClaims,
+    legacy: boolean
+  ): void {
+    this.logger.info(
+      `${this.name}: session refused by a ${kind} logout mark (iss=${claims.iss}${legacy ? ', legacy mark' : ''})`
+    );
   }
 
   /**
@@ -154,9 +173,9 @@ export default class Bcl extends DmPlugin {
         // The store answers null for a mark past its deadline, whatever its
         // sweeper has done — so a sweeper running late never keeps out
         // someone who has since logged in again.
-        let mark: string | null;
+        let found: StoredRecord | null;
         try {
-          mark = await this.store.get(NAMESPACE, key);
+          found = await this.store.getRecord(NAMESPACE, key);
         } catch (err) {
           // A read that could not be answered is no proof the session is
           // alive: refuse it, the fail-closed this plugin exists for.
@@ -165,24 +184,52 @@ export default class Bcl extends DmPlugin {
           );
           return [claims, false];
         }
-        if (mark === null) continue;
-        if (kind !== 'sub') return [claims, false];
+        if (found === null) continue;
+        const { value: mark, deadline } = found;
+        if (kind !== 'sub') {
+          this.refused(kind, claims, false);
+          return [claims, false];
+        }
         // A `sub` mark ends every session of that person that existed when
         // the logout was issued. A session issued at or after it survives, so
         // a later login stands; one issued before it, or one that carries no
         // issued-at to compare, is ended.
         //
-        // An upgrade can meet a `sub` mark a prior version wrote as the
-        // constant `'1'` rather than a time: read it as older than any
-        // session, so the logout it recorded still holds until it expires.
-        if (mark === '1') return [claims, false];
-        const since = Number(mark);
+        // A `sub` mark a release before 2.9.0 wrote holds the constant
+        // `'1'` rather than a time. Refusing every session of that person
+        // until it expires would also refuse the ones a fresh login created
+        // after the upgrade — a redirect loop with the provider — so it is
+        // read as a logout at an estimated time, and weighed like a dated
+        // mark: only the sessions that predate it are ended.
+        //
+        // The estimate errs late, so it lets no older session through as
+        // long as the retention was not raised since the write: the later of
+        // the mark's deadline minus the retention (a mark an old instance
+        // wrote during a rolling upgrade) and this process's start (a
+        // pre-2.9.0 mark predates it). A raised retention moves the first
+        // before the write, which the second covers only when the mark
+        // predates this process. A restart therefore re-dates
+        // the logout, for at most `--bcl-retention` after the upgrade, as
+        // '1' marks are only written by older releases. An estimate in the
+        // future (a retention lowered since) is ignored: it would refuse
+        // every fresh login until then.
+        const legacy = mark === '1';
+        const nowSeconds = Math.floor(Date.now() / 1000);
+        const estimate = Math.floor((deadline - this.retention) / 1000);
+        const since = legacy
+          ? Math.max(
+              estimate <= nowSeconds ? estimate : -Infinity,
+              this.processStart
+            )
+          : Number(mark);
         if (
           !Number.isFinite(since) ||
           claims.iat === undefined ||
           claims.iat < since
-        )
+        ) {
+          this.refused(kind, claims, legacy);
           return [claims, false];
+        }
       }
       return [claims, true];
     },
