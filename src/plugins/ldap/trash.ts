@@ -46,7 +46,7 @@ import { readOptions } from '../../config/options.js';
 import { linid1Options } from '../auth/auth.options.js';
 
 import type LdapEnterpriseRules from './enterpriseRules.js';
-import { trashOptions } from './ldap.options.js';
+import { organizationOptionsOf, trashOptions } from './ldap.options.js';
 
 class TrashPlugin extends DmPlugin {
   static optionDefinitions = trashOptions;
@@ -63,6 +63,9 @@ class TrashPlugin extends DmPlugin {
   private purgeIntervalSeconds: number = 3600;
   private purgeTimer?: ReturnType<typeof setInterval>;
   private storage: Storage | null = null;
+  private readonly topOrganization: string;
+  /** `--ldap-organization-class` but `top`, lowercased. */
+  private readonly organizationClasses: string[];
 
   constructor(dm: typeof DmPlugin.prototype.server) {
     super(dm);
@@ -104,6 +107,14 @@ class TrashPlugin extends DmPlugin {
     this.autoCreateTrash = settings.trash_auto_create !== 'false';
     this.retentionMs = settings.trash_retention_days * 86400_000;
     this.purgeIntervalSeconds = settings.trash_purge_interval;
+
+    // Read from the configuration, not from core/ldap/organizations: the
+    // trash must keep organizations out whether that plugin is loaded or not
+    const organizations = organizationOptionsOf(this.config);
+    this.topOrganization = organizations.ldap_top_organization;
+    this.organizationClasses = organizations.ldap_organization_class
+      .map(name => name.toLowerCase())
+      .filter(name => name !== 'top');
 
     this.logger.info(
       `Trash plugin initialized: base=${this.trashBase}, watched=${this.watchedBases.join(';')}, metadata=${this.addMetadata}`
@@ -147,6 +158,32 @@ class TrashPlugin extends DmPlugin {
     }
 
     return this.watchedBases.some(base => isDnInBranch(dn, base));
+  }
+
+  /**
+   * Whether `dn` names an organization: under `--ldap-top-organization` and
+   * holding one of `--ldap-organization-class`. Told from the stored
+   * objectClass, as core/ldap/organizations tells one: an `ou=` RDN is not
+   * enough, a deployment may file other entries under such a name. An entry
+   * that cannot be read is taken for an ordinary one: its delete is trashed.
+   */
+  private async isOrganization(dn: string): Promise<boolean> {
+    if (!this.topOrganization || this.organizationClasses.length === 0)
+      return false;
+    try {
+      if (!isDnInBranch(dn, this.topOrganization)) return false;
+      // As the server: what the entry is, whoever deletes it
+      const result = (await this.server.ldap.system.search(
+        { paged: false, scope: 'base', attributes: ['objectClass'] },
+        dn
+      )) as SearchResult;
+      const held = ([] as unknown[])
+        .concat(result.searchEntries?.[0]?.objectClass ?? [])
+        .map(name => String(name).toLowerCase());
+      return this.organizationClasses.some(name => held.includes(name));
+    } catch {
+      return false;
+    }
   }
 
   /**
@@ -519,6 +556,15 @@ class TrashPlugin extends DmPlugin {
             `Trash plugin: ${currentDn} not in watched branches, allowing native delete`
           );
           dnsToDelete.push(currentDn); // Allow native delete
+          continue;
+        }
+
+        // See docs/usage/plugins/ldap/trash.md#organizations
+        if (await this.isOrganization(currentDn)) {
+          this.logger.debug(
+            `Trash plugin: ${currentDn} is an organization, allowing native delete`
+          );
+          dnsToDelete.push(currentDn);
           continue;
         }
 

@@ -62,6 +62,16 @@ land in different containers, so neither deletion destroys the other. Entries
 filed directly under the trash base by earlier versions are still listed,
 restored and purged.
 
+### Organizations
+
+An organization — an entry under `--ldap-top-organization` holding one of
+`--ldap-organization-class` — is deleted, not trashed, even under a watched
+base: its delete cannot be undone. The trash restores single entries, not an
+organization tree. With [`core/ldap/organizations`](organizations.md) loaded,
+the delete is refused while the organization still holds a live entry or a
+sub-organization; the entries waiting in the trash do not count, and a restore
+attaches them to another organization.
+
 ## Listing, restoring and purging
 
 `core/ldap/trashApi` serves the trash over REST. Load it next to
@@ -116,8 +126,9 @@ reports this as `features.trash.membershipRestore`.
 `features.trash.base` (`--trash-base`) and `features.trash.watchedBases`
 (`--trash-watched-bases`, as configured). A delete goes to the trash when the
 entry is not under `base` and either `watchedBases` is empty or the entry is
-under one of its bases, compared RDN by RDN and without regard to case;
-any other delete is final.
+under one of its bases, compared RDN by RDN and without regard to case,
+and the entry is not an [organization](#organizations); any other delete is
+final.
 
 Where the entry came from and when are read back from the trash metadata in
 its `description`, so the listing shows them (with the entry's display name,

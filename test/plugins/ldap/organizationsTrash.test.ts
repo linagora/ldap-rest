@@ -80,7 +80,7 @@ describe('LDAP Organizations Plugin - trashed entries', function () {
         .catch(() => undefined);
     }
     await server.ldap.system.delete(orgDn).catch(() => undefined);
-    // The organization itself is under a watched base: it is trashed too
+    // Left by a failed run only: an organization is not trashed
     const trashedOrg = trashDnFor(orgDn, trashBase);
     await server.ldap.system.delete(trashedOrg).catch(() => undefined);
     await server.ldap.system
@@ -101,18 +101,20 @@ describe('LDAP Organizations Plugin - trashed entries', function () {
 
     await plugin.isEmptyOrganization(orgDn);
     await server.ldap.delete(orgDn);
-    // Deleting the organization is itself intercepted (it sits under the
-    // watched base): it is moved to the trash, not removed
+    // Under the watched base, but an organization: deleted, not trashed
     let gone: unknown;
     await server.ldap.system
       .search({ paged: false, scope: 'base', filter: '(objectClass=*)' }, orgDn)
       .catch(e => (gone = e));
     expect(String(gone)).to.match(/NoSuchObject/);
-    const moved = (await server.ldap.system.search(
-      { paged: false, scope: 'base', filter: '(objectClass=*)' },
-      trashDnFor(orgDn, trashBase)
-    )) as { searchEntries: unknown[] };
-    expect(moved.searchEntries).to.have.length(1);
+    let notTrashed: unknown;
+    await server.ldap.system
+      .search(
+        { paged: false, scope: 'base', filter: '(objectClass=*)' },
+        trashDnFor(orgDn, trashBase)
+      )
+      .catch(e => (notTrashed = e));
+    expect(String(notTrashed)).to.match(/NoSuchObject/);
   });
 
   it('still refuses an organization holding a live account', async function () {
