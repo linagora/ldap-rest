@@ -237,15 +237,12 @@ does.
 
 #### Trash
 
-The [trash](../ldap/trash.md) turns a delete into a move that no request
-hook judges, and that runs before or after this plugin's delete guard
-depending on the order the plugins were loaded in. Keep the domain branch
-out of `--trash-watched-bases`, which watches every branch when empty: the
-plugin warns at startup when the domains are watched.
-If it is, a domain moved to the trash is removed from James unless an
-address is still at it, in which case it is kept and an error logged; one
-moved back from the trash is created again. The organizations linking it
-are not checked.
+The [trash](../ldap/trash.md) runs after this plugin's delete guard: a
+domain an organization links or an address uses is refused, not trashed. A
+domain the trash takes is removed from James; one moved back from the trash
+is created again. A move made outside a request, by a script for instance,
+is followed the same way, except that a domain an address is still at is
+kept in James and an error logged.
 
 The domains are pushed as the directory changes: those it held before the
 plugin was loaded are not created in James at startup.

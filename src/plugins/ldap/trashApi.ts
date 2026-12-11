@@ -51,7 +51,6 @@ import {
 import {
   entryKind,
   getRdn,
-  isDnInBranch,
   normalizeDn,
   organizationLink,
 } from '../../lib/utils.js';
@@ -59,7 +58,11 @@ import type Storage from '../storage.js';
 
 import type LdapEnterpriseRules from './enterpriseRules.js';
 import type TrashPlugin from './trash.js';
-import { trashOptionsOf } from './ldap.options.js';
+import {
+  isOrganizationEntry,
+  organizationOptionsOf,
+  trashOptionsOf,
+} from './ldap.options.js';
 
 export const TrashIdParams = Type.Object({
   id: Type.String({
@@ -88,8 +91,8 @@ export const TrashRestoreBody = Type.Object(
     organization: Type.Optional(
       Type.String({
         description:
-          'The organization to attach the restored entry to when its ' +
-          'original one is gone (its DN). Defaults to the original one.',
+          'The organization to attach the restored entry to (its DN). ' +
+          'Defaults to the original one; required when that one is gone.',
       })
     ),
   },
@@ -211,7 +214,12 @@ export default class TrashApi extends DmPlugin {
         200: { schema: TrashRestored, description: 'Entry restored' },
         403: { schema: TrashError, description: 'Organization not allowed' },
         404: { schema: TrashError, description: 'No such trashed entry' },
-        409: { schema: TrashError, description: 'Identifier or mail retaken' },
+        409: {
+          schema: TrashError,
+          description:
+            'Identifier or mail retaken, or the original organization is ' +
+            'gone and no organization was given',
+        },
         503: {
           schema: TrashError,
           description: 'Uniqueness could not be verified',
@@ -461,6 +469,7 @@ export default class TrashApi extends DmPlugin {
         linkAttr,
         req
       );
+    else await this.assertOrganizationKept(originalDn, entry);
 
     // Held until the entry is back in place, so a concurrent restore or write
     // cannot take a value this one just found free (the move enforces none).
@@ -533,29 +542,39 @@ export default class TrashApi extends DmPlugin {
   }
 
   /**
+   * Refuse a restore with the stored link when that organization is gone:
+   * the entry would come back attached to nothing a console lists, out of
+   * every local administrator's reach. Called once the caller is known to
+   * manage the entry, so the answer reveals nothing to anyone else.
+   */
+  private async assertOrganizationKept(
+    originalDn: string,
+    entry: AttributesList
+  ): Promise<void> {
+    const linked = this.organizationOf(entry);
+    if (linked && !(await this.isOrganization(linked)))
+      throw new ConflictError(
+        `Cannot restore ${originalDn}: its organization ${linked} no longer exists, name the organization to restore it into`
+      );
+  }
+
+  /**
    * Whether a DN names an organization: it sits under `--ldap-top-organization`
    * and carries one of `--ldap-organization-class`. Checked before a re-home so
    * the link cannot be pointed at an ordinary entry (a user DN), and so the
    * post-move link write is not refused after the move already happened.
    */
   private async isOrganization(dn: string): Promise<boolean> {
-    const top = this.config.ldap_top_organization;
-    if (top && !isDnInBranch(dn, top)) return false;
-    const classes = (this.config.ldap_organization_class ?? [])
-      .filter(name => name.toLowerCase() !== 'top')
-      .map(name => name.toLowerCase());
     try {
       const result = (await this.server.ldap.system.search(
         { paged: false, scope: 'base', attributes: ['objectClass'] },
         dn
       )) as SearchResult;
-      const entry = result.searchEntries?.[0];
-      if (!entry) return false;
-      if (classes.length === 0) return true;
-      const held = ([] as unknown[])
-        .concat(entry.objectClass ?? [])
-        .map(name => String(name).toLowerCase());
-      return classes.some(name => held.includes(name));
+      return isOrganizationEntry(
+        dn,
+        result.searchEntries?.[0]?.objectClass,
+        organizationOptionsOf(this.config)
+      );
     } catch {
       return false;
     }

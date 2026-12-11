@@ -151,6 +151,7 @@ export const OrganizationSearchQuery = Type.Object({
 
 import {
   organizationOptions,
+  hasOrganizationClass,
   type OrganizationOptions,
 } from './ldap.options.js';
 
@@ -535,9 +536,10 @@ export default class LdapOrganizations extends DmPlugin {
      * summary: Delete organization
      * description: |
      *   Deletes the organizational unit identified by `:dn`. The operation is
-     *   rejected with **409 Conflict** when any entry still references this
-     *   organization via the organization-link attribute (i.e. the OU is not
-     *   empty).
+     *   rejected with **409 Conflict** when the OU is not empty: an entry
+     *   outside the trash still references this organization via the
+     *   organization-link attribute, or the OU has child entries
+     *   (sub-organizations).
      * responses:
      *   '200':
      *     description: Organization deleted.
@@ -950,12 +952,40 @@ export default class LdapOrganizations extends DmPlugin {
 
   async isEmptyOrganization(dn: string): Promise<void> {
     // As the server: an organization still holding entries is not empty, whoever may read them
-    const res = await this.server.ldap.system.search({
+    const res = (await this.server.ldap.system.search({
       paged: false,
       filter: `(${this.settings.ldap_organization_link_attribute}=${escapeLdapFilter(dn)})`,
-    });
-    if ((res as SearchResult).searchEntries.length > 0)
+      attributes: ['dn'],
+    })) as SearchResult;
+    // A trashed entry keeps its link, but the console lists and trees leave
+    // the trash out: the organization looks empty and a refusal naming nothing
+    // visible would hold for the whole retention. The entry is not lost: a
+    // restore accepts `{organization}` to attach it elsewhere (and refuses an
+    // organization that does not exist) when its original one is gone.
+    const trashBase = this.config.trash_base;
+    const live = res.searchEntries.filter(
+      e => !trashBase || !isDnInBranch(e.dn, trashBase)
+    );
+    if (live.length > 0)
       throw new ConflictError(`Organization ${dn} is not empty`);
+    // The directory refuses to delete a non-leaf entry, with a code that
+    // would answer 500
+    let children: SearchResult;
+    try {
+      // As the server: a child the caller cannot read still holds the delete
+      children = (await this.server.ldap.system.search(
+        { paged: false, scope: 'one', sizeLimit: 1, attributes: ['dn'] },
+        dn
+      )) as SearchResult;
+    } catch (err) {
+      // No such entry: the delete answers that
+      if (extractLdapCode(err) === 32) return;
+      throw err;
+    }
+    if (children.searchEntries.length > 0)
+      throw new ConflictError(
+        `Organization ${dn} is not empty: it has sub-organizations or child entries`
+      );
   }
 
   /**
@@ -964,14 +994,7 @@ export default class LdapOrganizations extends DmPlugin {
    * @returns True if entry is an organisation, false otherwise
    */
   isOu(entry: AttributesList): boolean {
-    if (!entry.objectClass) return false;
-    // A single value is read back as a string, not a one-element array.
-    const entryClasses = ([] as unknown[])
-      .concat(entry.objectClass)
-      .map(c => String(c).toLowerCase());
-    return this.settings.ldap_organization_class
-      .filter(c => c.toLowerCase() !== 'top')
-      .some(c => entryClasses.includes(c.toLowerCase()));
+    return hasOrganizationClass(entry.objectClass, this.settings);
   }
 
   /**
@@ -1006,7 +1029,7 @@ export default class LdapOrganizations extends DmPlugin {
     }
     if (!entry || !top || !isDnInBranch(dn, top))
       throw new NotFoundError(`Organization ${dn} not found`);
-    if (!this.isOu(entry))
+    if (!hasOrganizationClass(entry.objectClass, this.settings))
       throw new BadRequestError(`${dn} is not an organizational unit`);
   }
 

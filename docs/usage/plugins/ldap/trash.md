@@ -62,6 +62,17 @@ land in different containers, so neither deletion destroys the other. Entries
 filed directly under the trash base by earlier versions are still listed,
 restored and purged.
 
+### Organizations
+
+An organization — an entry under `--ldap-top-organization` holding one of
+`--ldap-organization-class` — is deleted, not trashed, even under a watched
+base: its delete cannot be undone. The trash is meant to restore single entries,
+not an organization tree. With [`core/ldap/organizations`](organizations.md) loaded,
+the delete is refused while the organization still holds a live entry or a
+sub-organization; the entries waiting in the trash do not count, and a restore
+attaches them to another organization. Without that plugin the directory
+itself refuses a non-leaf organization and the API answers `500`.
+
 ## Listing, restoring and purging
 
 `core/ldap/trashApi` serves the trash over REST. Load it next to
@@ -78,8 +89,9 @@ restored and purged.
 refused with a 400. `GET /api/v1/trash`
 accepts `?organization=<dn>` to keep only entries deleted from one
 organization, and `?limit=<n>`. `POST …/restore` accepts
-`{ "organization": "<dn>" }` to attach the entry to another organization when
-its original one is gone.
+`{ "organization": "<dn>" }` to attach the entry to another organization. It
+is required when the organization the entry links is gone: without it, the
+restore is refused with `409`.
 
 **Scope.** An entry is listed, restored or purged only to a caller who could
 write it in the organization it was deleted from, judged by the authorization
@@ -115,8 +127,9 @@ is still trashed and restored, but those cannot be recovered;
 `features.trash.base` (`--trash-base`) and `features.trash.watchedBases`
 (`--trash-watched-bases`, as configured). A delete goes to the trash when the
 entry is not under `base` and either `watchedBases` is empty or the entry is
-under one of its bases, compared RDN by RDN and without regard to case;
-any other delete is final.
+under one of its bases, compared RDN by RDN and without regard to case,
+and the entry is not an [organization](#organizations); any other delete is
+final.
 
 Where the entry came from and when are read back from the entry, so the
 listing shows them (with the entry's display name, kind and mail) with or
@@ -165,10 +178,6 @@ ldap-rest \
 ```
 
 This only intercepts deletes from `ou=users` and `ou=groups`. Deletes from other branches proceed normally.
-
-With `twake/james`, keep the mail domains out of the trash: a domain moved
-there skips the check that it is still in use, see
-[Trash](../integrations/james-mail.md#trash).
 
 ### Disable Metadata
 
@@ -287,7 +296,12 @@ If you get permission errors, check your LDAP ACLs and ensure the bind DN can:
 
 ## Hooks
 
-This plugin uses the `ldapdeleterequest` hook to intercept delete operations before they occur.
+This plugin uses the `ldapdeleterequest` hook to intercept delete operations
+before they occur. Once every plugin is loaded, it moves that hook after the
+other plugins', so a delete another plugin refuses — a non-empty organization
+or group, a mail domain in use — is refused, not trashed. Only
+[tombstone](../integrations/tombstone.md), which never watches the same
+branches, runs after it.
 
 ## Limitations
 

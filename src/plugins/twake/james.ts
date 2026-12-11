@@ -413,7 +413,7 @@ export default class James extends TwakePlugin {
       return [dn, changes, op, req];
     },
     ldapdeleterequest: async ([dn, req]: [string | string[], Request?]) => {
-      // The trash leaves no DN for what it moved instead
+      // A plugin that took the delete over before this one leaves no DN
       for (const target of Array.isArray(dn) ? dn : [dn])
         if (target) await this.guardDomainRemoval(target, 'delete');
       return [dn, req] as [string | string[], Request?];
@@ -766,39 +766,6 @@ export default class James extends TwakePlugin {
   private domainsOf(entry: AttributesList | null): string[] {
     const attribute = entry?.dn && this.domainAttribute(String(entry.dn));
     return attribute ? mailDomains(valuesOf(entry, attribute)) : [];
-  }
-
-  /**
-   * The trash turns a delete into a move no request hook sees, and whether
-   * the delete guard below runs before it depends on the order the plugins
-   * were loaded in: say so when the trash watches the domains.
-   */
-  afterLoad(): void {
-    if (!this.server.loadedPlugins['trash']) return;
-    const watched = String(this.config.trash_watched_bases ?? '')
-      .split(';')
-      .map(base => base.trim())
-      .filter(Boolean);
-    for (const { base } of domainBranches(this.server)) {
-      // Without a list, the trash watches every branch
-      const by = watched.length
-        ? watched.find(dn => {
-            try {
-              return isDnInBranch(base, dn) || isDnInBranch(dn, base);
-            } catch {
-              return false;
-            }
-          })
-        : 'every branch';
-      if (by)
-        this.logger.warn(
-          `James: the trash watches the mail domains of ${base} ` +
-            `(--trash-watched-bases: ${by}): a domain deleted there may skip ` +
-            `the check that it is still in use; leave the domain branch out ` +
-            `of the trash, see ` +
-            `docs/usage/plugins/integrations/james-mail.md#trash`
-        );
-    }
   }
 
   /**

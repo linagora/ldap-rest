@@ -9,6 +9,21 @@
   with the provider, #890): older sessions stay ended and a new login goes
   through. A refusal by a mark is logged at `info`. See the
   [upgrade note](docs/usage/upgrading.md).
+- `ldap/organizations`: an organization whose accounts wait in the trash can be
+  deleted; they can still be restored into another organization
+  ([details](docs/usage/plugins/ldap/trash.md#organizations), #889).
+- `ldap/organizations`: deleting an organization that has sub-organizations or
+  other child entries is refused with `409` instead of failing with `500`.
+- `ldap/trashApi`: restoring an entry whose organization was deleted is
+  refused with `409` until another organization is chosen, instead of bringing
+  the entry back attached to no organization.
+- `ldap/trash`: a delete another plugin refuses — a group with members, an
+  organization or a mail domain still in use — is refused instead of being
+  moved to the trash, whatever order the plugins load in. `twake/james` no
+  longer warns when the trash watches the mail domains.
+- `twake/nomenclature/twakeListType`: labels for `internalList` and
+  `domainRestrictedList`, and the five list types Twake Mail understands are
+  documented (#891).
 
 ### Added
 
@@ -63,6 +78,9 @@
 
 ### Changed
 
+- `ldap/trash`: an organization is deleted, not moved to the trash, even under
+  a watched base
+  ([upgrade note](docs/usage/upgrading.md#organizations-are-no-longer-trashed)).
 - `core/ldap/trash`: a deleted entry is filed under a container named after
   its original parent, `<rdn>,ou=<digest>,<trash base>`, and keeps the last
   deletion of each DN. A delete no longer destroys a trashed entry of the same

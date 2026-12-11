@@ -378,13 +378,13 @@ describe('James Plugin - mail domains', () => {
 });
 
 /**
- * The trash turns a delete into a move no request hook sees, and runs here
- * before the plugin's delete guard: the move is followed, and a domain still
- * in use kept.
+ * The trash turns a delete into a move no request hook sees. Registered
+ * before the plugin, and until the server's afterLoad puts it after the
+ * delete guard, it runs first: the move is followed, and a domain still in
+ * use kept.
  */
 describe('James Plugin - mail domains in the trash', () => {
   let dm: DM;
-  let james: James;
   let calls: string[];
   let settled: (dn: string, write: () => Promise<unknown>) => Promise<void>;
   let moved: (dn: string, write: () => Promise<unknown>) => Promise<void>;
@@ -423,7 +423,7 @@ describe('James Plugin - mail domains in the trash', () => {
     user = `uid=jamestrashuser,${base}`;
 
     nock.disableNetConnect();
-    ({ dm, james, calls, settled, moved, added } = await jamesServer(
+    ({ dm, calls, settled, moved, added } = await jamesServer(
       'http://james.trash.test:8000',
       async server => {
         server.config.trash_base = trashBase;
@@ -504,36 +504,25 @@ describe('James Plugin - mail domains in the trash', () => {
     expect(domainCalls()).to.eql([]);
   });
 
-  it('warns at startup that the trash watches the domains', () => {
-    const warned: string[] = [];
-    const warn = james.logger.warn;
-    james.logger.warn = ((message: string) => {
-      warned.push(String(message));
-      return james.logger;
-    }) as typeof warn;
-    try {
-      james.afterLoad();
-    } finally {
-      james.logger.warn = warn;
-    }
-    expect(warned.join('\n')).to.match(
-      /the trash watches the mail domains .*--trash-watched-bases/
+  // Last: the chain keeps the order the server's afterLoad gives it
+  it('refuses, once the plugins are loaded, the trash a domain in use', async () => {
+    dm.afterLoad();
+    await added(user, () =>
+      dm.ldap.add(user, {
+        objectClass: ['top', 'inetOrgPerson'],
+        uid: 'jamestrashuser',
+        cn: 'Trash',
+        sn: 'Trash',
+        mail: 'officer@trash.gov.mn',
+      })
     );
-    // Without a list, the trash watches every branch
-    warned.length = 0;
-    const listed = dm.config.trash_watched_bases;
-    dm.config.trash_watched_bases = '';
-    james.logger.warn = ((message: string) => {
-      warned.push(String(message));
-      return james.logger;
-    }) as typeof warn;
-    try {
-      james.afterLoad();
-    } finally {
-      james.logger.warn = warn;
-      dm.config.trash_watched_bases = listed;
-    }
-    expect(warned.join('\n')).to.match(/every branch/);
+    calls.length = 0;
+    expect(await refusal(dm.ldap.delete(customs))).to.match(
+      /addresses at trash\.gov\.mn still exist/
+    );
+    expect(await exists(customs)).to.equal(true);
+    expect(await exists(trashed)).to.equal(false);
+    expect(domainCalls()).to.eql([]);
   });
 });
 

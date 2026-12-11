@@ -100,6 +100,19 @@ are and are still restored and purged.
 - The account ldap-rest binds with must be allowed to create entries anywhere
   under `--trash-base`, not only directly beneath it.
 
+### Organizations are no longer trashed
+
+**Who is affected:** deployments loading `core/ldap/trash` whose
+`--trash-watched-bases` covers the organization tree, or is empty.
+
+Deleting an organization now removes it for good: it no longer goes to the
+trash and cannot be restored. Organizations already in the trash stay there
+until purged. One an earlier release trashed together with its sub-tree
+cannot be purged by the retention (it is not a leaf: a warning is logged each
+run) and stays until removed by hand, leaf first; only a childless
+organization goes at the end of the retention
+([details](plugins/ldap/trash.md#organizations)).
+
 ## From 2.9.0
 
 ### LemonLDAP::NG location keys are written decoded

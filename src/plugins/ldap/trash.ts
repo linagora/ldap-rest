@@ -45,7 +45,12 @@ import { readOptions } from '../../config/options.js';
 import { linid1Options } from '../auth/auth.options.js';
 
 import type LdapEnterpriseRules from './enterpriseRules.js';
-import { trashOptions } from './ldap.options.js';
+import {
+  isOrganizationEntry,
+  organizationOptionsOf,
+  trashOptions,
+  type OrganizationOptions,
+} from './ldap.options.js';
 
 class TrashPlugin extends DmPlugin {
   static optionDefinitions = trashOptions;
@@ -62,6 +67,8 @@ class TrashPlugin extends DmPlugin {
   private purgeIntervalSeconds: number = 3600;
   private purgeTimer?: ReturnType<typeof setInterval>;
   private storage: Storage | null = null;
+  private organizations!: OrganizationOptions;
+  /** `--ldap-organization-class` but `top`, lowercased. */
 
   constructor(dm: typeof DmPlugin.prototype.server) {
     super(dm);
@@ -104,6 +111,10 @@ class TrashPlugin extends DmPlugin {
     this.retentionMs = settings.trash_retention_days * 86400_000;
     this.purgeIntervalSeconds = settings.trash_purge_interval;
 
+    // Read from the configuration, not from core/ldap/organizations: the
+    // trash must keep organizations out whether that plugin is loaded or not
+    this.organizations = organizationOptionsOf(this.config);
+
     this.logger.info(
       `Trash plugin initialized: base=${this.trashBase}, watched=${this.watchedBases.join(';')}, metadata=${this.addMetadata}`
     );
@@ -126,6 +137,23 @@ class TrashPlugin extends DmPlugin {
     this.startPurging();
   }
 
+  /**
+   * Near the end of the delete chain: the DNs the trash moves leave the list,
+   * so a plugin refusing a delete (a non-empty organization or group, a mail
+   * domain in use) must judge it first. Only core/twake/tombstone, which
+   * promises to be last, comes after it; the two watch disjoint branches (the
+   * tombstone refuses to start otherwise), and `afterLoad` runs in no set
+   * order, so its hook is put back last here whichever ran first.
+   */
+  afterLoad(): void {
+    const own = this.hooks.ldapdeleterequest;
+    if (!own) return;
+    this.hookBus.toLast('ldapdeleterequest', own);
+    const tombstone =
+      this.server.loadedPlugins['twakeTombstone']?.hooks?.ldapdeleterequest;
+    if (tombstone) this.hookBus.toLast('ldapdeleterequest', tombstone);
+  }
+
   close(): void {
     if (this.purgeTimer) clearInterval(this.purgeTimer);
     this.purgeTimer = undefined;
@@ -146,6 +174,33 @@ class TrashPlugin extends DmPlugin {
     }
 
     return this.watchedBases.some(base => isDnInBranch(dn, base));
+  }
+
+  /**
+   * Whether `dn` names an organization, told from the stored objectClass as
+   * core/ldap/organizations tells one: an `ou=` RDN is not enough. An entry
+   * that cannot be read is taken for an ordinary one: its delete is trashed.
+   */
+  private async isOrganization(dn: string): Promise<boolean> {
+    if (
+      !this.organizations.ldap_top_organization ||
+      !isDnInBranch(dn, this.organizations.ldap_top_organization)
+    )
+      return false;
+    try {
+      // As the server: what the entry is, whoever deletes it
+      const result = (await this.server.ldap.system.search(
+        { paged: false, scope: 'base', attributes: ['objectClass'] },
+        dn
+      )) as SearchResult;
+      return isOrganizationEntry(
+        dn,
+        result.searchEntries?.[0]?.objectClass,
+        this.organizations
+      );
+    } catch {
+      return false;
+    }
   }
 
   /**
@@ -511,6 +566,15 @@ class TrashPlugin extends DmPlugin {
             `Trash plugin: ${currentDn} not in watched branches, allowing native delete`
           );
           dnsToDelete.push(currentDn); // Allow native delete
+          continue;
+        }
+
+        // See docs/usage/plugins/ldap/trash.md#organizations
+        if (await this.isOrganization(currentDn)) {
+          this.logger.debug(
+            `Trash plugin: ${currentDn} is an organization, allowing native delete`
+          );
+          dnsToDelete.push(currentDn);
           continue;
         }
 
