@@ -30,12 +30,15 @@ picks one per branch:
 
 The tombstone moves itself last in the `ldapdeleterequest` and
 `ldapaddrequest` chains (`hookBus.toLast`), so every plugin that may refuse
-has judged. The trash does not: it runs in load order, after the authorization
-judges but possibly before another plugin that can refuse a delete
-(`organizations`, `enterpriseRules`, `james`). A plugin that refuses a delete
-and loads after the trash refuses one that has already been moved. The
-tombstone is written by the server, not as the caller: the caller's delete
-right is what was judged.
+has judged. The trash, from its own `afterLoad`, moves its `ldapdeleterequest`
+hook to the end too, then puts the tombstone's back after it: the
+authorization judges, then the plugins that can refuse a delete
+(`organizations`, `enterpriseRules`, `james`…), then the trash, then the
+tombstone, whatever order the plugins loaded in. The tombstone is written by
+the server, not as the caller: the caller's delete right is what was judged.
+
+Organizations are deleted, not trashed: the trash restores single entries,
+not an organization tree.
 
 SCIM treats a tombstone as gone: its reads carry a not-deleted filter, so
 reads answer 404 and lists omit it; a create with the same identity erases
@@ -57,8 +60,9 @@ any pattern and refuses too.
   branch.
 - Trash and tombstone cannot watch the same branch; the startup check names
   the overlap.
-- A deployment that loads the trash must load it before the plugins that can
-  refuse a delete, or accept that a refusal can come after the entry moved.
+- A plugin a host registers once the server started comes after the trash
+  and the tombstone in the delete chain: a refusal it makes comes after the
+  entry moved.
 - A tombstone cannot be restored: clearing its deleted attribute by hand is
   not a supported operation.
 - Trash moves the entry, so its DN changes and references to it are not

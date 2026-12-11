@@ -138,6 +138,23 @@ class TrashPlugin extends DmPlugin {
     this.startPurging();
   }
 
+  /**
+   * Near the end of the delete chain: the DNs the trash moves leave the list,
+   * so a plugin refusing a delete (a non-empty organization or group, a mail
+   * domain in use) must judge it first. Only core/twake/tombstone, which
+   * promises to be last, comes after it; the two watch disjoint branches (it
+   * refuses to start otherwise), and `afterLoad` runs in no set order, so its
+   * hook is put back last here whichever ran first.
+   */
+  afterLoad(): void {
+    const own = this.hooks.ldapdeleterequest;
+    if (!own) return;
+    this.hookBus.toLast('ldapdeleterequest', own);
+    const tombstone =
+      this.server.loadedPlugins['twakeTombstone']?.hooks?.ldapdeleterequest;
+    if (tombstone) this.hookBus.toLast('ldapdeleterequest', tombstone);
+  }
+
   close(): void {
     if (this.purgeTimer) clearInterval(this.purgeTimer);
     this.purgeTimer = undefined;

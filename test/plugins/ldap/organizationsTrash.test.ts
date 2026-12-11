@@ -1,6 +1,8 @@
 import { expect } from 'chai';
 
 import { DM } from '../../../src/bin';
+import LdapEnterpriseRules from '../../../src/plugins/ldap/enterpriseRules';
+import LdapFlatGeneric from '../../../src/plugins/ldap/flatGeneric';
 import LdapOrganizations from '../../../src/plugins/ldap/organizations';
 import TrashPlugin from '../../../src/plugins/ldap/trash';
 import { trashDnFor, trashContainerOf } from '../../../src/lib/trashSlot';
@@ -123,5 +125,105 @@ describe('LDAP Organizations Plugin - trashed entries', function () {
     let refused: unknown;
     await server.ldap.delete(orgDn).catch(e => (refused = e));
     expect(String(refused)).to.match(/is not empty/);
+  });
+});
+
+/**
+ * Plugins of the parallel batch register in no set order: the trash may
+ * subscribe before a plugin refusing a delete. The server's afterLoad moves
+ * it after them, or it would move an entry they were about to refuse.
+ */
+describe('Trash registered before the delete guards', function () {
+  before(function () {
+    skipIfMissingEnvVars(this, [...LDAP_ENV_VARS_WITH_ORG]);
+  });
+
+  let server: DM;
+  let linkAttr: string;
+  const stamp = Date.now();
+  const base = process.env.DM_LDAP_BASE as string;
+  const orgDn = `ou=guardorg${stamp},${process.env.DM_LDAP_TOP_ORGANIZATION}`;
+  const userDn = `uid=guarduser${stamp},${base}`;
+  const listDn = `cn=guardlist${stamp},ou=lists,ou=groups,${base}`;
+  const trashBase =
+    process.env.DM_TRASH_BASE || `ou=trash,${process.env.DM_LDAP_BASE}`;
+
+  before(async function () {
+    this.timeout(15000);
+    server = new DM();
+    await server.ready;
+    server.config.trash_base = trashBase;
+    server.config.trash_watched_bases = base;
+    // The shipped schema declaring `deleteGuard: nonEmpty`
+    server.config.ldap_flat_schema = ['./static/schemas/example/groups.json'];
+    await server.registerPlugin('trash', new TrashPlugin(server));
+    await server.registerPlugin(
+      'ldapOrganizations',
+      new LdapOrganizations(server)
+    );
+    await server.registerPlugin('ldapFlatGeneric', new LdapFlatGeneric(server));
+    await server.registerPlugin(
+      'ldapEnterpriseRules',
+      new LdapEnterpriseRules(server)
+    );
+    server.afterLoad();
+    linkAttr = server.config.ldap_organization_link_attribute as string;
+  });
+
+  after(async function () {
+    this.timeout(15000);
+    if (!server) return;
+    await server.ldap.system
+      .modify(listDn, { replace: { member: 'cn=fakeuser' } })
+      .catch(() => undefined);
+    for (const dn of [userDn, listDn, orgDn]) {
+      await server.ldap.system.delete(dn).catch(() => undefined);
+      await server.ldap.system
+        .delete(trashDnFor(dn, trashBase))
+        .catch(() => undefined);
+    }
+  });
+
+  const exists = (dn: string): Promise<boolean> =>
+    server.ldap.system
+      .search({ paged: false, scope: 'base', attributes: ['1.1'] }, dn)
+      .then(() => true)
+      .catch(() => false);
+
+  it('refuses an organization holding a live account', async function () {
+    this.timeout(15000);
+    await server.ldap.add(orgDn, {
+      objectClass: ['organizationalUnit', 'top'],
+      ou: `guardorg${stamp}`,
+    });
+    await server.ldap.add(userDn, {
+      objectClass: ['top', 'inetOrgPerson', 'twakeWhitePages'],
+      uid: `guarduser${stamp}`,
+      cn: 'guard',
+      sn: 'guard',
+      [linkAttr]: orgDn,
+    });
+    let refused: unknown;
+    await server.ldap.delete(orgDn).catch(e => (refused = e));
+    expect(String(refused)).to.match(/is not empty/);
+    expect(await exists(orgDn)).to.equal(true);
+    expect(await exists(trashDnFor(orgDn, trashBase))).to.equal(false);
+  });
+
+  it('refuses a group with members instead of trashing it', async function () {
+    this.timeout(15000);
+    await server.ldap.add(listDn, {
+      objectClass: ['top', 'groupOfNames', 'twakeStaticGroup'],
+      cn: `guardlist${stamp}`,
+      member: ['cn=fakeuser', userDn],
+    });
+    let refused: { statusCode?: number } | undefined;
+    await server.ldap
+      .delete(listDn)
+      .catch((e: { statusCode?: number }) => (refused = e));
+    expect(refused?.statusCode).to.equal(409);
+    expect(String(refused)).to.match(/still has 1 member\(s\)/);
+    expect(await exists(listDn)).to.equal(true);
+    expect(await exists(trashDnFor(listDn, trashBase))).to.equal(false);
   });
 });

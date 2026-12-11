@@ -167,10 +167,6 @@ ldap-rest \
 
 This only intercepts deletes from `ou=users` and `ou=groups`. Deletes from other branches proceed normally.
 
-With `twake/james`, keep the mail domains out of the trash: a domain moved
-there skips the check that it is still in use, see
-[Trash](../integrations/james-mail.md#trash).
-
 ### Disable Metadata
 
 ```bash
@@ -286,7 +282,12 @@ If you get permission errors, check your LDAP ACLs and ensure the bind DN can:
 
 ## Hooks
 
-This plugin uses the `ldapdeleterequest` hook to intercept delete operations before they occur.
+This plugin uses the `ldapdeleterequest` hook to intercept delete operations
+before they occur. Once every plugin is loaded, it moves that hook after the
+other plugins', so a delete another plugin refuses — a non-empty organization
+or group, a mail domain in use — is refused, not trashed. Only
+[tombstone](../integrations/tombstone.md), which never watches the same
+branches, runs after it.
 
 ## Limitations
 

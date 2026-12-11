@@ -11,6 +11,10 @@
 - `ldap/trash`: an organization is deleted, not moved to the trash, even under
   a watched base
   ([upgrade note](docs/usage/upgrading.md#organizations-are-no-longer-trashed)).
+- `ldap/trash`: a delete another plugin refuses — a group with members, an
+  organization or a mail domain still in use — is refused instead of being
+  moved to the trash, whatever order the plugins load in. `twake/james` no
+  longer warns when the trash watches the mail domains.
 - `twake/nomenclature/twakeListType`: labels for `internalList` and
   `domainRestrictedList`, and the five list types Twake Mail understands are
   documented (#891).
