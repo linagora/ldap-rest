@@ -1,12 +1,1 @@
-[
-  {
-    "id": "tar",
-    "until": "2026-12-31",
-    "reason": "Every tar 7.x is affected and the fixes are in 8.x, which node-gyp 13.1.0 cannot use (its header extraction fails with tar 8). tar reaches production only through re2's install-time build (re2 > node-gyp > tar), which extracts the Node headers node-gyp downloads from nodejs.org; the server never loads tar nor reads a caller's archive. Drop once node-gyp takes tar 8."
-  },
-  {
-    "id": "GHSA-qmhq-mh7j-xr7c",
-    "until": "2027-01-15",
-    "reason": "The flaw is in the SRV lookup of mongodb+srv:// URLs; mongodb:// ones are not affected, and the fix is only in mongodb 7.8.0. mongodb 4.x reaches production only through @lemonldap-ng/conf-mongodb (lemonldap-ng-handler > @lemonldap-ng/conf > @lemonldap-ng/conf-mongodb, optional), which builds a mongodb://host:port/ URL whatever its settings, so no SRV lookup is made, and is loaded only when the LemonLDAP::NG configuration is stored in MongoDB. Drop once @lemonldap-ng/conf-mongodb takes mongodb 7.8."
-  }
-]
+[]

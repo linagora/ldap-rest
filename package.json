@@ -887,6 +887,7 @@
     "re2": true
   },
   "overrides": {
+    "cssnano": "^10.1.1",
     "diff": ">=8.0.3",
     "glob": ">=11.1.0",
     "minimatch": "^11.0.1",
