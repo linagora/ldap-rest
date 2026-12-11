@@ -36,8 +36,8 @@ whose other tools read a deletion date written with
   empty). See
   [feeding Twake Quota](plugins/integrations/lifecycle-events.md#feeding-twake-quota).
 - A source naming the deletion-date attribute in a `deleted` event, such as
-  `"deletedAt": "$roomNumber"`, now carries the time of a removal too, where
-  it was left out unless the entry held a date.
+  `"deletedAt": "$roomNumber"`, now carries the time a removal was observed,
+  where it was left out unless the entry held a date.
 - A replay of a tombstone holding no readable date no longer publishes a
   target carrying that date: it is logged as an error (`result: undated`).
 - A `generalizedTime` deletion date is now written with its milliseconds,

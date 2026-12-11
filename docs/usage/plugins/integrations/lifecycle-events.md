@@ -76,9 +76,10 @@ operational one such as `pwdAccountLockedTime` is seen on both sides.
   event. This explicit delete is how a `deleted` event a broker outage lost
   is replayed. A tombstone holding no readable date, as without
   `--twake-lifecycle-deleted-at-attribute`, has no time to replay: a target
-  whose payload carries `$deletedAt` or the deletion-date attribute is not
-  published, and is logged as an error (`result: undated`); the other targets
-  are.
+  whose payload carries `$deletedAt` or the deletion-date attribute, in any
+  form (`$previous.`, `$changed.`, `|domain`), is not published, and is
+  logged as an error with the tombstone's `dn` (`result: undated`); the other
+  targets are.
 - `core/twake/cozyProvision` and `core/twake/clouderyProvision` publish their
   own deletion event on `--cozy-user-deleted-routing-key`. When a `deleted`
   rule here publishes it, set that option to `""`. Turning it off without a
@@ -207,12 +208,16 @@ Payload and `when` values are sources:
 - `$now`: the current time, ISO 8601
 - `$deletedAt`: in a `deleted` event, the time of the deletion, ISO 8601 to
   the millisecond: for a tombstone, the date written with it
-  (`--twake-lifecycle-deleted-at-attribute`), or the time of the write that
-  made it when it holds none; for a removal, the time of the removal, whatever
-  date the entry held. A replay carries the tombstone's date, never its own
-  time (see [Deployments with other plugins](#deployments-with-other-plugins)).
-  Left out of any other event.
+  (`--twake-lifecycle-deleted-at-attribute`), or, when it holds none, the
+  time the write that made it was observed; for a removal, the time the
+  removal was observed, just after the write, whatever date the entry held. A
+  replay carries the tombstone's date, never its own time (see
+  [Deployments with other plugins](#deployments-with-other-plugins)). Left
+  out of any other event.
 - anything else: the value itself
+
+`$now` and `$deletedAt` are reserved: they never read an attribute named
+`now` or `deletedAt`.
 
 `$attr` and `$previous.attr` carry the first value of a multi-valued
 attribute. A source with no value leaves its field out. Every attribute a
@@ -259,12 +264,16 @@ a newer account's creation. So:
   `"deletedAt": "$deletedAt"` beside the fields Quota reads;
 - with `core/twake/tombstone`, set `--twake-lifecycle-deleted-at-attribute`:
   without it a tombstone holds no date, and its deletion cannot be replayed
-  ([above](#deployments-with-other-plugins)). Either format is precise to the millisecond, as `timestamp`
-  is;
+  ([above](#deployments-with-other-plugins)). Either format is precise to
+  the millisecond, as `timestamp` is;
 - the deletion event of `core/twake/cozyProvision` and
   `core/twake/clouderyProvision` carries no time: when Quota reads its
   routing key, publish that event from a `deleted` rule instead, and set
   `--cozy-user-deleted-routing-key` to `""`.
+
+A removal, or a tombstone written without a date, is dated when LDAP-Rest
+observes it, just after the write. An account created again within that
+interval, a few milliseconds, can still be ordered before the deletion.
 
 ## Dependencies
 
