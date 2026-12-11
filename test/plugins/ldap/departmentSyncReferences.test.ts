@@ -16,8 +16,10 @@ import LdapEnterpriseRules from '../../../src/plugins/ldap/enterpriseRules';
 import DepartmentSync from '../../../src/plugins/ldap/departmentSync';
 import type {
   AttributesList,
+  ModifyRequest,
   SearchResult,
 } from '../../../src/lib/ldapActions';
+import type { ChangeContext } from '../../../src/lib/changeContext';
 import { normalizeDn } from '../../../src/lib/utils';
 import {
   skipIfMissingEnvVars,
@@ -37,11 +39,15 @@ describe('Organization move, references to the moved subtree', function () {
   let lookalike: string;
   let movedEngineering: string;
   let movedBackend: string;
+  let renamedEngineering: string;
+  let renamedBackend: string;
   let allStaff: string;
   let salesOnly: string;
   let dummyDn: string;
   let previousOrganizationSchema: string | undefined;
   let previousGroupSchema: string | undefined;
+  /** Contexts of the writes to the delegation of `allStaff` */
+  let delegationWrites: (ChangeContext | undefined)[] = [];
 
   const values = async (dn: string, attribute: string): Promise<string[]> => {
     const res = (await server.ldap.search(
@@ -65,6 +71,8 @@ describe('Organization move, references to the moved subtree', function () {
       salesOnly,
       movedBackend,
       movedEngineering,
+      renamedBackend,
+      renamedEngineering,
       backend,
       engineering,
       divisions,
@@ -91,6 +99,8 @@ describe('Organization move, references to the moved subtree', function () {
     lookalike = `ou=MvEngineeringOps,${top}`;
     movedEngineering = `ou=MvEngineering,${divisions}`;
     movedBackend = `ou=MvBackend,${movedEngineering}`;
+    renamedEngineering = `ou=MvPlatform,${top}`;
+    renamedBackend = `ou=MvBackend,${renamedEngineering}`;
     allStaff = `cn=mv-all-staff,${groupBranch}`;
     salesOnly = `cn=mv-sales-only,${groupBranch}`;
     dummyDn = `uid=fakeuser,ou=users,${base}`;
@@ -117,6 +127,21 @@ describe('Organization move, references to the moved subtree', function () {
       'ldapEnterpriseRules',
       new LdapEnterpriseRules(server)
     );
+    server.hookBus.subscribe(
+      'ldapmodifydone',
+      (
+        dn: string,
+        changes: ModifyRequest,
+        _op: number,
+        context?: ChangeContext
+      ) => {
+        const touched = [changes.add, changes.delete, changes.replace].some(
+          part => part && 'twakeGroupAdminOrgLink' in part
+        );
+        if (touched && normalizeDn(dn) === normalizeDn(allStaff))
+          delegationWrites.push(context);
+      }
+    );
     server.setupErrorMiddleware();
     request = supertest(server.app);
     expect(groups.schema, 'the group schema is loaded').to.not.equal(undefined);
@@ -134,6 +159,7 @@ describe('Organization move, references to the moved subtree', function () {
   beforeEach(async function () {
     this.timeout(20000);
     await cleanup();
+    delegationWrites = [];
     await server.ldap.add(
       engineering,
       organization('MvEngineering', 'MvEngineering')
@@ -197,6 +223,12 @@ describe('Organization move, references to the moved subtree', function () {
     );
     expect(delegated).to.include(normalizeDn(movedEngineering));
     expect(delegated).to.not.include(normalizeDn(engineering));
+    // Written as the server, but on behalf of the move's request
+    expect(delegationWrites).to.not.be.empty;
+    for (const context of delegationWrites) {
+      expect(context?.source).to.equal('rest');
+      expect(context?.requestId).to.be.a('string');
+    }
   });
 
   it('rewrites a pointer to an organization below the moved one', async function () {
@@ -230,6 +262,24 @@ describe('Organization move, references to the moved subtree', function () {
     ]);
     expect(await values(salesOnly, 'twakeDepartmentLink')).to.deep.equal([
       sales,
+    ]);
+  });
+
+  it('follows an organization renamed through ldap.rename', async function () {
+    this.timeout(20000);
+    // No route renames an organization: a plugin or a script using the
+    // server does, and the same hook follows it
+    await server.ldap.rename(engineering, renamedEngineering);
+    await server.hookBus.settled();
+
+    const delegated = (await values(allStaff, 'twakeGroupAdminOrgLink')).map(
+      normalizeDn
+    );
+    expect(delegated).to.have.members(
+      [renamedEngineering, renamedBackend, sales, lookalike].map(normalizeDn)
+    );
+    expect(await values(allStaff, 'twakeDepartmentPath')).to.deep.equal([
+      'MvPlatform / MvBackend',
     ]);
   });
 });
