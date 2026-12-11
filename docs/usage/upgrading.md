@@ -6,6 +6,27 @@ decision or a configuration change appear here; see the
 
 ## Unreleased
 
+### Legacy `sub` logout marks no longer lock a person out
+
+**Who is affected:** a deployment loading `core/auth/openidconnect` and
+`core/bcl` that upgraded from a release before 2.9.0 to 2.9.0-2.9.2 while
+logout marks were held.
+
+A `sub` mark written before 2.9.0 holds the value `1` instead of the logout
+time. Those releases refused every session of that person, a fresh login
+included, until the mark expired (`--bcl-retention`, a week by default): the
+browser looped between the application and the provider
+(`ERR_TOO_MANY_REDIRECTS`). This release reads such a mark as a logout at the
+later of its deadline minus `--bcl-retention` and the server's start (an
+estimate in the future, from a retention lowered since, is ignored), so older
+sessions stay ended and a new login goes through. Nothing to do; marks removed
+by hand are fine too. A refusal by a mark is now logged at `info` (kind and
+issuer, and whether the mark is legacy).
+
+With the LDAP storage backend, a record's `description` reads
+`<deadline> bcl:<iss>|sub|<sub>` then, on the next line, its value; a legacy
+mark has the value `1`.
+
 ### Audit history
 
 **Who is affected:** a deployment that wants to enable the new `audit` plugin

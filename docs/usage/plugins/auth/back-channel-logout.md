@@ -107,6 +107,12 @@ ended. A session that carries no issued-at to compare is ended, not let
 through. The mark is left in place for the whole retention — a later login
 does not clear it — so the logout keeps ending the sessions it was meant to.
 
+A `sub` mark a release before 2.9.0 wrote holds the constant `1` instead of a
+time. It is read as a logout at the later of its deadline minus
+`--bcl-retention` and the server's start (an estimate in the future, from a
+retention lowered since, is ignored), so the sessions that predate it are
+ended and a login made since goes through.
+
 Two consequences follow from weighing the issued-at:
 
 - A session stays live only while it holds an id token issued at or after the

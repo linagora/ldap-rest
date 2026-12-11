@@ -142,6 +142,23 @@ export default abstract class Store {
    * rather than mistaking an outage for an absent record.
    */
   async get(namespace: string, key: string): Promise<string | null> {
+    return (await this.getRecord(namespace, key))?.value ?? null;
+  }
+
+  /**
+   * The record kept under this key, value and deadline, or null.
+   *
+   * What `get` answers, with the deadline beside the value for a consumer
+   * that needs to know when the record was meant to end — a retention that
+   * is a fixed span makes the deadline tell when it was written. The same
+   * promises hold: a record past its deadline is dropped and answered as
+   * absent, and a backend that cannot answer rejects instead of answering
+   * null.
+   */
+  async getRecord(
+    namespace: string,
+    key: string
+  ): Promise<StoredRecord | null> {
     const scoped = Store.scoped(namespace, key);
     const record = await this.load(scoped);
     if (record === null) return null;
@@ -151,7 +168,7 @@ export default abstract class Store {
       this.drop(scoped).catch(() => undefined);
       return null;
     }
-    return record.value;
+    return record;
   }
 
   /** Keep `value` under this key until `deadline`, an epoch in milliseconds. */
