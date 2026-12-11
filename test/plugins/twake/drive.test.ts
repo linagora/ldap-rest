@@ -338,43 +338,48 @@ describe('Drive Plugin', () => {
     });
 
     it('should update Twake Drive instance when drive quota changes', async () => {
-      let apiCalled = false;
-      let diskQuotaValue = '';
-
-      nock(process.env.DM_TWAKE_DRIVE_WEBADMIN_URL || TWAKE_DRIVE_WEBADMIN_URL)
+      // Adding the entry already notifies a quota change (none to 1GB), whose
+      // request races with the modification's: collect every quota sent
+      const diskQuotas: string[] = [];
+      const interceptor = nock(
+        process.env.DM_TWAKE_DRIVE_WEBADMIN_URL || TWAKE_DRIVE_WEBADMIN_URL
+      )
+        .persist()
         .patch('/instances/quotauser.twake.cloud')
         .query((query: ParsedUrlQuery) => {
-          diskQuotaValue = String(query.DiskQuota || '');
-          return query.FromCloudery === 'true' && !!query.DiskQuota;
-        })
-        .reply(200, function () {
-          apiCalled = true;
-          return { success: true };
+          if (query.FromCloudery !== 'true' || !query.DiskQuota) return false;
+          diskQuotas.push(String(query.DiskQuota));
+          return true;
         });
+      interceptor.reply(200, { success: true });
 
-      const entry = {
-        objectClass: ['top', 'inetOrgPerson', 'twakeWhitePages'],
-        cn: 'Quota User',
-        sn: 'User',
-        uid: 'drivequotauser',
-        mail: 'quota@test.org',
-        twakeCozyDomain: 'quotauser.twake.cloud',
-        twakeDriveQuota: '1073741824', // 1GB in bytes
-      };
-      let res = await dm.ldap.add(testDNQuota, entry);
-      expect(res).to.be.true;
+      try {
+        const entry = {
+          objectClass: ['top', 'inetOrgPerson', 'twakeWhitePages'],
+          cn: 'Quota User',
+          sn: 'User',
+          uid: 'drivequotauser',
+          mail: 'quota@test.org',
+          twakeCozyDomain: 'quotauser.twake.cloud',
+          twakeDriveQuota: '1073741824', // 1GB in bytes
+        };
+        let res = await dm.ldap.add(testDNQuota, entry);
+        expect(res).to.be.true;
 
-      // Modify drive quota to 5GB
-      res = await dm.ldap.modify(testDNQuota, {
-        replace: { twakeDriveQuota: '5368709120' },
-      });
-      expect(res).to.be.true;
+        // Modify drive quota to 5GB
+        res = await dm.ldap.modify(testDNQuota, {
+          replace: { twakeDriveQuota: '5368709120' },
+        });
+        expect(res).to.be.true;
 
-      // Wait for onChange hook to execute
-      await waitFor(() => apiCalled);
+        // Wait for onChange hook to execute
+        await waitFor(() => diskQuotas.includes('5368709120'));
 
-      expect(apiCalled).to.be.true;
-      expect(diskQuotaValue).to.equal('5368709120');
+        expect(diskQuotas.every(q => ['1073741824', '5368709120'].includes(q)))
+          .to.be.true;
+      } finally {
+        nock.removeInterceptor(interceptor);
+      }
     });
 
     it('should skip drive quota change when user has no Twake Drive domain', async () => {
