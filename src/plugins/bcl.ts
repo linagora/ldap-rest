@@ -202,10 +202,13 @@ export default class Bcl extends DmPlugin {
         // read as a logout at an estimated time, and weighed like a dated
         // mark: only the sessions that predate it are ended.
         //
-        // The estimate errs late, so it never lets an older session through:
-        // the later of the mark's deadline minus the retention (a mark an
-        // old instance wrote during a rolling upgrade) and this process's
-        // start (a pre-2.9.0 mark predates it). A restart therefore re-dates
+        // The estimate errs late, so it lets no older session through as
+        // long as the retention was not raised since the write: the later of
+        // the mark's deadline minus the retention (a mark an old instance
+        // wrote during a rolling upgrade) and this process's start (a
+        // pre-2.9.0 mark predates it). A raised retention moves the first
+        // before the write, which the second covers only when the mark
+        // predates this process. A restart therefore re-dates
         // the logout, for at most `--bcl-retention` after the upgrade, as
         // '1' marks are only written by older releases. An estimate in the
         // future (a retention lowered since) is ignored: it would refuse
