@@ -9,6 +9,12 @@
   ([details](docs/usage/plugins/auth/authz-scope.md#who-holds-a-role-on-the-organizations),
   #920).
 
+### Security
+
+- `authzLinid1`: moving an entry out of an organization, or relinking it,
+  asks for delete there, not read
+  ([details](docs/usage/plugins/auth/authz-linid1.md#helpdesk-and-reader-roles)).
+
 ## v2.11.0 (2026-12-12)
 
 ### Added

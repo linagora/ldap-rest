@@ -306,8 +306,8 @@ There, the administrators of `--authz-global-organization` and above add,
 change, rename and delete, at any depth, and `GET /authz/scope` offers them
 to create the entity whose base it is; any other administrator reads, lists
 and searches, and is refused every write with `403`. Taking an entry out of
-the branch, by a move or a rename, asks for the delete permission there, not
-the read every administrator holds: a local administrator cannot move a
+the branch, by a move or a rename, asks for the delete permission there, as
+out of any branch: a local administrator cannot move a
 domain into their own organization and delete it from there. Several
 branches are separated by `;`.
 
@@ -397,7 +397,10 @@ nothing.
 
 A **reader** reads and exports the branch and is refused every write with
 `403`: no attribute change, no password reset, no state change, no create,
-delete, rename or move.
+delete, rename or move. Taking an entry out of a branch, by moving it or by
+changing its organization link, asks for the delete permission there, which
+neither role holds: administering another organization does not let a reader
+take this one's entries over.
 
 A **helpdesk** reads the branch and may change, on an account attached to it,
 only:

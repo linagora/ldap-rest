@@ -1164,7 +1164,7 @@ describe('AuthzLinid1 Plugin', () => {
         const mockReq = { user: 'testadmin' } as any;
 
         // Try to move user to authorized organization
-        // This should fail because admin does not have read permission on source org
+        // This should fail because admin does not have delete permission on source org
         try {
           await dm.ldap.modify(
             getTestUser1Dn(),
@@ -1180,7 +1180,7 @@ describe('AuthzLinid1 Plugin', () => {
         } catch (err) {
           expect(err).to.be.instanceOf(Error);
           expect((err as Error).message).to.include(
-            'does not have read permission for source branch'
+            'does not have delete permission for source branch'
           );
         }
 
