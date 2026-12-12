@@ -3557,6 +3557,131 @@
         ]
       }
     },
+    "/api/v1/ldap/groups/rule-preview": {
+      "post": {
+        "summary": "Preview the members of a membership rule",
+        "description": "Answers the accounts a membership rule selects, as the caller sees\nthem: an account the caller may not read is neither listed nor\ncounted. Nothing is saved. The rule is the one a rule group holds\nin `--rule-group-attribute`, see\ndocs/usage/plugins/ldap/rule-groups.md; an invalid one answers 400.\n",
+        "responses": {
+          "200": {
+            "description": "How many accounts match, and the first of them.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "count",
+                    "entries"
+                  ],
+                  "properties": {
+                    "count": {
+                      "type": "integer"
+                    },
+                    "entries": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "dn",
+                          "id"
+                        ],
+                        "properties": {
+                          "dn": {
+                            "type": "string"
+                          },
+                          "id": {
+                            "type": "string"
+                          },
+                          "displayName": {
+                            "type": "string"
+                          },
+                          "mail": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "example": {
+                  "count": 2,
+                  "entries": [
+                    {
+                      "dn": "uid=alice,ou=users,dc=example,dc=com",
+                      "id": "alice",
+                      "displayName": "Alice Moreau",
+                      "mail": "alice@example.com"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid rule.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal server error"
+          }
+        },
+        "tags": [
+          "Groups"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "rule"
+                ],
+                "properties": {
+                  "rule": {},
+                  "limit": {
+                    "minimum": 1,
+                    "maximum": 100,
+                    "type": "integer"
+                  }
+                }
+              },
+              "example": {
+                "rule": {
+                  "match": "all",
+                  "conditions": [
+                    {
+                      "field": "organization",
+                      "value": "ou=Sales,ou=organization,dc=example,dc=com",
+                      "subOrganizations": true
+                    },
+                    {
+                      "field": "state",
+                      "value": "enabled"
+                    }
+                  ],
+                  "exclude": [
+                    "uid=bob,ou=users,dc=example,dc=com"
+                  ]
+                },
+                "limit": 20
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/trash": {
       "get": {
         "summary": "List trashed entries the caller may manage",

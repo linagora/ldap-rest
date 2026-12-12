@@ -192,6 +192,14 @@
       "import": "./dist/plugins/ldap/raw.js",
       "types": "./dist/src/plugins/ldap/raw.d.ts"
     },
+    "./plugin-ldap-rulegroups.options": {
+      "import": "./dist/plugins/ldap/ruleGroups.options.js",
+      "types": "./dist/src/plugins/ldap/ruleGroups.options.d.ts"
+    },
+    "./plugin-ldap-rulegroups": {
+      "import": "./dist/plugins/ldap/ruleGroups.js",
+      "types": "./dist/src/plugins/ldap/ruleGroups.d.ts"
+    },
     "./plugin-ldap-trash": {
       "import": "./dist/plugins/ldap/trash.js",
       "types": "./dist/src/plugins/ldap/trash.d.ts"

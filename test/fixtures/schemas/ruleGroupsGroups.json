@@ -1,0 +1,20 @@
+{
+  "strict": true,
+  "attributes": {
+    "objectClass": {
+      "type": "array",
+      "default": ["top", "groupOfNames", "twakeStaticGroup"],
+      "required": true,
+      "fixed": true
+    },
+    "cn": { "type": "string", "required": true, "role": "identifier" },
+    "description": { "type": "string" },
+    "member": {
+      "type": "array",
+      "items": { "type": "string" },
+      "role": "members"
+    },
+    "twakeDepartmentLink": { "type": "pointer", "role": "organizationLink" },
+    "twakeDepartmentPath": { "type": "string", "role": "organizationPath" }
+  }
+}

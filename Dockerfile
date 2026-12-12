@@ -80,6 +80,9 @@ ENV NODE_ENV=production \
  DM_GROUP_DEFAULT_ATTRIBUTES="{}" \
  DM_GROUP_DUMMY_USER="cn=fakeuser" \
  DM_GROUP_SCHEMA="/app/node_modules/ldap-rest/static/schemas/twake/groups.json" \
+ DM_RULE_GROUP_ATTRIBUTE= \
+ DM_RULE_GROUP_ACCOUNTS= \
+ DM_RULE_GROUP_RECOMPUTE_INTERVAL="86400" \
  DM_EXTERNAL_MEMBERS_BRANCH="ou=contacts,dc=example,dc=com" \
  DM_EXTERNAL_BRANCH_CLASSES=top,inetOrgPerson \
  DM_STATIC_PATH="/app/node_modules/ldap-rest/static" \
