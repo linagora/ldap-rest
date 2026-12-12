@@ -63,13 +63,13 @@ The attribute holds one JSON document:
   account attribute carrying its schema role; a field whose role the account
   schema does not declare is refused.
 
-  | `field`        | Role               | `value`                                                                                                  |
-  | -------------- | ------------------ | -------------------------------------------------------------------------------------------------------- |
-  | `organization` | `organizationLink` | DN of an organization under `--ldap-top-organization`; `subOrganizations: true` takes those below it too |
-  | `position`     | `position`         | DN the attribute points to                                                                               |
-  | `title`        | `personalTitle`    | DN the attribute points to                                                                               |
-  | `state`        | `accountStatus`    | A named state of the attribute (`enabled`, `disabled`…)                                                  |
-  | `mailDomain`   | `primaryEmail`     | Domain of the address, exactly (`example.com` does not take `sub.example.com`)                           |
+  | `field`         | Role               | `value`                                                                                                  |
+  | --------------- | ------------------ | -------------------------------------------------------------------------------------------------------- |
+  | `organization`  | `organizationLink` | DN of an organization under `--ldap-top-organization`; `subOrganizations: true` takes those below it too |
+  | `position`      | `position`         | DN the attribute points to                                                                               |
+  | `personalTitle` | `personalTitle`    | DN the attribute points to                                                                               |
+  | `state`         | `accountStatus`    | A named state of the attribute (`enabled`, `disabled`…)                                                  |
+  | `mailDomain`    | `primaryEmail`     | Domain of the address, exactly (`example.com` does not take `sub.example.com`)                           |
 
 - `include`: accounts that are members whatever the conditions say.
 - `exclude`: accounts that are never members, included or not.
@@ -130,10 +130,9 @@ who reads the group; the account itself stays as readable as before. A rule
 naming no organization is saved only by the global administrator for this
 reason.
 
-When no account matches, the group keeps
-the `--group-dummy-user` placeholder. Without one, saving a rule that matches
-nobody is refused, and a recompute that would empty a group fails and is
-logged.
+When no account matches, the group keeps the `--group-dummy-user`
+placeholder. Without one, saving a rule that matches nobody is refused, and a
+recompute that would empty a group fails and is logged.
 
 A group holding a rule that is no longer valid — its state renamed in the
 schema, say — is left as it is and logged at each pass.

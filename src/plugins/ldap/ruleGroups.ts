@@ -514,7 +514,8 @@ export default class LdapRuleGroups extends DmPlugin {
     req: Request
   ): Promise<void> {
     for (const c of rule.conditions) {
-      if (!['organization', 'position', 'title'].includes(c.field)) continue;
+      if (!['organization', 'position', 'personalTitle'].includes(c.field))
+        continue;
       if (!(await this.exists(c.value)))
         throw new BadRequestError(
           `Invalid membership rule: ${c.value} does not exist`

@@ -20,7 +20,7 @@ import {
 export const RULE_FIELDS = [
   'organization',
   'position',
-  'title',
+  'personalTitle',
   'state',
   'mailDomain',
 ] as const;
@@ -30,7 +30,7 @@ export type RuleField = (typeof RULE_FIELDS)[number];
 export const FIELD_ROLES: Record<RuleField, string> = {
   organization: 'organizationLink',
   position: 'position',
-  title: 'personalTitle',
+  personalTitle: 'personalTitle',
   state: 'accountStatus',
   mailDomain: 'primaryEmail',
 };
@@ -73,7 +73,7 @@ export interface RuleContext {
 
 const DOMAIN =
   /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
-const DN_FIELDS: RuleField[] = ['organization', 'position', 'title'];
+const DN_FIELDS: RuleField[] = ['organization', 'position', 'personalTitle'];
 
 function invalid(message: string): BadRequestError {
   return new BadRequestError(`Invalid membership rule: ${message}`);

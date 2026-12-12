@@ -23,7 +23,7 @@ const context: RuleContext = {
   attributes: {
     organization: 'twakeDepartmentLink',
     position: 'title',
-    title: 'personalTitle',
+    personalTitle: 'personalTitle',
     state: 'twakeAccountStatus',
     mailDomain: 'mail',
   },
@@ -148,7 +148,10 @@ describe('membershipRule', () => {
     it('refuses a field the account schema declares no role for', () => {
       expect(
         refused(
-          { match: 'all', conditions: [{ field: 'title', value: MANAGER }] },
+          {
+            match: 'all',
+            conditions: [{ field: 'personalTitle', value: MANAGER }],
+          },
           { ...context, attributes: { organization: 'twakeDepartmentLink' } }
         )
       ).to.match(/personalTitle role/);

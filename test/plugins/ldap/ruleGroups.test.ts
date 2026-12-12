@@ -589,7 +589,7 @@ describe('LdapRuleGroups', function () {
       expect(data.fields).to.have.keys(
         'organization',
         'position',
-        'title',
+        'personalTitle',
         'state',
         'mailDomain'
       );
