@@ -1347,7 +1347,7 @@ export default class AuthzLinid1 extends AuthzBase {
     // hold above it. Its role is the strongest of the roles held on it and on
     // every enclosing branch, even when no permission flag changes: a
     // helpdesk of the parent named reader of a child keeps its helpdesk write
-    // there (authorizeModifyWrite), so the child reports `helpdesk` (#905).
+    // there (authorizeModifyWrite), so the child reports `helpdesk`.
     // A reader of a parent stays a reader of the child.
     for (const [dn, permissions] of branches) {
       // Only a reader or helpdesk branch can be widened: an administrator
