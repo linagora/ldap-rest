@@ -321,7 +321,8 @@ POST /api/v1/ldap/organizations/:dn/move
   `*` counting a lookup that failed) when some entries could not be updated.
   The move is not rolled back; sending the same request again finishes the
   update. It is judged as the move was: delete on the parent the
-  organization left, write on the target. A `*` count is a lookup that
+  organization left, write on the target, as the caller holds them at the
+  retry: one who lost either since is refused (`403`). A `*` count is a lookup that
   failed: the retry runs it again, and the server log names what it was
 - Cannot move an organization into itself or its own descendants (circular reference prevention)
 - Cannot move to the same parent (no-op)

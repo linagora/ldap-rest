@@ -178,10 +178,6 @@ export default class LdapDepartmentSync extends DmPlugin {
      */
     ldaprenamedone: async (oldDn, newDn, context) => {
       if (this.followedBy.delete(moveKey(oldDn, newDn, context))) return;
-      // Only organization renames: a user or a group renamed under the tree
-      // is no organization
-      const top = this.settings.ldap_top_organization;
-      if (!top || !isDnInBranch(oldDn, top) || !isOrganizationDn(oldDn)) return;
       const report = await this.followMove(oldDn, newDn, context);
       if (report.failed.length > 0)
         this.logger.error(
@@ -192,9 +188,7 @@ export default class LdapDepartmentSync extends DmPlugin {
 
   /**
    * Rename an organization and follow it, rather than leaving it to the
-   * `ldaprenamedone` hook, which runs once the rename has answered. The
-   * caller has checked that `oldDn` is an organization of the tree: unlike
-   * the hook, this does not ask.
+   * `ldaprenamedone` hook, which runs once the rename has answered.
    *
    * @param oldDn the organization's DN
    * @param newDn its DN after the move
@@ -222,8 +216,9 @@ export default class LdapDepartmentSync extends DmPlugin {
   /**
    * Bring what names a moved organization, or an entry below it, to its new
    * DN: the tree's paths, the links and paths of the entries attached to it,
-   * then every other pointer. Run again, it finishes what is left. `oldDn`
-   * must have been an organization of the tree: this does not check it.
+   * then every other pointer. Run again, it finishes what is left. Anything
+   * but an organization of the tree, a user or a group renamed under it say,
+   * is left alone.
    *
    * @param oldDn the organization's DN before the move
    * @param newDn its DN after it
@@ -237,7 +232,8 @@ export default class LdapDepartmentSync extends DmPlugin {
   ): Promise<FollowReport> {
     const tally = new Tally();
     const top = this.settings.ldap_top_organization;
-    if (!top) return tally.report();
+    if (!top || !isDnInBranch(oldDn, top) || !isOrganizationDn(oldDn))
+      return tally.report();
 
     this.logger.info(
       `Organization renamed from ${oldDn} to ${newDn}, synchronizing linked resources...`

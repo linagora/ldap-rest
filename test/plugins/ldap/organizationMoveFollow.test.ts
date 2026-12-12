@@ -17,7 +17,9 @@ import type {
 } from '../../../src/lib/ldapActions';
 import LdapFlatGeneric from '../../../src/plugins/ldap/flatGeneric';
 import LdapOrganizations from '../../../src/plugins/ldap/organizations';
-import LdapDepartmentSync from '../../../src/plugins/ldap/departmentSync';
+import LdapDepartmentSync, {
+  type FollowReport,
+} from '../../../src/plugins/ldap/departmentSync';
 import { normalizeDn } from '../../../src/lib/utils';
 import {
   skipIfMissingEnvVars,
@@ -174,20 +176,33 @@ describe('Organization move: the attached entries follow it', function () {
       'ldapDepartmentSync'
     ] as LdapDepartmentSync;
     const followMove = sync.followMove.bind(sync);
-    let follows = 0;
-    sync.followMove = (...args): ReturnType<typeof followMove> => {
-      follows++;
-      return followMove(...args);
+    const callers: boolean[] = [];
+    const reports: FollowReport[] = [];
+    sync.followMove = async (...args): ReturnType<typeof followMove> => {
+      // Only the route's own follow does the work here: were the hook to
+      // follow, it would do nothing, so what moved is what the route followed
+      const byRoute = /moveAndFollow/.test(new Error().stack ?? '');
+      callers.push(byRoute);
+      if (!byRoute) return { updated: 0, failed: [] };
+      const report = await followMove(...args);
+      reports.push(report);
+      return report;
     };
     let res: supertest.Response;
     try {
       res = await move(source, target);
-      await new Promise<void>((resolve): void => {
-        setTimeout(resolve, 300);
-      });
     } finally {
       sync.followMove = followMove;
     }
+    const follows = callers.length;
+    expect(callers).to.deep.equal([true]);
+    // The two organizations' paths, then the two accounts' links
+    expect(reports[0]).to.deep.equal({ updated: 4, failed: [] });
+    expect(res.body.referencesUpdated).to.equal(4);
+    // The hook took the mark the route left
+    expect(
+      (sync as unknown as { followedBy: Set<string> }).followedBy.size
+    ).to.equal(0);
     expect(follows).to.equal(1);
     expect(res.status, JSON.stringify(res.body)).to.equal(200);
     expect(res.body).to.include({ success: true, newDn: moved });
