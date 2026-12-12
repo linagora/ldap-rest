@@ -744,6 +744,8 @@ export interface Config {
     // (undocumented)
     twake_lifecycle_reason_attribute?: string;
     // (undocumented)
+    twake_lifecycle_reminder_days?: string[];
+    // (undocumented)
     twake_lifecycle_role_attribute?: string;
     // (undocumented)
     twake_lifecycle_rules?: string;
@@ -1054,6 +1056,7 @@ interface Hooks {
     onLdapMove?: (oldDn: string, newDn: string, entry: Entry, context: ChangeContext) => MaybePromise<void>;
     // (undocumented)
     onLdapQuotaChange?: (dn: string, mail: string, oldQuota: number, newQuota: number) => MaybePromise<void>;
+    onLifecycleDue?: (due: LifecycleDue) => MaybePromise<void>;
     // (undocumented)
     scimbulkdone?: VoidHook<[BulkResponse]>;
     scimbulkoperation?: ChainedHook<[string, string, Request_2?]>;
@@ -1171,6 +1174,15 @@ interface LdapSchema {
     objectClasses: ObjectClassDefinition[];
     // (undocumented)
     syntaxes: SyntaxDefinition[];
+}
+
+// @public
+interface LifecycleDue {
+    daysLeft: number;
+    dn: string;
+    dueAt: Date;
+    kind: 'disable' | 'deletion';
+    reminderDays: number;
 }
 
 // @public

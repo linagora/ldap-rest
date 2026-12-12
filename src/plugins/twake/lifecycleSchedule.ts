@@ -13,6 +13,10 @@
  * date attribute may also be named by `--twake-lifecycle-disable-at-attribute`,
  * which takes precedence over the role when set.
  *
+ * Ahead of either date, it raises `onLifecycleDue` once per account, kind,
+ * date and reminder delay (`--twake-lifecycle-reminder-days`, or the account's
+ * own `accountReminderDays` value), recorded in `core/storage`.
+ *
  * `GET /v1/lifecycle/upcoming` reads, scoped to the caller's branches, what is
  * due in the coming days, for the console's upcoming view.
  *
@@ -22,11 +26,14 @@ import { Type, type Static } from '@sinclair/typebox';
 import type { Express, Request } from 'express';
 
 import DmPlugin, { defineRoute, type Role } from '../../abstract/plugin.js';
+import type { DM } from '../../bin/index.js';
 import { roleAttribute, type Schema } from '../../config/schema.js';
+import type { LifecycleDue } from '../../hooks.js';
 import { ServiceUnavailableError } from '../../lib/errors.js';
 import type { AttributeValue, SearchResult } from '../../lib/ldapActions.js';
-import { escapeLdapFilter } from '../../lib/utils.js';
+import { escapeLdapFilter, normalizeDn } from '../../lib/utils.js';
 import { startOfUtcDay } from '../ldap/enterpriseRules.js';
+import type Storage from '../storage.js';
 
 import {
   first,
@@ -44,6 +51,10 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_DAYS = 7;
 /** Entries `GET /upcoming` returns at most when the caller names no limit. */
 const DEFAULT_LIMIT = 100;
+/** Storage namespace of the reminders already raised. */
+const REMINDERS = 'lifecycleReminder';
+/** Longest reminder delay, in days, as long as the `upcoming` window. */
+const MAX_REMINDER_DAYS = 3660;
 
 export const UpcomingQuery = Type.Object({
   days: Type.Optional(Type.Integer({ minimum: 1, maximum: 3660 })),
@@ -83,6 +94,45 @@ interface LifecycleSlots {
   disabledValue?: string;
   disableAttr?: string;
   deletionAttr?: string;
+  /** The account's own reminder delays, overriding the configured ones */
+  reminderAttr?: string;
+}
+
+/** A reminder found due, before it is raised. */
+type Reminder = LifecycleDue & { key: string };
+
+/**
+ * `--twake-lifecycle-reminder-days`, each a whole number of days. A value that
+ * is not one stops the server: read as nothing, the reminders it asked for
+ * would never be raised.
+ */
+export function parseReminderDays(values: readonly string[]): number[] {
+  const days = values.map(value => {
+    const n = /^\d+$/.test(value.trim()) ? Number(value.trim()) : NaN;
+    if (!(n >= 1 && n <= MAX_REMINDER_DAYS))
+      throw new Error(
+        `--twake-lifecycle-reminder-days: "${value}" is not a number of days between 1 and ${MAX_REMINDER_DAYS}`
+      );
+    return n;
+  });
+  return [...new Set(days)].sort((a, b) => a - b);
+}
+
+/**
+ * The delays an account's `accountReminderDays` value sets, or undefined when
+ * it sets none. `0` means no reminder; anything not a whole number is skipped.
+ */
+function accountReminderDays(
+  value: AttributeValue | undefined
+): number[] | undefined {
+  const values = (
+    value === undefined ? [] : Array.isArray(value) ? value : [value]
+  )
+    .map(v => v.toString().trim())
+    .filter(v => /^\d+$/.test(v))
+    .map(Number);
+  if (values.length === 0) return undefined;
+  return [...new Set(values.filter(n => n > 0))].sort((a, b) => a - b);
 }
 
 export default class TwakeLifecycleSchedule extends DmPlugin {
@@ -97,6 +147,16 @@ export default class TwakeLifecycleSchedule extends DmPlugin {
   };
 
   private timer?: ReturnType<typeof setInterval>;
+  /** Set while a run is going, so a slow one is not overlapped by the next. */
+  private running = false;
+  private readonly reminderDays: number[];
+
+  constructor(server: DM) {
+    super(server);
+    this.reminderDays = parseReminderDays(
+      this.options(twakeLifecycleScheduleOptions).twake_lifecycle_reminder_days
+    );
+  }
 
   /**
    * Arm the task on a plain interval. The sweep is idempotent, so no clock
@@ -122,7 +182,33 @@ export default class TwakeLifecycleSchedule extends DmPlugin {
     this.timer = undefined;
   }
 
+  /**
+   * Without `core/storage` nothing remembers which reminders were raised, so
+   * every run, and every restart, would raise them again.
+   */
+  assertComposition(): void {
+    if (!this.remindersOn()) return;
+    if (!this.server.loadedPlugins['storage'])
+      throw new Error(
+        `${this.name}: reminders (--twake-lifecycle-reminder-days, or an accountReminderDays role) need core/storage loaded, to raise each one once`
+      );
+  }
+
+  /** Whether the task runs, and any account may have a reminder delay. */
+  private remindersOn(): boolean {
+    return (
+      this.options(twakeLifecycleScheduleOptions)
+        .twake_lifecycle_schedule_enabled &&
+      (this.reminderDays.length > 0 ||
+        this.userEntities().some(entity => this.slotsOf(entity)?.reminderAttr))
+    );
+  }
+
   afterLoad(): void {
+    if (this.remindersOn() && !this.hookBus.has('onLifecycleDue'))
+      this.logger.warn(
+        `${this.name}: reminders are configured but nothing subscribes to onLifecycleDue (core/twake/lifecycleEvents with disableDue or deletionDue rules), none will be raised`
+      );
     if (!this.searchesFiltered())
       this.logger.warn(
         `${this.name}: nothing filters searches (no ldapsearchfilter hook), ${this.config.api_prefix}/v1/lifecycle/upcoming will refuse every request`
@@ -160,11 +246,13 @@ export default class TwakeLifecycleSchedule extends DmPlugin {
         status: slots.statusAttr,
         disableDate: slots.disableAttr,
         deletionDate: slots.deletionAttr,
+        reminderDays: slots.reminderAttr,
       };
     }
     return {
       enabled: opts.twake_lifecycle_schedule_enabled,
       intervalSeconds: opts.twake_lifecycle_schedule_interval,
+      reminderDays: this.reminderDays,
       entities,
       endpoints: {
         upcoming: `${this.config.api_prefix}/v1/lifecycle/upcoming`,
@@ -217,10 +305,16 @@ export default class TwakeLifecycleSchedule extends DmPlugin {
     );
   }
 
-  /** Run the disable and delete sweeps now. */
-  async run(): Promise<{ disabled: number; deleted: number }> {
+  /** Run the disable, delete and reminder sweeps now. */
+  async run(): Promise<{
+    disabled: number;
+    deleted: number;
+    reminded: number;
+  }> {
     let disabled = 0;
     let deleted = 0;
+    let reminded = 0;
+    const reminders: Reminder[] = [];
     for (const entity of this.userEntities()) {
       const slots = this.slotsOf(entity);
       if (!slots) continue;
@@ -240,18 +334,32 @@ export default class TwakeLifecycleSchedule extends DmPlugin {
           `${this.name}: delete sweep failed on ${entity.base}: ${String(err)}`
         );
       }
+      try {
+        reminders.push(...(await this.remindersDue(entity, slots)));
+      } catch (err: unknown) {
+        this.logger.warn(
+          `${this.name}: reminder sweep failed on ${entity.base}: ${String(err)}`
+        );
+      }
     }
-    if (disabled || deleted)
+    if (reminders.length) reminded = await this.remind(reminders);
+    if (disabled || deleted || reminded)
       this.logger.info(
-        `${this.name}: disabled ${disabled}, deleted ${deleted}`
+        `${this.name}: disabled ${disabled}, deleted ${deleted}, reminded ${reminded}`
       );
-    return { disabled, deleted };
+    return { disabled, deleted, reminded };
   }
 
   private runSafely(): void {
-    this.run().catch((err: unknown) =>
-      this.logger.warn(`${this.name}: scheduled run failed: ${String(err)}`)
-    );
+    if (this.running) return;
+    this.running = true;
+    this.run()
+      .catch((err: unknown) =>
+        this.logger.warn(`${this.name}: scheduled run failed: ${String(err)}`)
+      )
+      .finally(() => {
+        this.running = false;
+      });
   }
 
   private userEntities(): FlatEntity[] {
@@ -274,6 +382,7 @@ export default class TwakeLifecycleSchedule extends DmPlugin {
       lifecycleAttributes(this.config).disableAt ||
       roleAttribute(schema, 'accountDisableDate');
     const deletionAttr = roleAttribute(schema, 'accountExpiry');
+    const reminderAttr = roleAttribute(schema, 'accountReminderDays');
     // The enabled value is needed too: the sweep disables only accounts still
     // in it, so an account already sunk to another state is never overwritten.
     const canDisable = Boolean(
@@ -286,18 +395,46 @@ export default class TwakeLifecycleSchedule extends DmPlugin {
       disabledValue,
       disableAttr,
       deletionAttr,
+      reminderAttr,
     };
+  }
+
+  /** Accounts the disable sweep acts on, once their date has come. */
+  private static disableFilter({
+    statusAttr,
+    enabledValue,
+    disabledValue,
+    disableAttr,
+  }: LifecycleSlots): string | undefined {
+    if (!statusAttr || !enabledValue || !disabledValue || !disableAttr)
+      return undefined;
+    // Only accounts still enabled: one already disabled, or sunk to another
+    // state, is left as it is.
+    return `(&(${disableAttr}=*)(${statusAttr}=${escapeLdapFilter(enabledValue)}))`;
+  }
+
+  /** Accounts the delete sweep acts on, once their date has come. */
+  private deletionFilter({ deletionAttr }: LifecycleSlots): string | undefined {
+    if (!deletionAttr) return undefined;
+    // When `twake/tombstone` soft-deletes in place and keeps the deletion
+    // date, a tombstone would match again every run and its delete replay a
+    // no-op; skipping the already-marked keeps that out of the sweep.
+    const { deleted: tombstoneAttr, deletedValue } = lifecycleAttributes(
+      this.config
+    );
+    const notTombstoned = tombstoneAttr
+      ? `(!(${tombstoneAttr}=${escapeLdapFilter(deletedValue)}))`
+      : '';
+    return `(&(${deletionAttr}=*)${notTombstoned})`;
   }
 
   private async disableDue(
     entity: FlatEntity,
-    { statusAttr, enabledValue, disabledValue, disableAttr }: LifecycleSlots
+    slots: LifecycleSlots
   ): Promise<number> {
-    if (!statusAttr || !enabledValue || !disabledValue || !disableAttr)
-      return 0;
-    // Only accounts still enabled: one already disabled, or sunk to another
-    // state, is left as it is.
-    const filter = `(&(${disableAttr}=*)(${statusAttr}=${escapeLdapFilter(enabledValue)}))`;
+    const filter = TwakeLifecycleSchedule.disableFilter(slots);
+    const { statusAttr, disabledValue, disableAttr } = slots;
+    if (!filter || !statusAttr || !disabledValue || !disableAttr) return 0;
     const due = await this.dueEntries(entity, disableAttr, filter, [
       statusAttr,
     ]);
@@ -323,24 +460,12 @@ export default class TwakeLifecycleSchedule extends DmPlugin {
 
   private async deleteDue(
     entity: FlatEntity,
-    { deletionAttr }: LifecycleSlots
+    slots: LifecycleSlots
   ): Promise<number> {
-    if (!deletionAttr) return 0;
-    // When `twake/tombstone` soft-deletes in place and keeps the deletion
-    // date, a tombstone would match again every run and its delete replay a
-    // no-op; skipping the already-marked keeps that out of the sweep.
-    const { deleted: tombstoneAttr, deletedValue } = lifecycleAttributes(
-      this.config
-    );
-    const notTombstoned = tombstoneAttr
-      ? `(!(${tombstoneAttr}=${escapeLdapFilter(deletedValue)}))`
-      : '';
-    const due = await this.dueEntries(
-      entity,
-      deletionAttr,
-      `(&(${deletionAttr}=*)${notTombstoned})`,
-      []
-    );
+    const filter = this.deletionFilter(slots);
+    const { deletionAttr } = slots;
+    if (!filter || !deletionAttr) return 0;
+    const due = await this.dueEntries(entity, deletionAttr, filter, []);
     let deleted = 0;
     for (const { dn, raw } of due) {
       // Strip the date on the live entry first, so the copy that lands in the
@@ -391,6 +516,27 @@ export default class TwakeLifecycleSchedule extends DmPlugin {
     extra: string[]
   ): Promise<{ dn: string; raw: string }[]> {
     const today = startOfUtcDay();
+    const due: { dn: string; raw: string }[] = [];
+    for await (const row of this.datedEntries(
+      entity,
+      dateAttr,
+      filter,
+      extra
+    )) {
+      const raw = first(valueOf(row, dateAttr));
+      const date = dateOf(row, dateAttr);
+      if (raw !== undefined && date !== undefined && date <= today)
+        due.push({ dn: row.dn as string, raw });
+    }
+    return due;
+  }
+
+  private async *datedEntries(
+    entity: FlatEntity,
+    dateAttr: string,
+    filter: string,
+    extra: string[]
+  ): AsyncGenerator<Record<string, AttributeValue>> {
     // As the server: a scheduled task acts for nobody in particular and must
     // see every branch.
     const pages = (await this.server.ldap.system.search(
@@ -402,17 +548,111 @@ export default class TwakeLifecycleSchedule extends DmPlugin {
       },
       entity.base
     )) as AsyncGenerator<SearchResult>;
-    const due: { dn: string; raw: string }[] = [];
-    for await (const page of pages) {
-      for (const entry of page.searchEntries) {
-        const row = entry as Record<string, AttributeValue>;
-        const raw = first(valueOf(row, dateAttr));
-        const date = dateOf(row, dateAttr);
-        if (raw !== undefined && date !== undefined && date <= today)
-          due.push({ dn: entry.dn, raw });
+    for await (const page of pages)
+      for (const entry of page.searchEntries) yield entry;
+  }
+
+  /**
+   * The reminders due on an entity's accounts: for each date still to come,
+   * the smallest of the account's delays that its days left have reached.
+   * Only that one: the larger ones passed unseen (a date set late, a server
+   * down) are not worth raising beside it, and are never due again.
+   */
+  private async remindersDue(
+    entity: FlatEntity,
+    slots: LifecycleSlots
+  ): Promise<Reminder[]> {
+    const { reminderAttr } = slots;
+    if (this.reminderDays.length === 0 && !reminderAttr) return [];
+    // Nothing to raise them to: left for a run that has a subscriber.
+    if (!this.hookBus.has('onLifecycleDue')) return [];
+    const today = startOfUtcDay();
+    const reminders: Reminder[] = [];
+    const kinds: [LifecycleDue['kind'], string | undefined, string?][] = [
+      [
+        'disable',
+        slots.disableAttr,
+        TwakeLifecycleSchedule.disableFilter(slots),
+      ],
+      ['deletion', slots.deletionAttr, this.deletionFilter(slots)],
+    ];
+    for (const [kind, dateAttr, filter] of kinds) {
+      if (!dateAttr || !filter) continue;
+      for await (const row of this.datedEntries(
+        entity,
+        dateAttr,
+        filter,
+        reminderAttr ? [reminderAttr] : []
+      )) {
+        const day = dateOf(row, dateAttr);
+        if (day === undefined) continue;
+        const daysLeft = Math.round((day - today) / DAY_MS);
+        if (daysLeft < 1) continue;
+        const delays =
+          (reminderAttr
+            ? accountReminderDays(valueOf(row, reminderAttr))
+            : undefined) ?? this.reminderDays;
+        const reminderDays = delays.find(d => d >= daysLeft);
+        if (reminderDays === undefined) continue;
+        const dn = row.dn as string;
+        const dueAt = new Date(day);
+        reminders.push({
+          dn,
+          kind,
+          dueAt,
+          daysLeft,
+          reminderDays,
+          key: [
+            kind,
+            normalizeDn(dn),
+            dueAt.toISOString().slice(0, 10),
+            reminderDays,
+          ].join('|'),
+        });
       }
     }
-    return due;
+    return reminders;
+  }
+
+  /**
+   * Raise each reminder not raised yet, and record it until its date is
+   * past. Recorded only once every subscriber took it: one that throws gets
+   * it again, with the others, at the next run.
+   */
+  private async remind(reminders: Reminder[]): Promise<number> {
+    const store = this.requirePlugin<Storage>('storage')?.store;
+    if (!store) return 0;
+    let reminded = 0;
+    for (const { key, ...due } of reminders) {
+      try {
+        // A store that cannot answer raises nothing: an outage must not turn
+        // into a reminder on every run.
+        if ((await store.get(REMINDERS, key)) !== null) continue;
+        await this.hookBus.notifyStrict('onLifecycleDue', due);
+      } catch (err: unknown) {
+        this.logger.warn(
+          `${this.name}: reminder of the ${due.kind} of ${due.dn} not raised, retried next run: ${String(err)}`
+        );
+        continue;
+      }
+      reminded += 1;
+      this.logger.info(
+        `${this.name}: reminded the ${due.kind} of ${due.dn} in ${due.daysLeft} day(s)`
+      );
+      try {
+        await store.set(
+          REMINDERS,
+          key,
+          new Date().toISOString(),
+          due.dueAt.getTime() + DAY_MS
+        );
+      } catch (err: unknown) {
+        this.logger.warn(
+          `${this.name}: could not record the reminder of the ${due.kind} of ${due.dn}, the next run raises it again: ${String(err)}`
+        );
+      }
+    }
+    return reminded;
   }
 
   private async upcoming(

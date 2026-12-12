@@ -399,6 +399,7 @@ export interface Config {
   twake_lifecycle_deleted_at_format?: string;
   twake_lifecycle_schedule_enabled?: boolean;
   twake_lifecycle_schedule_interval?: number;
+  twake_lifecycle_reminder_days?: string[];
   twake_lifecycle_rules?: string;
   twake_lifecycle_member_attribute?: string;
   twake_group_base?: string;

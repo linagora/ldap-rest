@@ -359,11 +359,11 @@ describe('TwakeLifecycleSchedule', function () {
     });
 
     it('acts once: the first run disabled and deleted one each', () => {
-      expect(first).to.deep.equal({ disabled: 1, deleted: 1 });
+      expect(first).to.deep.equal({ disabled: 1, deleted: 1, reminded: 0 });
     });
 
     it('is idempotent: a second run changes nothing', () => {
-      expect(second).to.deep.equal({ disabled: 0, deleted: 0 });
+      expect(second).to.deep.equal({ disabled: 0, deleted: 0, reminded: 0 });
     });
 
     it('clears the disable date of an account it disabled', async () => {

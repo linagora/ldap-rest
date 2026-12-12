@@ -1966,6 +1966,13 @@
     "env": "DM_TWAKE_LIFECYCLE_REASON_ATTRIBUTE"
   },
   {
+    "cli": "--twake-lifecycle-reminder-days",
+    "type": "array",
+    "default": [],
+    "env": "DM_TWAKE_LIFECYCLE_REMINDER_DAYS",
+    "kind": "identifiers"
+  },
+  {
     "cli": "--twake-lifecycle-role-attribute",
     "type": "string",
     "default": "",
