@@ -175,14 +175,16 @@ describe('Organization move: the attached entries follow it', function () {
     ] as LdapDepartmentSync;
     const followMove = sync.followMove.bind(sync);
     let follows = 0;
-    sync.followMove = (...args) => {
+    sync.followMove = (...args): ReturnType<typeof followMove> => {
       follows++;
       return followMove(...args);
     };
     let res: supertest.Response;
     try {
       res = await move(source, target);
-      await new Promise(resolve => setTimeout(resolve, 300));
+      await new Promise<void>((resolve): void => {
+        setTimeout(resolve, 300);
+      });
     } finally {
       sync.followMove = followMove;
     }

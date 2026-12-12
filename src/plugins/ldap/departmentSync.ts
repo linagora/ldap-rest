@@ -63,9 +63,16 @@ class Tally {
   }
 }
 
-/** The key of a move, for {@link LdapDepartmentSync.followedBy} */
-const moveKey = (oldDn: string, newDn: string): string =>
-  `${normalizeDn(oldDn)}\n${normalizeDn(newDn)}`;
+/**
+ * The key of a move, for {@link LdapDepartmentSync.followedBy}: the request
+ * that made it, and its two DNs
+ */
+const moveKey = (
+  oldDn: string,
+  newDn: string,
+  context?: ChangeContext
+): string =>
+  `${context?.requestId ?? ''}\n${normalizeDn(oldDn)}\n${normalizeDn(newDn)}`;
 
 import {
   organizationOptionsOf,
@@ -170,7 +177,11 @@ export default class LdapDepartmentSync extends DmPlugin {
      * via twakeDepartmentLink
      */
     ldaprenamedone: async (oldDn, newDn, context) => {
-      if (this.followedBy.delete(moveKey(oldDn, newDn))) return;
+      if (this.followedBy.delete(moveKey(oldDn, newDn, context))) return;
+      // Only organization renames: a user or a group renamed under the tree
+      // is no organization
+      const top = this.settings.ldap_top_organization;
+      if (!top || !isDnInBranch(oldDn, top) || !isOrganizationDn(oldDn)) return;
       const report = await this.followMove(oldDn, newDn, context);
       if (report.failed.length > 0)
         this.logger.error(
@@ -195,7 +206,7 @@ export default class LdapDepartmentSync extends DmPlugin {
     rename: () => Promise<unknown>,
     context?: ChangeContext
   ): Promise<FollowReport> {
-    const key = moveKey(oldDn, newDn);
+    const key = moveKey(oldDn, newDn, context);
     this.followedBy.add(key);
     try {
       await rename();
@@ -223,10 +234,7 @@ export default class LdapDepartmentSync extends DmPlugin {
   ): Promise<FollowReport> {
     const tally = new Tally();
     const top = this.settings.ldap_top_organization;
-    // Only process organization renames: a user or a group renamed under
-    // the tree is no organization
-    if (!top || !isDnInBranch(oldDn, top) || !isOrganizationDn(oldDn))
-      return tally.report();
+    if (!top) return tally.report();
 
     this.logger.info(
       `Organization renamed from ${oldDn} to ${newDn}, synchronizing linked resources...`
