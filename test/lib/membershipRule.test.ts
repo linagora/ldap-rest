@@ -311,5 +311,49 @@ describe('membershipRule', () => {
       expect(renamed?.include).to.deep.equal([`uid=alice2,${USERS}`]);
       expect(rebaseRule(rule, HR, `ou=People,${TOP}`)).to.equal(undefined);
     });
+
+    it('keeps what lies below the renamed entry, whatever the depths', () => {
+      const berlin = `ou=Berlin,${GERMANY}`;
+      const mitte = `ou=Mitte,${berlin}`;
+      const rule = parseRule(
+        {
+          match: 'any',
+          conditions: [
+            { field: 'organization', value: GERMANY },
+            { field: 'organization', value: berlin },
+            { field: 'organization', value: mitte },
+          ],
+        },
+        context
+      );
+      const values = (oldDn: string, newDn: string): string[] =>
+        rebaseRule(rule, oldDn, newDn)!.conditions.map(c => c.value);
+      // Renamed in place: same depth
+      expect(values(GERMANY, `ou=Ventes,${SALES}`)).to.deep.equal([
+        `ou=Ventes,${SALES}`,
+        `ou=Berlin,ou=Ventes,${SALES}`,
+        `ou=Mitte,ou=Berlin,ou=Ventes,${SALES}`,
+      ]);
+      // Moved up a level
+      expect(values(GERMANY, `ou=DE,${TOP}`)).to.deep.equal([
+        `ou=DE,${TOP}`,
+        `ou=Berlin,ou=DE,${TOP}`,
+        `ou=Mitte,ou=Berlin,ou=DE,${TOP}`,
+      ]);
+      // An ancestor moved two levels down
+      const deeper = `ou=X,ou=Y,${HR}`;
+      expect(values(SALES, deeper)).to.deep.equal([
+        `ou=Germany,${deeper}`,
+        `ou=Berlin,ou=Germany,${deeper}`,
+        `ou=Mitte,ou=Berlin,ou=Germany,${deeper}`,
+      ]);
+      // Moving it twice adds nothing of the former parents
+      const once = rebaseRule(rule, GERMANY, `ou=DE,${TOP}`)!;
+      expect(
+        rebaseRule(once, `ou=DE,${TOP}`, `ou=Germany,${SALES}`)!.conditions.map(
+          c => c.value
+        )
+      ).to.deep.equal([GERMANY, berlin, mitte]);
+    });
   });
 });
