@@ -61,6 +61,10 @@ describe('Account status at creation', function () {
         )
       ).to.equal(states.disabled);
       expect(declaredState(schema.attributes.flag, 'OFF')).to.equal('off');
+      // A text state, under the name spelled in another case
+      expect(() =>
+        assertClientMaySet(schema, ['FLAG'], undefined, { FLAG: 'On' })
+      ).to.not.throw();
     });
 
     it('refuses any other value, naming the states', () => {

@@ -245,7 +245,8 @@ an exception: the API refuses it when it is derived from another attribute,
 but a row names its entry with it. The account status is the other: a row
 may set it to one of the `states` its schema declares, as a creation through
 the API may ([details](account-lifecycle.md#creating-an-account-in-a-given-state)),
-an empty cell leaving the server's default. That is for a row creating its
+an empty cell leaving the server's default. The cell takes a single value:
+`a;b`, the import's syntax for several, is refused. That is for a row creating its
 account: with `updateExisting`, a row naming a state for an account that
 exists fails, an existing account's state changing through `/status`; leave
 the cell empty to update the other attributes.
