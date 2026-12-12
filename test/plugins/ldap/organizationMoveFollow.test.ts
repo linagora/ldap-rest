@@ -263,4 +263,20 @@ describe('Organization move: the attached entries follow it', function () {
     expect(res.status).to.equal(400);
     expect(await read(dnOf(IN_SOURCE), 'twakeDepartmentLink')).to.equal(source);
   });
+
+  it('refuses to move an organization out of the tree', async () => {
+    // An organizational unit, but not one of the organizations
+    const res = await move(source, userBranch);
+    expect(res.status, JSON.stringify(res.body)).to.equal(400);
+    expect(await read(source, 'ou')).to.equal('OmfSource');
+    expect(await read(dnOf(IN_SOURCE), 'twakeDepartmentLink')).to.equal(source);
+    // Beside the tree, and above it: refused before anything is read
+    const base = process.env.DM_LDAP_BASE as string;
+    for (const outside of [`ou=OmfElsewhere,${base}`, base]) {
+      const out = await move(source, outside);
+      expect(out.status, outside).to.equal(400);
+      expect(out.body.error).to.match(/out of the organization tree/);
+    }
+    expect(await read(dnOf(IN_SOURCE), 'twakeDepartmentLink')).to.equal(source);
+  });
 });

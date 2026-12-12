@@ -330,7 +330,9 @@ POST /api/v1/ldap/organizations/:dn/move
   (`--authz-transit-branch`), nor move an organization into the transit
   branch: it hands accounts and groups over between organizations, which are
   never in transit, and every administrator sees what lies under it
-- Target must be a valid organizational unit
+- Target must be a valid organizational unit, in the organization tree: out
+  of it the entries attached to the organization would have no path to
+  follow it with
 
 **References to the moved organization:**
 

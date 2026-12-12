@@ -610,8 +610,9 @@ describe('LDAP Organizations Plugin', function () {
     });
 
     it('should reject move to non-organizational target', async () => {
-      // Create a non-organizational entry
-      const userDn = `uid=testuser,${process.env.DM_LDAP_BASE}`;
+      // Create a non-organizational entry, in the tree: out of it, the move
+      // is refused for that first
+      const userDn = `uid=testuser,${process.env.DM_LDAP_TOP_ORGANIZATION}`;
       await plugin.server.ldap.add(userDn, {
         objectClass: ['inetOrgPerson', 'person', 'top'],
         uid: 'testuser',

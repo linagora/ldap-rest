@@ -25,6 +25,8 @@
   refuses to move without `ldap/departmentSync`, and to move the top
   organization or the transit branch ([details](docs/usage/plugins/ldap/organizations.md#move-organization),
   #924).
+- `ldap/organizations`: moving an organization out of the organization tree
+  is refused (`400`): the entries attached to it could not follow.
 
 ### Security
 

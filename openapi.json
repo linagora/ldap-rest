@@ -2802,7 +2802,7 @@
             }
           },
           "400": {
-            "description": "Invalid source or target (circular move, same location, the top\norganization, the transit branch, …).\n",
+            "description": "Invalid source or target (circular move, same location, the top\norganization, the transit branch, a target out of the tree, …).\n",
             "content": {
               "application/json": {
                 "schema": {
