@@ -455,6 +455,13 @@ describe('LdapAudit', function () {
         .get('/api/v1/audit?cursor=abc')
         .set(as(ADMIN_A));
       expect(badCursor.status).to.equal(400);
+      // A repeated filter is an array, not one value: refused, not widened
+      const twice = await request
+        .get(
+          `/api/v1/audit?entry=${encodeURIComponent(orgA)}&entry=${encodeURIComponent(orgB)}`
+        )
+        .set(as(ADMIN_A));
+      expect(twice.status).to.equal(400);
     });
   });
 
