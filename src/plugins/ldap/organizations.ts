@@ -661,6 +661,14 @@ export default class LdapOrganizations extends DmPlugin {
      *     content:
      *       application/json:
      *         schema: { $ref: '#/components/schemas/Error' }
+     *   '403':
+     *     description: |
+     *       The caller may not delete on the parent the organization leaves,
+     *       or write on the target; a retry that finishes a move is judged
+     *       on the rights held at the retry.
+     *     content:
+     *       application/json:
+     *         schema: { $ref: '#/components/schemas/Error' }
      *   '404':
      *     description: Source or target organization not found.
      *     content:

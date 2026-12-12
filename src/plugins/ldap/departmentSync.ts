@@ -216,9 +216,13 @@ export default class LdapDepartmentSync extends DmPlugin {
   /**
    * Bring what names a moved organization, or an entry below it, to its new
    * DN: the tree's paths, the links and paths of the entries attached to it,
-   * then every other pointer. Run again, it finishes what is left. Anything
-   * but an organization of the tree, a user or a group renamed under it say,
-   * is left alone.
+   * then every other pointer. Run again, it finishes what is left.
+   *
+   * Only an organization of the tree is followed, told by `oldDn` alone,
+   * which the rename has already emptied: an `ou` RDN under the top
+   * organization. A user or a group renamed under the tree is left alone.
+   * `newDn` is not asked: an organization taken out of the tree is still
+   * named by what pointed at it, which follows it there.
    *
    * @param oldDn the organization's DN before the move
    * @param newDn its DN after it
