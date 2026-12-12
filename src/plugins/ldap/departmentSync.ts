@@ -32,6 +32,41 @@ interface LinkedAttributes {
   path: string;
 }
 
+/**
+ * What following a move did: the entries rewritten, and per attribute how
+ * many could not be. `*` counts the lookups that failed, whose entries are
+ * not known.
+ */
+export interface FollowReport {
+  updated: number;
+  failed: { attribute: string; count: number }[];
+}
+
+/** A {@link FollowReport} being written */
+class Tally {
+  updated = 0;
+  private readonly failures = new Map<string, number>();
+
+  fail(attribute: string, count = 1): void {
+    if (count <= 0) return;
+    this.failures.set(attribute, (this.failures.get(attribute) ?? 0) + count);
+  }
+
+  report(): FollowReport {
+    return {
+      updated: this.updated,
+      failed: [...this.failures].map(([attribute, count]) => ({
+        attribute,
+        count,
+      })),
+    };
+  }
+}
+
+/** The key of a move, for {@link LdapDepartmentSync.followedBy} */
+const moveKey = (oldDn: string, newDn: string): string =>
+  `${normalizeDn(oldDn)}\n${normalizeDn(newDn)}`;
+
 import {
   organizationOptionsOf,
   type OrganizationOptions,
@@ -122,6 +157,12 @@ export default class LdapDepartmentSync extends DmPlugin {
     });
   }
 
+  /**
+   * The moves whose caller follows them itself, with {@link followMove}, and
+   * waits for it: the hook leaves those alone. Taken by the hook once seen.
+   */
+  private readonly followedBy = new Set<string>();
+
   hooks: Hooks = {
     /**
      * After an organization is renamed/moved, update all resources
@@ -129,42 +170,107 @@ export default class LdapDepartmentSync extends DmPlugin {
      * via twakeDepartmentLink
      */
     ldaprenamedone: async (oldDn, newDn, context) => {
-      const top = this.settings.ldap_top_organization;
-      // Only process organization renames: a user or a group renamed under
-      // the tree is no organization
-      if (!top || !isDnInBranch(oldDn, top) || !isOrganizationDn(oldDn)) return;
-
-      this.logger.info(
-        `Organization renamed from ${oldDn} to ${newDn}, synchronizing linked resources...`
-      );
-
-      try {
-        const baseDn = getParentDn(top);
-
-        // The tree first: the linked entries copy their path from it
-        await this.updateOrganizationPaths(newDn);
-
-        for (const attrs of this.linkedAttributes()) {
-          // Update resources linked to the renamed organization
-          await this.updateLinkedResources(oldDn, newDn, baseDn, attrs);
-
-          // Update resources linked to sub-organizations (descendants)
-          // When an org is moved, LDAP automatically moves its children,
-          // but their DN changes, so we need to update references
-          await this.updateDescendantReferences(oldDn, newDn, baseDn, attrs);
-        }
-
-        // After the links: those are rewritten with their path, which the
-        // generic rewrite knows nothing of, so it only finds what is left
-        await this.rewriteSubtreeReferences(oldDn, newDn, context);
-      } catch (err) {
+      if (this.followedBy.delete(moveKey(oldDn, newDn))) return;
+      const report = await this.followMove(oldDn, newDn, context);
+      if (report.failed.length > 0)
         this.logger.error(
-          // eslint-disable-next-line @typescript-eslint/restrict-template-expressions
-          `Error synchronizing department links after rename: ${err}`
+          `Organization moved from ${oldDn} to ${newDn}: entries left behind: ${JSON.stringify(report.failed)}`
         );
-      }
     },
   };
+
+  /**
+   * Rename an organization and follow it, rather than leaving it to the
+   * `ldaprenamedone` hook, which runs once the rename has answered.
+   *
+   * @param oldDn the organization's DN
+   * @param newDn its DN after the move
+   * @param rename the rename itself, already authorized
+   * @param context change context of the move, to attribute the writes
+   * @returns what following it did
+   */
+  async moveAndFollow(
+    oldDn: string,
+    newDn: string,
+    rename: () => Promise<unknown>,
+    context?: ChangeContext
+  ): Promise<FollowReport> {
+    const key = moveKey(oldDn, newDn);
+    this.followedBy.add(key);
+    try {
+      await rename();
+    } catch (err) {
+      this.followedBy.delete(key);
+      throw err;
+    }
+    return this.followMove(oldDn, newDn, context);
+  }
+
+  /**
+   * Bring what names a moved organization, or an entry below it, to its new
+   * DN: the tree's paths, the links and paths of the entries attached to it,
+   * then every other pointer. Run again, it finishes what is left.
+   *
+   * @param oldDn the organization's DN before the move
+   * @param newDn its DN after it
+   * @param context change context of the move, to attribute the writes
+   * @returns what was rewritten, and what could not be
+   */
+  async followMove(
+    oldDn: string,
+    newDn: string,
+    context?: ChangeContext
+  ): Promise<FollowReport> {
+    const tally = new Tally();
+    const top = this.settings.ldap_top_organization;
+    // Only process organization renames: a user or a group renamed under
+    // the tree is no organization
+    if (!top || !isDnInBranch(oldDn, top) || !isOrganizationDn(oldDn))
+      return tally.report();
+
+    this.logger.info(
+      `Organization renamed from ${oldDn} to ${newDn}, synchronizing linked resources...`
+    );
+    const baseDn = getParentDn(top);
+    const step = async (
+      attribute: string,
+      run: () => Promise<void>
+    ): Promise<void> => {
+      try {
+        await run();
+      } catch (err) {
+        // A lookup that failed: what it would have found is not known
+        tally.fail('*');
+        this.logger.error(
+          // eslint-disable-next-line @typescript-eslint/restrict-template-expressions
+          `Error synchronizing department links after rename (${attribute}): ${err}`
+        );
+      }
+    };
+
+    // The tree first: the linked entries copy their path from it
+    await step(this.organizationPathAttribute(), () =>
+      this.updateOrganizationPaths(newDn, tally)
+    );
+    for (const attrs of this.linkedAttributes()) {
+      // Update resources linked to the renamed organization
+      await step(attrs.link, () =>
+        this.updateLinkedResources(oldDn, newDn, baseDn, attrs, tally)
+      );
+      // Update resources linked to sub-organizations (descendants)
+      // When an org is moved, LDAP automatically moves its children,
+      // but their DN changes, so we need to update references
+      await step(attrs.link, () =>
+        this.updateDescendantReferences(oldDn, newDn, baseDn, attrs, tally)
+      );
+    }
+    // After the links: those are rewritten with their path, which the
+    // generic rewrite knows nothing of, so it only finds what is left
+    await step('*', () =>
+      this.rewriteSubtreeReferences(oldDn, newDn, tally, context)
+    );
+    return tally.report();
+  }
 
   /**
    * Recompute the path of a renamed or moved organization and of every
@@ -181,7 +287,10 @@ export default class LdapDepartmentSync extends DmPlugin {
    *
    * @param orgDn DN of the organization after the rename
    */
-  private async updateOrganizationPaths(orgDn: string): Promise<void> {
+  private async updateOrganizationPaths(
+    orgDn: string,
+    tally: Tally
+  ): Promise<void> {
     const pathAttr = this.organizationPathAttribute();
     const top = this.settings.ldap_top_organization;
     if (!top || !isDnInBranch(orgDn, top)) return;
@@ -239,7 +348,9 @@ export default class LdapDepartmentSync extends DmPlugin {
           replace: { [pathAttr]: newPath },
         });
         updated++;
+        tally.updated++;
       } catch (err) {
+        tally.fail(pathAttr);
         this.logger.error(
           // eslint-disable-next-line @typescript-eslint/restrict-template-expressions
           `Failed to update the path of ${dn} after organization rename: ${err}`
@@ -280,7 +391,8 @@ export default class LdapDepartmentSync extends DmPlugin {
     oldDn: string,
     newDn: string,
     baseDn: string,
-    attrs: LinkedAttributes
+    attrs: LinkedAttributes,
+    tally: Tally
   ): Promise<void> {
     const filter = `(${attrs.link}=${escapeLdapFilter(oldDn)})`;
     this.logger.debug(
@@ -317,10 +429,12 @@ export default class LdapDepartmentSync extends DmPlugin {
           });
 
           updatedCount++;
+          tally.updated++;
           this.logger.debug(
             `Updated ${entryDn}: ${attrs.link}=${newDn}, ${attrs.path}=${newPath}`
           );
         } catch (err) {
+          tally.fail(attrs.link);
           this.logger.error(
             // eslint-disable-next-line @typescript-eslint/restrict-template-expressions
             `Failed to update ${entryDn} after organization rename: ${err}`
@@ -344,7 +458,8 @@ export default class LdapDepartmentSync extends DmPlugin {
     oldParentDn: string,
     newParentDn: string,
     baseDn: string,
-    attrs: LinkedAttributes
+    attrs: LinkedAttributes,
+    tally: Tally
   ): Promise<void> {
     // Find all resources that have the linkAttr attribute
     // We'll filter for descendants in code since LDAP wildcards don't work well here
@@ -403,10 +518,12 @@ export default class LdapDepartmentSync extends DmPlugin {
           });
 
           updatedCount++;
+          tally.updated++;
           this.logger.debug(
             `Updated descendant link ${entryDn}: ${attrs.link}=${newLink}, ${attrs.path}=${newPath}`
           );
         } catch (err) {
+          tally.fail(attrs.link);
           this.logger.error(
             // eslint-disable-next-line @typescript-eslint/restrict-template-expressions
             `Failed to update descendant reference ${entryDn}: ${err}`
@@ -443,6 +560,7 @@ export default class LdapDepartmentSync extends DmPlugin {
   private async rewriteSubtreeReferences(
     oldDn: string,
     newDn: string,
+    tally: Tally,
     context?: ChangeContext
   ): Promise<void> {
     const rules = this.requirePlugin<LdapEnterpriseRules>(
@@ -473,8 +591,12 @@ export default class LdapDepartmentSync extends DmPlugin {
           context
         );
         updated += report.updated;
+        tally.updated += report.updated;
+        for (const failure of report.failed)
+          tally.fail(failure.attribute, failure.count);
         if (report.failed.length > 0) unfinished.push(dn);
       } catch (err) {
+        tally.fail('*');
         unfinished.push(dn);
         this.logger.error(
           `Organization moved from ${oldDn} to ${newDn}: could not look for the references to the former DN of ${dn}: ${String(err)}`

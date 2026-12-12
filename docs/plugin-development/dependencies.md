@@ -122,8 +122,7 @@ the registration rules.
 
 #### `ldapFlatGeneric` (core/ldap/flatGeneric)
 
-- **Dependencies**:
-  - `departmentSync: 'core/ldap/departmentSync'` (optional)
+- **Dependencies**: None
 - **Provides Hooks**: Dynamic hooks based on entity type (e.g., `ldap{Entity}add`, `ldap{Entity}modify`, etc.)
 - **Consumes Hooks**: Entity-specific hooks
 - **Notes**: Creates multiple plugin instances based on schemas
@@ -152,7 +151,8 @@ the registration rules.
 
 #### `ldapOrganizations` (core/ldap/organization)
 
-- **Dependencies**: None
+- **Dependencies**: None; its move route needs `ldapDepartmentSync`
+  (core/ldap/departmentSync), and refuses every move without it
 - **Provides Hooks**:
   - `ldapaddrequest` - Validates organization link/path on add
   - `ldapmodifyrequest` - Validates organization link/path on modify
@@ -345,8 +345,8 @@ externalUsersInGroups (core/ldap/externalUsersInGroups)
 ### Organization Sync Chain
 
 ```
-ldapFlatGeneric (core/ldap/flatGeneric)
-  └─→ optionally uses: departmentSync (core/ldap/departmentSync)
+ldapOrganizations (core/ldap/organizations)
+  └─→ its move route needs: departmentSync (core/ldap/departmentSync)
       └─→ provides: ldaprenamedone hook
       └─→ updates resources when organizations are renamed
 ```
@@ -470,7 +470,7 @@ james                 ──────►  onChange (core/ldap/onChange)
 
 externalUsersInGroups ──────►  groups (core/ldap/groups)
 
-flatGeneric           ─ ─ ─►  departmentSync (optional)
+organizations         ─ ─ ─►  departmentSync (for moves)
 
 
 ┌──────────────────────────────────────────────────────────────┐
@@ -548,7 +548,7 @@ graph TB
     james -->|loads| accountServices
     calendar -->|loads| accountServices
     externalUsers -->|requires| groups
-    flatGeneric -.->|optionally uses| departmentSync
+    organizations -.->|moves need| departmentSync
 
     %% Hook dependencies (major ones)
     onChange -.->|fires hooks| james
@@ -583,7 +583,7 @@ graph TB
 5. `onChange` - Required by `james`
 6. `groups` - Required by `james` and `externalUsersInGroups`
 7. `organizations` - Organization management
-8. `departmentSync` - Before `flatGeneric` if using department sync
+8. `departmentSync` - Needed by the `organizations` move route
 9. `flatGeneric` - Entity management
 10. `externalUsersInGroups` - After `groups`
 11. `trash` - Soft delete (optional)

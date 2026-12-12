@@ -29,6 +29,7 @@ import AuthzPerBranch from '../../../src/plugins/auth/authzPerBranch';
 import LdapFlatGeneric from '../../../src/plugins/ldap/flatGeneric';
 import LdapGroups from '../../../src/plugins/ldap/groups';
 import LdapOrganizations from '../../../src/plugins/ldap/organizations';
+import LdapDepartmentSync from '../../../src/plugins/ldap/departmentSync';
 import ExternalUsersInGroups from '../../../src/plugins/ldap/externalUsersInGroups';
 import AccountServices from '../../../src/plugins/twake/accountServices';
 import TwakeTombstone from '../../../src/plugins/twake/tombstone';
@@ -206,6 +207,10 @@ describe('Authorization before the checks that read the directory', function () 
       await server.registerPlugin(
         'externalUsersInGroups',
         new ExternalUsersInGroups(server)
+      );
+      await server.registerPlugin(
+        'ldapDepartmentSync',
+        new LdapDepartmentSync(server)
       );
       await server.registerPlugin(
         'ldapOrganizations',

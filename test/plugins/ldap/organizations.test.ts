@@ -2,6 +2,7 @@ import { expect } from 'chai';
 import supertest from 'supertest';
 
 import LdapOrganizations from '../../../src/plugins/ldap/organizations';
+import LdapDepartmentSync from '../../../src/plugins/ldap/departmentSync';
 import { DM } from '../../../src/bin';
 import { NotFoundError } from '../../../src/lib/errors';
 import type { Hooks } from '../../../src/hooks';
@@ -30,6 +31,10 @@ describe('LDAP Organizations Plugin', function () {
     server = new DM();
     await server.ready;
     plugin = new LdapOrganizations(server);
+    await server.registerPlugin(
+      'ldapDepartmentSync',
+      new LdapDepartmentSync(server)
+    );
     await server.registerPlugin('ldapOrganizations', plugin);
     plugin.api(server.app);
     request = supertest(server.app);

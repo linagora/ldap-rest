@@ -6,6 +6,7 @@ import type { SearchResult } from 'ldapts';
 import AuthzPerBranch from '../../../src/plugins/auth/authzPerBranch';
 import { DM } from '../../../src/bin';
 import LdapOrganizations from '../../../src/plugins/ldap/organizations';
+import LdapDepartmentSync from '../../../src/plugins/ldap/departmentSync';
 import AuthBase, { type DmRequest } from '../../../src/lib/auth/base';
 import type { Role } from '../../../src/abstract/plugin';
 import {
@@ -111,6 +112,10 @@ describe('Authorization for Organization Move', function () {
 
     // Register organizations plugin
     orgPlugin = new LdapOrganizations(server);
+    await server.registerPlugin(
+      'ldapDepartmentSync',
+      new LdapDepartmentSync(server)
+    );
     await server.registerPlugin('ldapOrganizations', orgPlugin);
 
     // Setup API

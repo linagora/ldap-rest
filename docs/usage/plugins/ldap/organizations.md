@@ -311,12 +311,20 @@ POST /api/v1/ldap/organizations/:dn/move
 
 - Moves an organization to a different parent organization
 - The organization will become a child of the target organization
-- All sub-organizations and linked entities (users/groups) move with it. With
-  `core/ldap/departmentSync` loaded, the path of the organization and of every
-  sub-organization is recomputed, then the linked entities take the new link
-  and path; without it, those paths keep naming the former parent
+- All sub-organizations and linked entities (users/groups) move with it: the
+  path of the organization and of every sub-organization is recomputed, then
+  the linked entities take the new link and path, by
+  `core/ldap/departmentSync`, which must be loaded: without it, every move is
+  refused with `503`, and the server says so at startup
+- The response waits for that update: `200` with `referencesUpdated`, or `207`
+  with `"success": false` and `referencesFailed` (`[{ "attribute", "count" }]`,
+  `*` counting a lookup that failed) when some entries could not be updated.
+  The move is not rolled back; sending the same request again finishes the
+  update
 - Cannot move an organization into itself or its own descendants (circular reference prevention)
 - Cannot move to the same parent (no-op)
+- Cannot move the top organization or the transit branch
+  (`--authz-transit-branch`), nor move an organization into the transit branch
 - Target must be a valid organizational unit
 
 **References to the moved organization:**
@@ -330,14 +338,15 @@ DN: a group's delegation (`twakeGroupAdminOrgLink`,
 DN.
 
 - The writes are made with the server's rights, whoever moved the
-  organization, and attributed to them. The response does not wait for them.
+  organization, and attributed to them. The response waits for them; an
+  organization renamed by code using the server (`ldap.rename`) is followed
+  after the rename answers.
 - Each entry of the moved subtree costs one search per attribute that could
   name it: a handful for a tree of organizations, many more when accounts or
   groups live under the organizations. An equality index on each of these
   attributes keeps the searches cheap.
-- No route renames an organization in place; one renamed by code using the
-  server (`ldap.rename`) is followed the same way. A change made in the
-  directory without LDAP-Rest is not.
+- No route renames an organization in place. A change made in the directory
+  without LDAP-Rest is not followed.
 - Organizations served by a `core/ldap/flatGeneric` instance are not
   supported: such an instance serves one level only, and its `rename` rewrites
   the references itself, so it may update a link before the path is
@@ -347,7 +356,7 @@ DN.
 
 When using the `authzPerBranch` plugin, moving an organization requires:
 
-- **Read** permission on the source organization (current parent)
+- **Delete** permission on the source organization (current parent)
 - **Write** permission on the destination organization (new parent)
 
 **Example:**

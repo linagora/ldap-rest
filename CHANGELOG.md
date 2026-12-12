@@ -17,6 +17,11 @@
 - `ldap/groups`: a rename rewrites the groups holding the group, and answers
   as an account's rename, `newId` taking over from `newCn`
   ([details](docs/usage/plugins/ldap/groups.md#rename-group), #923).
+- `ldap/organizations`: a move answers once the attached entries follow it,
+  `207` naming those left behind, the same request finishing them; it
+  refuses to move without `ldap/departmentSync`, and to move the top
+  organization or the transit branch ([details](docs/usage/plugins/ldap/organizations.md#move-organization),
+  #924).
 
 ### Security
 
