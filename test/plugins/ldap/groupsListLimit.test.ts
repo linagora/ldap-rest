@@ -174,5 +174,11 @@ describe('Groups list, limited', function () {
     expect(res.status).to.equal(200);
     expect(res.body).to.have.all.keys('gll-sal1');
     expect(res.headers['x-result-truncated']).to.equal('true');
+    // The same through `ids`, and a 422 for it without `limit`
+    const byIds = await list('ids=gll-sal1,gll-sal2&limit=5');
+    expect(byIds.status).to.equal(200);
+    expect(byIds.body).to.have.all.keys('gll-sal1');
+    expect(byIds.headers['x-result-truncated']).to.equal('true');
+    expect((await list('ids=gll-sal1,gll-sal2')).status).to.equal(422);
   });
 });

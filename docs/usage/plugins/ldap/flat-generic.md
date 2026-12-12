@@ -441,9 +441,8 @@ A small `limit` costs a page of the directory's answer. A `limit` larger than
 the directory's own limit costs a walk up to that limit, then the second
 search: memory stays bounded by the directory, not by `limit`.
 
-Only the lists of the entities this plugin serves honour `limit`,
-`X-Result-Truncated` and the `422` for now. The groups list
-(`GET /api/v1/ldap/groups`) ignores `limit` and still fails with `500`.
+The groups list (`GET /api/v1/ldap/groups`) answers `limit`, `ids`,
+`X-Result-Truncated` and the `422` the same way.
 
 ### Get Entry
 

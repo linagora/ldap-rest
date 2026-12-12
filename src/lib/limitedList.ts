@@ -57,7 +57,7 @@ function entryCollector(
   };
 }
 
-/** What {@link listLimited} is asked for. */
+/** The options of `listLimited`: the branch, its key, and the search. */
 export interface LimitedListOptions {
   /** the branch searched, below its own entry */
   base: string;

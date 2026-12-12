@@ -1556,8 +1556,15 @@ export default class LdapGroups extends DmPlugin {
    * left out. The bound counts what the caller may read, the search's
    * authorization filter having run first.
    *
+   * @param options.filter LDAP filter, every group when absent
+   * @param options.attributes attributes to return, `cn` and `member` when
+   *        absent
+   * @param options.req incoming request, forwarded to the authorization hooks
+   * @param options.limit keep at most this many groups, all when absent
    * @returns the groups, keyed by their RDN value, and whether any were left
    *          out
+   * @throws the directory's refusal (LDAP code 4) to list them all, when no
+   *         `limit` was given
    */
   async listGroupsLimited({
     filter,

@@ -63,8 +63,9 @@ GET /api/v1/ldap/groups
   digits, `_ * = ( ) & | , space - . @ '`, which covers a DN such as
   `match=(member=uid=john.doe,ou=users,dc=example,dc=com)` to list the groups
   of an account. Anything else is refused with 400, notably `\` (it escapes
-  in a filter, so a DN needing escapes cannot be expressed), `+`, `/` and `!`. It is not combined with
-  `attribute`, which builds a substring filter that `member` cannot answer.
+  in a filter, so a DN needing escapes cannot be expressed), `+`, `/` and `!`. A raw filter is not
+  combined with `attribute`, which builds a substring filter that `member`
+  cannot answer; it is combined with `ids`.
 - `attributes` (optional): Comma-separated list of attributes to return
 - `ids` (optional): Comma-separated group names (`cn`) to read, each matched
   exactly, at most 200, combined with `match` when both are given. Empty
