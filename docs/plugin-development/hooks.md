@@ -11,15 +11,17 @@ name there does not compile.
 test waits for one. It has one method per kind of hook, told apart by what a
 subscriber answers:
 
-| Kind     | Method                                                | Subscriber                                                                                 |
-| -------- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| chained  | `chain(name, value)`                                  | answers the value, changed or not                                                          |
-| notified | `notify(name, ...args)`                               | answers nothing, not awaited                                                               |
-| notified | `notifyAndWait(name, ...args)`                        | answered nothing, awaited                                                                  |
-| notified | `notifyStrict(name, ...args)`                         | as `notifyAndWait`, but a failure goes to the caller                                       |
-| any      | `has(name)`, `subscribers(name)`                      | —                                                                                          |
-| any      | `settled()`                                           | resolves once every notification so far has run                                            |
-| any      | `set`, `subscribe`, `insert`, `unsubscribe`, `toLast` | add a subscriber, or move one: for a test, or for a plugin changing what its base declares |
+| Kind     | Method                                                | Subscriber                                                                                  |
+| -------- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| chained  | `chain(name, value)`                                  | answers the value, changed or not                                                           |
+| notified | `notify(name, ...args)`                               | answers nothing, not awaited                                                                |
+| notified | `notifyAndWait(name, ...args)`                        | answered nothing, awaited                                                                   |
+| notified | `notifyStrict(name, ...args)`                         | as `notifyAndWait`, but a failure goes to the caller                                        |
+| any      | `call(name, ...args)`                                 | answers a value each, collected in order; a failure stops the others and goes to the caller |
+| any      | `callStrict(name, ...args)`                           | as `call`, but every subscriber runs and the first failure goes to the caller after them    |
+| any      | `has(name)`, `subscribers(name)`                      | —                                                                                           |
+| any      | `settled()`                                           | resolves once every notification so far has run                                             |
+| any      | `set`, `subscribe`, `insert`, `unsubscribe`, `toLast` | add a subscriber, or move one: for a test, or for a plugin changing what its base declares  |
 
 A chained hook is handed its arguments as one value, a tuple when it has
 several. A notified hook is handed them one by one: its subscriber is
@@ -43,7 +45,9 @@ character as the DN.
   answer: a logout token reaches the provider only once what it closes is
   recorded, so the library answers 400 and the provider retries. Every
   subscriber runs even when one fails, and the first failure is raised once
-  they all have.
+  they all have. `callStrict` does the same for a hook whose subscribers
+  answer: `onLifecycleDue` is recorded only if one took the reminder and none
+  failed.
 
 A test that would otherwise sleep waits instead:
 
@@ -122,6 +126,7 @@ await server.hookBus.settled();
 - **scimbulkdone**: notified once a SCIM bulk request is answered
 - **scimbulkoperation**: chained before a SCIM bulk request dispatches each inner operation, with `[method, path, request]`; a subscriber throws to refuse that operation
 - **twakedeletionreplay**: notified with the DN, the entry and the context, one by one when a delete asks of an entry that is already a tombstone
+- **onLifecycleDue**: called with an account's coming disable or deletion (DN, kind, day, days left, reminder delay); each subscriber answers whether it took it, and a reminder taken by one and failed by none is not raised again
 
 <!-- /hooks -->
 

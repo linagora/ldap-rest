@@ -316,16 +316,18 @@ without knowing its name. `roleAttribute(schema, 'accountStatus')` returns
 `twakeAccountStatus` in a Twake directory and whatever another deployment
 chose in its own. The roles the core looks for:
 
-| Role                                   | Meaning                                       |
-| -------------------------------------- | --------------------------------------------- |
-| `identifier`, `displayName`            | RDN value, human-readable name                |
-| `primaryEmail`, `emailAliases`         | Mail addresses of the entry                   |
-| `emailQuota`                           | Mailbox size limit, in bytes                  |
-| `organizationLink`, `organizationPath` | Organization the entry belongs to             |
-| `members`, `owners`                    | Members of a group, and who may write to it   |
-| `accountStatus`, `accountExpiry`       | Lifecycle state and scheduled removal         |
-| `password`, `passwordReset`            | Credential and "change it at next login" flag |
-| `domainLink`, `domainName`             | Mail domains an organization may use          |
+| Role                                   | Meaning                                                                                                          |
+| -------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `identifier`, `displayName`            | RDN value, human-readable name                                                                                   |
+| `primaryEmail`, `emailAliases`         | Mail addresses of the entry                                                                                      |
+| `emailQuota`                           | Mailbox size limit, in bytes                                                                                     |
+| `organizationLink`, `organizationPath` | Organization the entry belongs to                                                                                |
+| `members`, `owners`                    | Members of a group, and who may write to it                                                                      |
+| `accountStatus`, `accountExpiry`       | Lifecycle state and scheduled removal                                                                            |
+| `accountDisableDate`                   | Scheduled disable                                                                                                |
+| `accountReminderDays`                  | Days ahead of those dates to remind, see [scheduled lifecycle actions](../twake/lifecycle-schedule.md#reminders) |
+| `password`, `passwordReset`            | Credential and "change it at next login" flag                                                                    |
+| `domainLink`, `domainName`             | Mail domains an organization may use                                                                             |
 
 An attribute may carry several roles (`"role": ["identifier", "displayName"]`),
 and a deployment is free to add its own for its plugins.

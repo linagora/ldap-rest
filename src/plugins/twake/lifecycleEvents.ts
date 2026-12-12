@@ -4,18 +4,19 @@
  * Publishes an account's or a group's lifecycle to RabbitMQ from the
  * directory write itself, so every API that writes the entry announces the
  * same thing: created, role changed, disabled, enabled, updated, members
- * added or removed, deleted.
+ * added or removed, deleted. Also what `core/twake/lifecycleSchedule` says is
+ * coming: a disable or a deletion due soon.
  *
  * Which entries are accounts, which attributes carry the role, the lock and
  * the deletion, and where each event goes are configuration: see
  * `docs/usage/plugins/integrations/lifecycle-events.md`.
  */
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 
 import DmPlugin, { type Role } from '../../abstract/plugin.js';
 import type { DM } from '../../bin/index.js';
-import type { Hooks } from '../../hooks.js';
+import type { Hooks, LifecycleDue } from '../../hooks.js';
 import type { ChangeContext } from '../../lib/changeContext.js';
 import { extractLdapCode } from '../../lib/ldapCodes.js';
 import type {
@@ -52,6 +53,8 @@ export const LIFECYCLE_EVENTS = [
   'memberAdded',
   'memberRemoved',
   'deleted',
+  'disableDue',
+  'deletionDue',
 ] as const;
 export type LifecycleEvent = (typeof LIFECYCLE_EVENTS)[number];
 
@@ -92,13 +95,26 @@ interface EventContext {
    * tombstone that holds no readable date.
    */
   deletedAt?: Date;
+  /** On `disableDue` and `deletionDue`, what is due */
+  due?: LifecycleDue;
 }
 
 /** The time of a deletion, as `deleted` publishes it. */
 const DELETED_AT = '$deletedAt';
 
+/** What `disableDue` and `deletionDue` carry beside the entry. */
+const DUE_AT = '$dueAt';
+const DAYS_LEFT = '$daysLeft';
+const REMINDER_DAYS = '$reminderDays';
+
 /** Sources that name no attribute of the entry. */
-const COMPUTED = new Set(['$now', DELETED_AT]);
+const COMPUTED = new Set([
+  '$now',
+  DELETED_AT,
+  DUE_AT,
+  DAYS_LEFT,
+  REMINDER_DAYS,
+]);
 
 /**
  * Role attributes such as `title` match case-insensitively: a change of case
@@ -160,11 +176,11 @@ function optionalCondition(
 
 /**
  * A member's sources are its own attributes or plain values: `$dn.`,
- * `$context.`, `$now` or `$deletedAt` would be read as attribute names and
+ * `$context.` or a computed source would be read as attribute names and
  * dropped.
  */
 const MEMBER_SOURCE =
-  /^(?:[^$].*|\$(?!(?:now|deletedAt)$)[A-Za-z][A-Za-z0-9-]*)$/;
+  /^(?:[^$].*|\$(?!(?:now|deletedAt|dueAt|daysLeft|reminderDays)$)[A-Za-z][A-Za-z0-9-]*)$/;
 
 function memberList(value: unknown): MemberList | undefined {
   if (!isObject(value)) return undefined;
@@ -311,6 +327,14 @@ export default class TwakeLifecycleEvents extends DmPlugin {
     this.attrs = lifecycleAttributes(this.config);
     this.memberAttribute = settings.twake_lifecycle_member_attribute;
     this.rules = parseRules(settings.twake_lifecycle_rules);
+    // Subscribed only with a rule to publish reminders: the schedule warns
+    // when nothing is, and an account no rule publishes is not taken anyway.
+    if (
+      !this.rules.some(
+        r => r.targets.disableDue?.length || r.targets.deletionDue?.length
+      )
+    )
+      delete this.hooks.onLifecycleDue;
     // An operational attribute such as pwdAccountLockedTime or entryUUID is
     // in neither side of onLdapEntryChange unless asked for by name.
     // The deletion date too: `$deletedAt` reads it without a rule naming it.
@@ -374,7 +398,51 @@ export default class TwakeLifecycleEvents extends DmPlugin {
       entry: AttributesList,
       context: ChangeContext
     ) => this.replay(dn, entry, context),
+    // A throw, or `false`, leaves the reminder unrecorded: the schedule
+    // raises it again at its next run.
+    onLifecycleDue: (due: LifecycleDue) => this.due(due),
   };
+
+  /** Publish a reminder; whether this plugin took it. */
+  private async due(due: LifecycleDue): Promise<boolean> {
+    const found = this.match(due.dn);
+    if (!found) return false;
+    const event = due.kind === 'disable' ? 'disableDue' : 'deletionDue';
+    if (!found.rule.targets[event]?.length) return false;
+    const entry = await this.readEntry(due.dn);
+    if (!entry || isTombstone(entry, this.attrs)) return false;
+    // Disabled since the schedule's search: no disable left to announce
+    if (due.kind === 'disable' && isLocked(entry, this.attrs)) return false;
+    const delivered = await this.publish(found.rule, event, {
+      entryDn: due.dn,
+      before: entry,
+      after: entry,
+      dn: found.groups,
+      change: {},
+      due,
+    });
+    if (!delivered)
+      throw new Error(`${event} of ${due.dn} not delivered to every target`);
+    return true;
+  }
+
+  private async readEntry(dn: string): Promise<AttributesList | undefined> {
+    try {
+      // As the server: a scheduled reminder is nobody's request
+      const { searchEntries } = (await this.server.ldap.system.search(
+        {
+          paged: false,
+          scope: 'base',
+          attributes: ['*', ...(this.followedOperationalAttributes || [])],
+        },
+        dn
+      )) as SearchResult;
+      return searchEntries[0];
+    } catch (err) {
+      if (extractLdapCode(err) === 32) return undefined;
+      throw err;
+    }
+  }
 
   private async replay(
     dn: string,
@@ -440,16 +508,19 @@ export default class TwakeLifecycleEvents extends DmPlugin {
     // Dated when the removal is observed, just after the write, whatever date
     // the entry held: on a live entry that attribute is any caller's to
     // write, not a record of this removal.
-    if (!after)
-      return this.publish(rule, 'deleted', { ...ctx, deletedAt: seen });
+    if (!after) {
+      await this.publish(rule, 'deleted', { ...ctx, deletedAt: seen });
+      return;
+    }
     // The date written with the tombstone, which a replay reads back
-    if (isTombstone(after, this.attrs))
-      return before
-        ? this.publish(rule, 'deleted', {
-            ...ctx,
-            deletedAt: this.storedDeletion(after) ?? seen,
-          })
-        : undefined;
+    if (isTombstone(after, this.attrs)) {
+      if (before)
+        await this.publish(rule, 'deleted', {
+          ...ctx,
+          deletedAt: this.storedDeletion(after) ?? seen,
+        });
+      return;
+    }
     if (!before) {
       await this.publish(rule, 'created', ctx);
       if (isLocked(after, this.attrs))
@@ -553,6 +624,11 @@ export default class TwakeLifecycleEvents extends DmPlugin {
     if (!source.startsWith('$')) return source;
     if (source === '$now') return new Date().toISOString();
     if (source === DELETED_AT) return ctx.deletedAt?.toISOString();
+    if (source === DUE_AT) return ctx.due?.dueAt.toISOString();
+    if (source === DAYS_LEFT)
+      return ctx.due ? String(ctx.due.daysLeft) : undefined;
+    if (source === REMINDER_DAYS)
+      return ctx.due ? String(ctx.due.reminderDays) : undefined;
     let expr = source.slice(1);
     const domain = expr.endsWith('|domain');
     if (domain) expr = expr.slice(0, -'|domain'.length);
@@ -605,15 +681,21 @@ export default class TwakeLifecycleEvents extends DmPlugin {
     return attr !== undefined && this.isDeletedAt(attr);
   }
 
+  /**
+   * Publish an event to the rule's targets.
+   *
+   * @returns whether no target that applied was lost
+   */
   private async publish(
     rule: Rule,
     event: LifecycleEvent,
     ctx: EventContext
-  ): Promise<void> {
+  ): Promise<boolean> {
     const targets = rule.targets[event];
-    if (!targets?.length) return;
+    if (!targets?.length) return true;
     const rabbitmq = this.requirePlugin<RabbitMq>('rabbitmq');
-    if (!rabbitmq) return;
+    if (!rabbitmq) return false;
+    let delivered = true;
     for (const target of targets) {
       const applies = Object.entries(target.when).every(([source, wanted]) => {
         const value = this.resolve(source, ctx);
@@ -646,7 +728,8 @@ export default class TwakeLifecycleEvents extends DmPlugin {
       }
       const message: Record<string, unknown> = {};
       // A payload made of `$changed.` fields says what changed: with none of
-      // them changed, there is nothing to say.
+      // them changed, there is nothing to say. A reminder is about no write,
+      // so it says what it is about anyway.
       let watches = false;
       let changed = false;
       // Only tombstones came or went: nobody to announce.
@@ -674,10 +757,11 @@ export default class TwakeLifecycleEvents extends DmPlugin {
           result: 'members unreadable',
           error: String(err),
         });
+        delivered = false;
         continue;
       }
-      if (empty || (watches && !changed)) continue;
-      const messageId = randomUUID();
+      if (empty || (watches && !changed && !ctx.due)) continue;
+      const messageId = ctx.due ? dueMessageId(ctx.due, target) : randomUUID();
       const log = {
         plugin: this.name,
         event,
@@ -688,6 +772,7 @@ export default class TwakeLifecycleEvents extends DmPlugin {
       // Without a client, rabbitmq.publish returns without error or sending.
       if (!(await rabbitmq.getRawClient())) {
         this.logger.error({ ...log, result: 'no broker' });
+        delivered = false;
         continue;
       }
       try {
@@ -697,7 +782,35 @@ export default class TwakeLifecycleEvents extends DmPlugin {
         this.logger.info({ ...log, result: 'published' });
       } catch (err) {
         this.logger.error({ ...log, result: 'error', error: String(err) });
+        delivered = false;
       }
     }
+    return delivered;
   }
+}
+
+/**
+ * The same for every publication of one reminder to one target, so a
+ * consumer can drop the copy a retry sends after a partial failure.
+ */
+function dueMessageId(due: LifecycleDue, target: Target): string {
+  const hex = createHash('sha256')
+    .update(
+      [
+        due.kind,
+        dnKey(due.dn),
+        due.dueAt.toISOString(),
+        due.reminderDays,
+        target.exchange,
+        target.routingKey,
+      ].join('\0')
+    )
+    .digest('hex');
+  return [
+    hex.slice(0, 8),
+    hex.slice(8, 12),
+    hex.slice(12, 16),
+    hex.slice(16, 20),
+    hex.slice(20, 32),
+  ].join('-');
 }

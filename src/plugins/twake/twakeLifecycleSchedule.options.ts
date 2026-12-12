@@ -20,6 +20,11 @@ export const twakeLifecycleScheduleOptions = defineOptions({
     default: 3600,
     min: 60,
   }),
+  twake_lifecycle_reminder_days: opt.array({
+    env: 'DM_TWAKE_LIFECYCLE_REMINDER_DAYS',
+    default: [],
+    kind: 'identifiers',
+  }),
 });
 
 export type TwakeLifecycleScheduleOptions = OptionsOf<

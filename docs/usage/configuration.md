@@ -653,14 +653,16 @@ See [lifecycle events](plugins/integrations/lifecycle-events.md).
 
 #### `core/twake/lifecycleSchedule`
 
-| CLI                                   | Env                                    | Default | Description                               |
-| ------------------------------------- | -------------------------------------- | ------- | ----------------------------------------- |
-| `--twake-lifecycle-schedule-enabled`  | `DM_TWAKE_LIFECYCLE_SCHEDULE_ENABLED`  | `false` | Run the scheduled task (off by default)   |
-| `--twake-lifecycle-schedule-interval` | `DM_TWAKE_LIFECYCLE_SCHEDULE_INTERVAL` | `3600`  | Seconds between runs (an hour by default) |
+| CLI                                   | Env                                    | Default | Description                                                                                            |
+| ------------------------------------- | -------------------------------------- | ------- | ------------------------------------------------------------------------------------------------------ |
+| `--twake-lifecycle-schedule-enabled`  | `DM_TWAKE_LIFECYCLE_SCHEDULE_ENABLED`  | `false` | Run the scheduled task (off by default)                                                                |
+| `--twake-lifecycle-schedule-interval` | `DM_TWAKE_LIFECYCLE_SCHEDULE_INTERVAL` | `3600`  | Seconds between runs (an hour by default)                                                              |
+| `--twake-lifecycle-reminder-days`     | `DM_TWAKE_LIFECYCLE_REMINDER_DAYS`     |         | Days ahead of a disable or deletion date a reminder event is raised, e.g. `30,7`; needs `core/storage` |
 
 The disable date attribute is `--twake-lifecycle-disable-at-attribute`, or the
 `accountDisableDate` schema role; the deletion date attribute is the
-`accountExpiry` schema role.
+`accountExpiry` schema role. An account's own reminder delays are in the
+attribute carrying the optional `accountReminderDays` role.
 
 See [scheduled lifecycle actions](plugins/twake/lifecycle-schedule.md).
 

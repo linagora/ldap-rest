@@ -7,6 +7,7 @@ import type { Request } from 'express';
 import supertest from 'supertest';
 
 import { DM } from '../../../src/bin';
+import type { LifecycleDue } from '../../../src/hooks';
 import OnLdapChange from '../../../src/plugins/ldap/onChange';
 import Scim from '../../../src/plugins/scim/scim';
 import TwakeLifecycleEvents, {
@@ -138,6 +139,29 @@ const RULES = [
           exchange: 'notifications',
           when: { $businessCategory: 'user_request' },
           payload: { id: '$dn.id', mobile: '$previous.mobile' },
+        },
+      ],
+      disableDue: {
+        routingKey: 'account.disable.due',
+        payload: {
+          id: '$dn.id',
+          email: '$mail',
+          dueAt: '$dueAt',
+          daysLeft: '$daysLeft',
+          reminderDays: '$reminderDays',
+          changed: '$changed.mail',
+        },
+      },
+      deletionDue: [
+        {
+          routingKey: 'account.deletion.due',
+          payload: { id: '$dn.id', dueAt: '$dueAt' },
+        },
+        {
+          routingKey: 'account.deletion.due.last',
+          exchange: 'notifications',
+          when: { $reminderDays: '7' },
+          payload: { id: '$dn.id', daysLeft: '$daysLeft' },
         },
       ],
     },
@@ -1171,6 +1195,173 @@ describe('Twake lifecycle events plugin', function () {
     });
   });
 
+  describe('reminders', () => {
+    const dueAt = new Date(Date.UTC(2030, 0, 15));
+    const due = (
+      kind: 'disable' | 'deletion',
+      reminderDays: number,
+      name = 'lc-alice'
+    ): LifecycleDue => ({
+      dn: dnOf(name),
+      kind,
+      dueAt,
+      daysLeft: 5,
+      reminderDays,
+    });
+
+    it('publishes disableDue with the due day, the days left and the delay', async () => {
+      await add('lc-alice');
+      await seen(dnOf('lc-alice'));
+      rabbit.published = [];
+      expect(await plugin.hooks.onLifecycleDue!(due('disable', 30))).to.equal(
+        true
+      );
+      expect(rabbit.published).to.have.length(1);
+      const [p] = rabbit.published;
+      expect(p.routingKey).to.equal('account.disable.due');
+      // Nothing changed: `$changed.` gives nothing, the target still goes
+      expect(p.message).to.deep.equal({
+        id: 'lc-alice',
+        email: 'lc-alice@example.org',
+        dueAt: '2030-01-15T00:00:00.000Z',
+        daysLeft: '5',
+        reminderDays: '30',
+      });
+    });
+
+    it('routes deletionDue by its delay, with one message id per reminder and target', async () => {
+      await add('lc-alice');
+      await seen(dnOf('lc-alice'));
+      rabbit.published = [];
+      await plugin.hooks.onLifecycleDue!(due('deletion', 30));
+      expect(keys()).to.deep.equal(['account.deletion.due']);
+      await plugin.hooks.onLifecycleDue!(due('deletion', 7));
+      await plugin.hooks.onLifecycleDue!(due('deletion', 7));
+      expect(keys()).to.deep.equal([
+        'account.deletion.due',
+        'account.deletion.due',
+        'account.deletion.due.last',
+        'account.deletion.due',
+        'account.deletion.due.last',
+      ]);
+      const ids = rabbit.published.map(p => p.messageId);
+      expect(ids[0]).to.match(
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+      );
+      // A retry of the same reminder carries the same id; another delay or
+      // another target does not
+      expect(ids[3]).to.equal(ids[1]);
+      expect(ids[4]).to.equal(ids[2]);
+      expect(new Set([ids[0], ids[1], ids[2]]).size).to.equal(3);
+      expect(rabbit.published[2].message).to.deep.equal({
+        id: 'lc-alice',
+        daysLeft: '5',
+      });
+    });
+
+    it('throws when a target is not delivered, so the reminder is raised again', async () => {
+      await add('lc-alice');
+      await seen(dnOf('lc-alice'));
+      rabbit.failOn = 'account.deletion.due.last';
+      let failure: unknown;
+      try {
+        await plugin.hooks.onLifecycleDue!(due('deletion', 7));
+      } catch (err) {
+        failure = err;
+      }
+      expect(String(failure)).to.match(/deletionDue .* not delivered/);
+      rabbit.failOn = '';
+      rabbit.client = null;
+      failure = undefined;
+      try {
+        await plugin.hooks.onLifecycleDue!(due('disable', 7));
+      } catch (err) {
+        failure = err;
+      }
+      expect(String(failure)).to.match(/disableDue .* not delivered/);
+    });
+
+    it('publishes nothing, does not fail, and does not take it, for an account no longer there', async () => {
+      expect(
+        await plugin.hooks.onLifecycleDue!(due('deletion', 7, 'lc-bob'))
+      ).to.equal(false);
+      expect(rabbit.published).to.deep.equal([]);
+    });
+
+    it('does not take a disable reminder of an account disabled since', async () => {
+      await add('lc-alice', { pwdAccountLockedTime: LOCKED });
+      await seen(dnOf('lc-alice'));
+      rabbit.published = [];
+      expect(await plugin.hooks.onLifecycleDue!(due('disable', 7))).to.equal(
+        false
+      );
+      expect(rabbit.published).to.deep.equal([]);
+      // Its deletion is still to announce
+      expect(await plugin.hooks.onLifecycleDue!(due('deletion', 7))).to.equal(
+        true
+      );
+      expect(keys()).to.include('account.deletion.due');
+    });
+
+    it('does not take a reminder its rule has no target for', async () => {
+      const deletionOnly = withRules([
+        {
+          dn: `^uid=(?<id>lc-[^,]+),${BASE}$`,
+          exchange: 'x',
+          events: { deletionDue: 'k' },
+        },
+      ]);
+      await add('lc-alice');
+      await seen(dnOf('lc-alice'));
+      rabbit.published = [];
+      expect(
+        await deletionOnly.hooks.onLifecycleDue!(due('disable', 7))
+      ).to.equal(false);
+      expect(rabbit.published).to.deep.equal([]);
+      expect(
+        await deletionOnly.hooks.onLifecycleDue!(due('deletion', 7))
+      ).to.equal(true);
+      expect(keys()).to.deep.equal(['k']);
+    });
+
+    it('does not subscribe to reminders without a rule publishing them', () => {
+      const none = withRules([
+        { dn: '.', exchange: 'x', events: { created: 'k' } },
+      ]);
+      expect(none.hooks.onLifecycleDue).to.equal(undefined);
+    });
+
+    it('leaves the due sources out of other events, and asks no attribute for them', async () => {
+      const dueing = withRules([
+        {
+          dn: '.',
+          exchange: 'x',
+          events: {
+            created: {
+              routingKey: 'k',
+              payload: { a: '$dueAt', b: '$daysLeft', c: '$reminderDays' },
+            },
+          },
+        },
+      ]);
+      expect(
+        dueing.followedOperationalAttributes?.map(a => a.toLowerCase())
+      ).to.not.include.members(['dueat', 'daysleft', 'reminderdays']);
+      await dueing.hooks.onLdapEntryChange!(
+        dnOf('lc-alice'),
+        null,
+        { dn: dnOf('lc-alice'), dueAt: 'x', daysLeft: '1', reminderDays: '2' },
+        {}
+      );
+      expect(keys()).to.deep.equal(['k']);
+      expect(rabbit.published[0].message).to.not.have.any.keys(
+        'dueAt',
+        'daysLeft',
+        'reminderDays'
+      );
+    });
+  });
+
   describe('rules', () => {
     it('reads them from a file', () => {
       const file = path.join(
@@ -1247,7 +1438,15 @@ describe('Twake lifecycle events plugin', function () {
       expect(() => parseRules(rule({ $added: { username: 1 } }))).to.throw(
         /"payload" must be an object of strings/
       );
-      for (const source of ['$context.actor', '$dn.id', '$now', '$deletedAt'])
+      for (const source of [
+        '$context.actor',
+        '$dn.id',
+        '$now',
+        '$deletedAt',
+        '$dueAt',
+        '$daysLeft',
+        '$reminderDays',
+      ])
         expect(() =>
           parseRules(rule({ $added: { username: '$uid', other: source } }))
         ).to.throw(/member attributes \(\$attr\) or plain values/);

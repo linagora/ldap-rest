@@ -715,6 +715,8 @@ interface Config {
     // (undocumented)
     twake_lifecycle_reason_attribute?: string;
     // (undocumented)
+    twake_lifecycle_reminder_days?: string[];
+    // (undocumented)
     twake_lifecycle_role_attribute?: string;
     // (undocumented)
     twake_lifecycle_rules?: string;
@@ -871,6 +873,7 @@ class HookBus implements FlatHookBus {
         [K in keyof Hooks]?: HookValue<K>;
     });
     call<K extends keyof Hooks>(name: K, ...args: Args<K>): Promise<unknown[]>;
+    callStrict<K extends keyof Hooks>(name: K, ...args: Args<K>): Promise<unknown[]>;
     chain<K extends keyof Hooks>(name: ChainedNameOf<K>, value: ChainedValue<K>): Promise<ChainedValue<K>>;
     has(name: keyof Hooks): boolean;
     insert<K extends keyof Hooks>(name: K, fn: NonNullable<Hooks[K]>, at: number): void;
@@ -970,6 +973,7 @@ interface Hooks {
     onLdapMove?: (oldDn: string, newDn: string, entry: Entry, context: ChangeContext) => MaybePromise<void>;
     // (undocumented)
     onLdapQuotaChange?: (dn: string, mail: string, oldQuota: number, newQuota: number) => MaybePromise<void>;
+    onLifecycleDue?: (due: LifecycleDue) => MaybePromise<boolean>;
     // (undocumented)
     scimbulkdone?: VoidHook<[BulkResponse]>;
     scimbulkoperation?: ChainedHook<[string, string, Request_2?]>;
@@ -1060,6 +1064,15 @@ interface LdapSchema {
     objectClasses: ObjectClassDefinition[];
     // (undocumented)
     syntaxes: SyntaxDefinition[];
+}
+
+// @public
+interface LifecycleDue {
+    daysLeft: number;
+    dn: string;
+    dueAt: Date;
+    kind: 'disable' | 'deletion';
+    reminderDays: number;
 }
 
 // @public

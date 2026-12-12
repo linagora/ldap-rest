@@ -48,6 +48,23 @@ export interface OidcSessionClaims {
 }
 export type OidcLogoutToken = OidcSessionClaims;
 
+/**
+ * A scheduled lifecycle action coming up on an account, as
+ * `core/twake/lifecycleSchedule` announces it ahead of time.
+ */
+export interface LifecycleDue {
+  /** The account */
+  dn: string;
+  /** What happens on `dueAt`: the account is disabled, or deleted */
+  kind: 'disable' | 'deletion';
+  /** Midnight UTC of the day the action is taken */
+  dueAt: Date;
+  /** Whole UTC days from today to `dueAt`, at least 1 */
+  daysLeft: number;
+  /** The reminder delay this announcement is for, in days */
+  reminderDays: number;
+}
+
 export type VoidHook<T extends unknown[]> = (...args: T) => MaybePromise<void>;
 export { utils };
 
@@ -343,6 +360,14 @@ export interface Hooks {
     entry: AttributesList,
     context: ChangeContext
   ) => MaybePromise<void>;
+
+  /**
+   * An account's disable or deletion date is within a reminder delay. Each
+   * subscriber answers whether it took the reminder: it is recorded, and not
+   * raised again, once one did and none threw. One that nobody took, or that
+   * a subscriber failed, is raised again at the next run.
+   */
+  onLifecycleDue?: (due: LifecycleDue) => MaybePromise<boolean>;
 }
 
 /**
