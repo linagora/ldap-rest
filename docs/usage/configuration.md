@@ -258,6 +258,18 @@ at `0` otherwise.
 | `--group-dummy-user`                |                   | `DM_GROUP_DUMMY_USER`           | `cn=fakeuser`                      | Dummy user for empty groups |
 | `--group-schema`                    |                   | `DM_GROUP_SCHEMA`               | `static/schemas/twake/groups.json` | Group JSON schema path      |
 
+#### `core/ldap/ruleGroups`
+
+| CLI                               | Env                                | Default | Description                                                        |
+| --------------------------------- | ---------------------------------- | ------- | ------------------------------------------------------------------ |
+| `--rule-group-attribute`          | `DM_RULE_GROUP_ATTRIBUTE`          |         | Group attribute holding the rule (required)                        |
+| `--rule-group-accounts`           | `DM_RULE_GROUP_ACCOUNTS`           |         | `pluralName` of the flat entity rules select (required)            |
+| `--rule-group-recompute-interval` | `DM_RULE_GROUP_RECOMPUTE_INTERVAL` | `86400` | Seconds between full recomputes of every rule group (`0` disables) |
+
+See [rule groups](plugins/ldap/rule-groups.md).
+
+**Requires:** `core/ldap/groups`, `core/ldap/flatGeneric`, `core/ldap/onChange`, `--ldap-top-organization`
+
 #### `core/ldap/externalUsersInGroups`
 
 | CLI                         | Plural                      | Env                          | Default                         | Description                 |

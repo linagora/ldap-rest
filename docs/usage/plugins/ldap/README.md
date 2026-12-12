@@ -8,6 +8,7 @@ Plugins for LDAP entity management.
 | ----------------------------------------- | ------------------------ | --------------------------------------- |
 | [flat-generic](flat-generic.md)           | Users, Positions, Custom | Schema-driven, Validation, Pointers     |
 | [groups](groups.md)                       | Groups                   | Member validation, Nested groups        |
+| [rule-groups](rule-groups.md)             | Groups                   | Members computed from a rule            |
 | [organizations](organizations.md)         | Organizational Units     | Tree navigation, Search                 |
 | [bulk-import](bulk-import.md)             | All (bulk operations)    | CSV import, Template generation         |
 | [trash](trash.md)                         | All (soft delete)        | Trash system, Recovery                  |

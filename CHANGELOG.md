@@ -41,6 +41,16 @@
 
 ### Added
 
+- `ldap/ruleGroups`: groups whose members follow a rule — organization (with
+  or without its sub-organizations), position, title, account state, mail
+  domain, combined with all or any, plus accounts always or never included.
+  The server keeps the plain `member` values up to date on every account write
+  and by a periodic recompute, refuses hand edits of them (`409`), and
+  previews a rule as the caller sees the directory
+  (`POST /v1/ldap/groups/rule-preview`). A local administrator saves only a
+  rule confined to organizations they write. Off unless the plugin is loaded;
+  needs a schema amendment. See
+  [rule groups](docs/usage/plugins/ldap/rule-groups.md) (#888).
 - `audit`: a directory change history for the console "History" view, **off by
   default** (enable with `--audit-enabled`). Every write is emitted as one
   structured winston line (stdout by default). With `--audit-postgres-url` set,

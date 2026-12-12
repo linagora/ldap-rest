@@ -161,16 +161,17 @@ configuration to refuse.
 
 ## Decision records
 
-| Record                                          | Decision                                                                                |
-| ----------------------------------------------- | --------------------------------------------------------------------------------------- |
-| [0001](adr/0001-plugin-load-order.md)           | Plugins load priority-first, then in parallel; dependencies load on demand              |
-| [0002](adr/0002-authentication-dispatch.md)     | The most specific authentication prefix wins; several on one prefix are an AND          |
-| [0003](adr/0003-authorization-composition.md)   | Two authorization models judging the same requests are refused unless made deliberate   |
-| [0004](adr/0004-fail-closed-request-context.md) | Directory operations inherit the request being served; `ldap.system` is the escape      |
-| [0005](adr/0005-hook-contract.md)               | Chained hooks transform and refuse; notified hooks observe, outside the request         |
-| [0006](adr/0006-search-cache.md)                | The search cache is off by default and only the process's own writes invalidate it      |
-| [0007](adr/0007-trash-and-tombstone.md)         | A delete becomes a move to trash or a tombstone, never a loss                           |
-| [0008](adr/0008-withconfig-views.md)            | A plugin with overrides sees a server view that shares everything but the configuration |
+| Record                                          | Decision                                                                                            |
+| ----------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| [0001](adr/0001-plugin-load-order.md)           | Plugins load priority-first, then in parallel; dependencies load on demand                          |
+| [0002](adr/0002-authentication-dispatch.md)     | The most specific authentication prefix wins; several on one prefix are an AND                      |
+| [0003](adr/0003-authorization-composition.md)   | Two authorization models judging the same requests are refused unless made deliberate               |
+| [0004](adr/0004-fail-closed-request-context.md) | Directory operations inherit the request being served; `ldap.system` is the escape                  |
+| [0005](adr/0005-hook-contract.md)               | Chained hooks transform and refuse; notified hooks observe, outside the request                     |
+| [0006](adr/0006-search-cache.md)                | The search cache is off by default and only the process's own writes invalidate it                  |
+| [0007](adr/0007-trash-and-tombstone.md)         | A delete becomes a move to trash or a tombstone, never a loss                                       |
+| [0008](adr/0008-withconfig-views.md)            | A plugin with overrides sees a server view that shares everything but the configuration             |
+| [0009](adr/0009-rule-groups.md)                 | A rule group's members are computed into plain `member` values; its rule is judged by a probe write |
 
 ## Checking the comments
 

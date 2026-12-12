@@ -10,6 +10,7 @@ LDAP entity management:
 | ---------------------------------------- | --------------------------------------------------------- |
 | [flat-generic](ldap/flat-generic.md)     | Generic LDAP entity management (users, positions, etc.)   |
 | [groups](ldap/groups.md)                 | LDAP group management with member validation              |
+| [rule-groups](ldap/rule-groups.md)       | Groups whose members follow a rule                        |
 | [organizations](ldap/organizations.md)   | Hierarchical organization management                      |
 | [bulk-import](ldap/bulk-import.md)       | Bulk import from CSV                                      |
 | [trash](ldap/trash.md)                   | Trash system (soft delete)                                |

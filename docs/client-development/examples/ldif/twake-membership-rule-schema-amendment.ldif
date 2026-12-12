@@ -1,0 +1,37 @@
+# LDAP Schema Amendment for twakeMembershipRule
+#
+# Adds the attribute a rule group holds its rule in (core/ldap/ruleGroups,
+# --rule-group-attribute twakeMembershipRule; see
+# docs/usage/plugins/ldap/rule-groups.md). The rule is a JSON document; the
+# members it selects stay plain `member` values.
+#
+# Installation:
+#   ldapmodify -Y EXTERNAL -H ldapi:/// -f twake-membership-rule-schema-amendment.ldif
+#
+# Or merge these lines into your existing twake.ldif schema file.
+#
+# The indices below are placeholders: {N} and TwakeAttributType:N a slot free
+# in your deployment's schema (reusing one already taken is rejected), {M} and
+# {P} the indices twakeGroup and twakeStaticGroup hold there. List the
+# current schema first:
+#   ldapsearch -Y EXTERNAL -H ldapi:/// -b cn={3}twake,cn=schema,cn=config olcAttributeTypes olcObjectClasses
+
+# Add the attribute type
+dn: cn={3}twake,cn=schema,cn=config
+changetype: modify
+add: olcAttributeTypes
+olcAttributeTypes: {N} ( TwakeAttributType:N NAME 'twakeMembershipRule' DESC 'Rule selecting the members of a group, kept up to date by LDAP-Rest' EQUALITY caseExactMatch SYNTAX 1.3.6.1.4.1.1466.115.121.1.15 SINGLE-VALUE )
+
+# List it in both group object classes. Each class is deleted and added back
+# with the new attribute: a `replace` would drop every other class of the
+# schema. The values deleted must be the ones your directory holds, index
+# included: copy them from the ldapsearch above.
+dn: cn={3}twake,cn=schema,cn=config
+changetype: modify
+delete: olcObjectClasses
+olcObjectClasses: {M}( TwakeObjectClass:5 NAME 'twakeGroup' DESC 'Twake group extensions (AUXILIARY)' SUP top AUXILIARY MAY ( mail $ twakeMailboxType $ twakeDepartmentLink $ twakeDepartmentPath $ twakeListType $ twakeGroupAdminOrgLink ) )
+olcObjectClasses: {P}( TwakeObjectClass:6 NAME 'twakeStaticGroup' DESC 'Twake: static group' SUP groupOfNames STRUCTURAL MAY ( twakeDepartmentLink $ twakeDepartmentPath $ twakeListType $ mail $ twakeMailboxType $ twakeGroupAdminOrgLink ) )
+-
+add: olcObjectClasses
+olcObjectClasses: {M}( TwakeObjectClass:5 NAME 'twakeGroup' DESC 'Twake group extensions (AUXILIARY)' SUP top AUXILIARY MAY ( mail $ twakeMailboxType $ twakeDepartmentLink $ twakeDepartmentPath $ twakeListType $ twakeGroupAdminOrgLink $ twakeMembershipRule ) )
+olcObjectClasses: {P}( TwakeObjectClass:6 NAME 'twakeStaticGroup' DESC 'Twake: static group' SUP groupOfNames STRUCTURAL MAY ( twakeDepartmentLink $ twakeDepartmentPath $ twakeListType $ mail $ twakeMailboxType $ twakeGroupAdminOrgLink $ twakeMembershipRule ) )
