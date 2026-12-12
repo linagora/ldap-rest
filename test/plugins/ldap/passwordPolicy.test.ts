@@ -125,7 +125,6 @@ describe('PasswordPolicy Plugin', () => {
       await dm.registerPlugin('passwordPolicy', new PasswordPolicy(dm));
       const request = supertest(dm.app);
       for (const path of [
-        '/api/v1/password-policy/expiring-soon?days=3661',
         '/api/v1/password-policy/expiring-soon?limit=0',
         '/api/v1/password-policy/expiring-soon?limit=1001',
         '/api/v1/password-policy/locked-accounts?limit=0',
@@ -135,7 +134,7 @@ describe('PasswordPolicy Plugin', () => {
         expect(response.status, path).to.equal(400);
       }
       const response = await request.get(
-        '/api/v1/password-policy/expiring-soon?days=3660&limit=1000'
+        '/api/v1/password-policy/expiring-soon?limit=1000'
       );
       expect(response.status).to.equal(200);
       expect(response.body.truncated).to.be.a('boolean');
@@ -1384,7 +1383,10 @@ describe('PasswordPolicy: the accounts it lists', () => {
     const listed = await plugin.findLockedAccounts(10);
     expect(listed.accounts.map(a => a.dn)).to.deep.equal(['uid=a,dc=x']);
     expect(listed.truncated).to.equal(true);
-    expect(warnings).to.have.length.above(0);
+    // Said once, not on every listing
+    expect((await plugin.findLockedAccounts(10)).truncated).to.equal(true);
+    expect(warnings).to.have.length(1);
+    expect(warnings[0]).to.match(/size limit/);
   });
 
   it('still fails on any other error', async () => {

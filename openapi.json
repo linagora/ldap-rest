@@ -2678,15 +2678,13 @@
     "/api/v1/password-policy/expiring-soon": {
       "get": {
         "summary": "List accounts with expiring passwords",
-        "description": "Scans the user base for accounts whose password will expire within\n`days` days. Results are sorted ascending by `daysUntilExpiration`.\nEach account is judged by its own policy (`pwdPolicySubentry`, else\nthe default one); those whose policy sets no `pwdMaxAge` never appear.\nAt most `limit` accounts are returned, the soonest; `truncated` says\nmore matched, or that the directory's size limit ended the scan, so\nthat the list holds at least that many.\n",
+        "description": "Scans the user base for accounts whose password will expire within\n`days` days. Results are sorted ascending by `daysUntilExpiration`.\nEach account is judged by its own policy (`pwdPolicySubentry`, else\nthe default one); those whose policy sets no `pwdMaxAge` never appear.\nAt most `limit` accounts are returned, the soonest; `truncated` says\nmore matched, or that the directory's size limit ended the scan, so\nthat the list holds at least that many. After a cut scan, the\naccounts returned are the soonest of those read, not of the whole\nbase.\n",
         "parameters": [
           {
             "in": "query",
             "name": "days",
             "schema": {
               "type": "integer",
-              "minimum": 1,
-              "maximum": 3660,
               "default": 14
             },
             "description": "Warning window in days (defaults to `--ppolicy-warn-days` or 14).",

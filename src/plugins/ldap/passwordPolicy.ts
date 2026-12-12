@@ -178,8 +178,6 @@ const PERMANENT_LOCK = '000001010000Z';
 const DEFAULT_LISTING_LIMIT = 100;
 /** The most accounts a listing returns */
 const MAX_LISTING_LIMIT = 1000;
-/** The longest window `expiring-soon` looks ahead, in days */
-const MAX_WARNING_DAYS = 3660;
 /** Entries a listing reads from the directory at a time */
 const LISTING_PAGE_SIZE = 100;
 
@@ -526,7 +524,7 @@ const ListingLimit = Type.Optional(
 );
 
 export const ExpiringQuery = Type.Object({
-  days: Type.Optional(Type.Integer({ minimum: 1, maximum: MAX_WARNING_DAYS })),
+  days: Type.Optional(Type.Integer({ minimum: 1 })),
   limit: ListingLimit,
 });
 
@@ -728,11 +726,13 @@ export default class PasswordPolicy extends DmPlugin {
      *   the default one); those whose policy sets no `pwdMaxAge` never appear.
      *   At most `limit` accounts are returned, the soonest; `truncated` says
      *   more matched, or that the directory's size limit ended the scan, so
-     *   that the list holds at least that many.
+     *   that the list holds at least that many. After a cut scan, the
+     *   accounts returned are the soonest of those read, not of the whole
+     *   base.
      * parameters:
      *   - in: query
      *     name: days
-     *     schema: { type: integer, minimum: 1, maximum: 3660, default: 14 }
+     *     schema: { type: integer, default: 14 }
      *     description: Warning window in days (defaults to `--ppolicy-warn-days` or 14).
      *     example: 7
      *   - in: query

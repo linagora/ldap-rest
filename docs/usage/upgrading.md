@@ -20,7 +20,6 @@ decision or a configuration change appear here; see the
   account disabled by an administrator (`000001010000Z`, SCIM's
   `active: false`) and a lock whose `pwdLockoutDuration` has run out are no
   longer there. `password-status` still reports both.
-- `expiring-soon` refuses a `days` above 3660.
 
 See [password policy](plugins/ldap/password-policy.md#list-locked-accounts).
 

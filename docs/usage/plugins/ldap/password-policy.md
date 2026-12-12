@@ -217,14 +217,16 @@ GET /api/v1/password-policy/expiring-soon
 
 **Query Parameters:**
 
-- `days` (optional): Number of days to look ahead, 1 to 3660 (default: value of `--ppolicy-warn-days` or 14)
+- `days` (optional): Number of days to look ahead (default: value of `--ppolicy-warn-days` or 14)
 - `limit` (optional): The most accounts to return, 1 to 1000 (default: 100)
 
 The accounts are searched a page at a time, as the caller reads them, and
 each is judged by its own policy. The `limit` soonest are returned;
 `truncated: true` says more matched, or that the directory's size limit
 (`olcSizeLimit`, for a bind that is not the rootdn) ended the search, so a
-client can say "at least N". The size limit is also logged once.
+client can say "at least N". After a search the size limit ended, the
+accounts returned are the soonest of those read, not of the whole base. The
+size limit is also logged once.
 
 **Example:**
 

@@ -20,8 +20,8 @@
 - `ldap/passwordPolicy`: `locked-accounts` and `expiring-soon` read the
   directory a page at a time and return at most `limit` accounts (100 by
   default, 1000 at most), with `truncated: true` when more matched or the
-  directory's size limit ended the search; `expiring-soon` takes `days` up
-  to 3660 ([upgrading](docs/usage/upgrading.md#from-2100), #912).
+  directory's size limit ended the search
+  ([upgrading](docs/usage/upgrading.md#from-2100), #912).
 
 ### Fixed
 
