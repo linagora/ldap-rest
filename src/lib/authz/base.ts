@@ -296,7 +296,11 @@ export default abstract class AuthzBase extends DmPlugin {
     return dn;
   }
 
-  /** Whether the directory holds `dn`, read as the server. */
+  /**
+   * Whether the directory holds `dn`, read as the server: as the caller, the
+   * read would be judged by itself. Only a missing entry is `false`: any
+   * other failure is the outage it is, as in {@link storedDn}.
+   */
   protected async entryExists(dn: string): Promise<boolean> {
     try {
       // As the server: the judgement's own read: as the caller, it would be judged by itself
@@ -305,8 +309,12 @@ export default abstract class AuthzBase extends DmPlugin {
         dn
       )) as SearchResult;
       return (res.searchEntries?.length ?? 0) > 0;
-    } catch {
-      return false;
+    } catch (err) {
+      if ((err as { code?: unknown })?.code === 32) return false;
+      this.logger.error(
+        `${this.name}: ${dn} could not be read to be authorized: ${String(err)}`
+      );
+      throw new ServiceUnavailableError('Directory unavailable');
     }
   }
 
@@ -2137,9 +2145,13 @@ export default abstract class AuthzBase extends DmPlugin {
       // judged by attachment, which the flat `ou=users` grants nobody
       const inPlace =
         normalizeDn(getParentDn(from)) === normalizeDn(getParentDn(to));
-      const sourceBranch = inPlace
-        ? await this.effectiveBranch((await this.entryExists(from)) ? from : to)
-        : this.extractBranchDn(from);
+      let sourceBranch: string;
+      if (inPlace) {
+        // A retry finishing a 207: the old DN is gone, the entry and its
+        // link are read at the new one
+        const entry = (await this.entryExists(from)) ? from : to;
+        sourceBranch = await this.effectiveBranch(entry);
+      } else sourceBranch = this.extractBranchDn(from);
       const destBranch = inPlace ? sourceBranch : this.extractBranchDn(to);
 
       // Check the source permission (`delete`, or what else it asks)

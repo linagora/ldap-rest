@@ -239,12 +239,14 @@ describe('AuthzLinid1: renaming an account or a group', function () {
     it(`refuses ${who} the rename of an account`, async () => {
       const res = await renameAccount(caller);
       expect(res.status).to.equal(403);
+      expect(res.body.code).to.equal('forbidden');
       expect(await exists(dnOf(ACCOUNT))).to.equal(true);
     });
 
     it(`refuses ${who} the rename of a group`, async () => {
       const res = await renameGroup(caller);
       expect(res.status).to.equal(403);
+      expect(res.body.code).to.equal('forbidden');
       expect(await exists(groupDn(GROUP))).to.equal(true);
     });
   }

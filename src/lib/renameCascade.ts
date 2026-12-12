@@ -16,16 +16,22 @@ import { multiStatus } from './expressFormatedResponses.js';
 import { normalizeDn } from './utils.js';
 
 /**
+ * A reference to the renamed entry, as the rewriter finds it: handed back to
+ * it untouched, so opaque here
+ */
+export type Reference = unknown;
+
+/**
  * What a rename needs from the plugin that knows what references what
  * (`ldapEnterpriseRules`), declared by its shape: a server without it still
  * renames, without a cascade. The references are opaque here.
  */
 export interface ReferenceRewriter extends DmPlugin {
   /** Every reference the directory holds to an entry, before it is renamed */
-  findReferences(dn: string): Promise<unknown[]>;
+  findReferences(dn: string): Promise<Reference[]>;
   /** Point them all at the new DN, collecting what could not be written */
   rewriteReferences(
-    references: unknown[],
+    references: Reference[],
     oldDn: string,
     newDn: string,
     req?: Request
@@ -53,7 +59,10 @@ export interface RenameCascade {
   newName: string;
   /** The rewriter, `null` when none is loaded */
   rules: ReferenceRewriter | null;
-  /** Whether the directory holds a DN, whatever the caller may read */
+  /**
+   * Whether the directory holds a DN, read as the server: a read as the
+   * caller would hide, or refuse, an entry the rename was already judged on
+   */
   exists(dn: string): Promise<boolean>;
   /** The rename itself, already authorized */
   rename(): Promise<unknown>;
@@ -73,7 +82,7 @@ export async function renameWithReferences(
   const sameName = normalizeDn(dn) === normalizeDn(newDn);
   const source = await cascade.exists(dn);
   const target = sameName ? source : await cascade.exists(newDn);
-  let references: unknown[] = [];
+  let references: Reference[] = [];
 
   if (sameName) {
     // Re-issuing a rename that already happened, onto the very DN the

@@ -527,6 +527,31 @@ directory refuses: a write it takes costs nothing more. That refused write
 shows in the directory's logs (`err=65`) before the one adding the class.
 `DM_LDAP_FLAT_AUTO_REPAIR=false` turns the repair off.
 
+### Rename Entry
+
+```bash
+POST /api/v1/ldap/{pluralName}/{id}/rename
+{ "newId": "bob" }
+```
+
+Changes the entry's `mainAttribute` value, and so its DN, then points the
+references other entries hold to the old DN at the new one: group members and
+owners, and every pointer a loaded schema declares towards this branch. This
+needs [core/ldap/enterpriseRules](enterprise-rules.md); without it the entry
+is renamed and nothing else changes. `newId` is a value, not a DN; it is held
+to the schema's rule and refused (`409`) when already taken.
+
+- `200 { "success": true, "dn": "uid=bob,…", "referencesUpdated": 3 }` once
+  every reference is rewritten.
+- `207` with `"success": false` and `referencesFailed`
+  (`[{ "attribute": "member", "count": 2 }]`) when some could not be. The
+  rename is not rolled back.
+- Sending the same request again finishes the rewrite: an entry already
+  carrying the new identifier only has its references rewritten.
+
+A group is renamed the same way
+([details](groups.md#rename-group)).
+
 ### Delete Entry
 
 ```bash

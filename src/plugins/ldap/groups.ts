@@ -47,6 +47,7 @@ import {
   assertedRdnValue,
   escapeDnValue,
   escapeLdapFilter,
+  getParentDn,
   getRdn,
   assertRfc4514Escapes,
   isDnInBranch,
@@ -768,10 +769,13 @@ export default class LdapGroups extends DmPlugin {
         const newDn = /,/.test(newName)
           ? this.routeGroupDn(newName)
           : this.toGroupDn(newName);
-        // A group already renamed is a retry, finishing the rewrite: it is
-        // the new DN that must be a group then. Said only once judged.
+        // A group already renamed where it stands is a retry, finishing the
+        // rewrite: it is the new DN that must be a group then. Said only
+        // once judged.
         const renamed =
-          !(await this.groupExists(dn)) && (await this.groupExists(newDn));
+          normalizeDn(getParentDn(dn)) === normalizeDn(getParentDn(newDn)) &&
+          !(await this.groupExists(dn)) &&
+          (await this.groupExists(newDn));
         await this.judgedGroup(renamed ? newDn : dn, () =>
           this.ldap.authorize('ldaprenamerequest', [dn, newDn, req])
         );
@@ -790,7 +794,10 @@ export default class LdapGroups extends DmPlugin {
     });
   }
 
-  /** Whether the directory holds `dn`, whatever the caller may read */
+  /**
+   * Whether the directory holds `dn`, read as the server: the rename was
+   * judged first, and a read as the caller would be judged by itself
+   */
   private async groupExists(dn: string): Promise<boolean> {
     try {
       // As the server: the rename was judged first, this only shapes the answer

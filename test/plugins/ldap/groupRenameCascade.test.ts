@@ -217,6 +217,14 @@ describe('Group rename, reference cascade', function () {
     expect(again.body.referencesUpdated).to.equal(0);
   });
 
+  it('takes no retry for a group renamed under another parent', async () => {
+    await server.ldap.rename(groupDn(INNER), groupDn(RENAMED));
+    const res = await rename({
+      newId: `cn=${RENAMED},ou=elsewhere,${groupBranch}`,
+    });
+    expect(res.status).to.be.oneOf([400, 404]);
+  });
+
   it('refuses a name already taken', async () => {
     const res = await rename({ newId: TAKEN });
     expect(res.status).to.equal(409);
