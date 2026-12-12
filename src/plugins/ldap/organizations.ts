@@ -15,6 +15,7 @@ import {
   tryMethodData,
   tryMethod,
   jsonBody,
+  multiStatus,
   wantJson,
   WriteResponse,
 } from '../../lib/expressFormatedResponses.js';
@@ -37,7 +38,9 @@ import {
   ConflictError,
   HttpError,
   isAuthzRefusal,
+  ServiceUnavailableError,
 } from '../../lib/errors.js';
+import { changeContext } from '../../lib/changeContext.js';
 import { extractLdapCode } from '../../lib/ldapCodes.js';
 import { loadEntitySchema } from '../../lib/schemaFile.js';
 import { staticSchemaUrl } from '../../lib/staticFiles.js';
@@ -154,12 +157,15 @@ import {
   hasOrganizationClass,
   type OrganizationOptions,
 } from './ldap.options.js';
+import type LdapDepartmentSync from './departmentSync.js';
+import type { FollowReport } from './departmentSync.js';
 
 export default class LdapOrganizations extends DmPlugin {
   static optionDefinitions = organizationOptions;
 
   name = 'ldapOrganizations';
   roles: Role[] = ['api', 'consistency', 'configurable'] as const;
+
   private readonly settings: OrganizationOptions;
   pathAttr: string;
   linkAttr: string;
@@ -179,6 +185,19 @@ export default class LdapOrganizations extends DmPlugin {
       this.settings.ldap_organization_class,
       true
     );
+  }
+
+  /**
+   * A move answers once the entries attached to the organization follow it,
+   * which `core/ldap/departmentSync` does: without it, the move route
+   * refuses every move
+   */
+  afterLoad(): void {
+    if (!this.server.loadedPlugins['ldapDepartmentSync'])
+      this.logger.warn(
+        `${this.name}: core/ldap/departmentSync is not loaded: ` +
+          'organizations/:dn/move refuses every move'
+      );
   }
 
   async init(): Promise<void> {
@@ -571,8 +590,19 @@ export default class LdapOrganizations extends DmPlugin {
      * summary: Move organization to another parent
      * description: |
      *   Performs an LDAP `modifyDN` to relocate the organizational unit `:dn`
-     *   under `targetOrgDn`. The new DN is returned in the response.
-     *   Moving into a descendant or the current parent is rejected.
+     *   under `targetOrgDn`, then brings what names it, or an entry below
+     *   it, to the new DN: the paths of the moved tree, the organization
+     *   link and path of the entries attached to it, and every other pointer
+     *   a loaded schema declares. The update is finished when the call
+     *   returns.
+     *
+     *   Moving into a descendant or the current parent is rejected, as is
+     *   moving the top organization or the transit branch, or moving into the
+     *   transit branch.
+     *
+     *   Re-issuing the same move is a repair, not an error: when the
+     *   organization already stands under `targetOrgDn`, the update runs
+     *   alone. That is how a `207` is finished off.
      * requestBody:
      *   required: true
      *   content:
@@ -588,17 +618,54 @@ export default class LdapOrganizations extends DmPlugin {
      *         targetOrgDn: ou=divisions,ou=organizations,dc=example,dc=com
      * responses:
      *   '200':
-     *     description: Organization moved. Returns the new DN.
+     *     description: Organization moved and every entry naming it updated.
+     *     content:
+     *       application/json:
+     *         schema:
+     *           type: object
+     *           required: [success, newDn, referencesUpdated]
+     *           properties:
+     *             success: { type: boolean }
+     *             newDn: { type: string }
+     *             referencesUpdated: { type: integer }
+     *         example:
+     *           success: true
+     *           newDn: ou=Engineering,ou=divisions,ou=organizations,dc=example,dc=com
+     *           referencesUpdated: 12
+     *   '207':
+     *     description: |
+     *       Organization moved, but some entries naming it could not be
+     *       updated: `referencesFailed` counts them per attribute (`*` for
+     *       a lookup that failed, which the server log names). The move is
+     *       not rolled back; re-issuing the same request runs the update
+     *       again, lookups included.
      *     content:
      *       application/json:
      *         schema:
      *           type: object
      *           properties:
+     *             success: { type: boolean }
      *             newDn: { type: string }
-     *         example:
-     *           newDn: ou=Engineering,ou=divisions,ou=organizations,dc=example,dc=com
+     *             referencesUpdated: { type: integer }
+     *             referencesFailed:
+     *               type: array
+     *               items:
+     *                 type: object
+     *                 properties:
+     *                   attribute: { type: string }
+     *                   count: { type: integer }
      *   '400':
-     *     description: Invalid target (circular move, same location, …).
+     *     description: |
+     *       Invalid source or target (circular move, same location, the top
+     *       organization, the transit branch, …).
+     *     content:
+     *       application/json:
+     *         schema: { $ref: '#/components/schemas/Error' }
+     *   '403':
+     *     description: |
+     *       The caller may not delete on the parent the organization leaves,
+     *       or write on the target; a retry that finishes a move is judged
+     *       on the rights held at the retry.
      *     content:
      *       application/json:
      *         schema: { $ref: '#/components/schemas/Error' }
@@ -607,12 +674,18 @@ export default class LdapOrganizations extends DmPlugin {
      *     content:
      *       application/json:
      *         schema: { $ref: '#/components/schemas/Error' }
+     *   '503':
+     *     description: |
+     *       `core/ldap/departmentSync` is not loaded: nothing would bring the
+     *       entries naming the organization to its new DN.
+     *     content:
+     *       application/json:
+     *         schema: { $ref: '#/components/schemas/Error' }
      */
     // Move organization to a different parent
     defineRoute(app, {
       method: 'post',
       path: `${this.config.api_prefix}/v1/ldap/organizations/:dn/move`,
-      responses: { 200: WriteResponse },
       params: OrganizationParams,
       handler: async ({ req, res }) => this.apiMove(req, res),
     });
@@ -684,13 +757,16 @@ export default class LdapOrganizations extends DmPlugin {
       );
     }
 
-    await tryMethodData(
-      res,
-      this.moveOrganization.bind(this),
-      dn,
-      targetOrgDn,
-      req
-    );
+    const outcome = await this.moveOrganization(dn, targetOrgDn, req);
+    const answer = {
+      success: outcome.failed.length === 0,
+      newDn: outcome.newDn,
+      referencesUpdated: outcome.updated,
+    };
+    // The move is a fact: an error would describe a directory that does not
+    // exist
+    if (outcome.failed.length === 0) res.json(answer);
+    else multiStatus(res, { ...answer, referencesFailed: outcome.failed });
   }
 
   /**
@@ -1454,7 +1530,7 @@ export default class LdapOrganizations extends DmPlugin {
     dn: string,
     targetOrgDn: string,
     req?: Request
-  ): Promise<{ newDn: string }> {
+  ): Promise<{ newDn: string } & FollowReport> {
     // The destination is a DN the client wrote: it is written as sent into
     // the new DN, so it is held to the grammar the flat creation paths hold
     // theirs to before anything is built from it
@@ -1465,6 +1541,18 @@ export default class LdapOrganizations extends DmPlugin {
 
     // Construct the new DN
     const newDn = `${rdn},${targetOrgDn}`;
+
+    // What the server holds in place, refused whoever asks
+    const top = this.settings.ldap_top_organization;
+    if (top && normalizeDn(dn) === normalizeDn(top))
+      throw new BadRequestError('The top organization cannot be moved');
+    const transit = String(this.config.authz_transit_branch ?? '').trim();
+    if (transit && normalizeDn(dn) === normalizeDn(transit))
+      throw new BadRequestError('The transit branch cannot be moved');
+    if (transit && isDnInBranch(targetOrgDn, transit))
+      throw new BadRequestError(
+        'An organization cannot be moved into the transit branch'
+      );
 
     // Judged before either organization is read, as the server: whether they
     // are there is not for a caller who may not move one there
@@ -1495,8 +1583,9 @@ export default class LdapOrganizations extends DmPlugin {
       );
     }
 
-    // Verify the organization to move exists
-    let sourceOrg: SearchResult;
+    // Verify the organization to move exists. Gone, and standing under the
+    // target already, it was moved: the same request finishes the update
+    let sourceOrg: SearchResult | undefined;
     try {
       // As the server: the move was judged first (authorize), this only shapes the answer
       sourceOrg = (await this.server.ldap.system.search(
@@ -1504,18 +1593,23 @@ export default class LdapOrganizations extends DmPlugin {
         dn
       )) as SearchResult;
     } catch (err) {
-      // eslint-disable-next-line @typescript-eslint/restrict-template-expressions
-      throw new NotFoundError(`Source organization not found: ${err}`);
-    }
-    if (!sourceOrg.searchEntries || sourceOrg.searchEntries.length === 0) {
-      throw new NotFoundError(`Source organization ${dn} not found`);
+      if (extractLdapCode(err) !== 32)
+        // eslint-disable-next-line @typescript-eslint/restrict-template-expressions
+        throw new NotFoundError(`Source organization not found: ${err}`);
     }
     // The entry being moved must itself be an organization in the tree, not
     // an arbitrary entry this route was pointed at. An out-of-tree source
     // answers like a missing one.
-    const top = this.settings.ldap_top_organization;
     if (!top || !isDnInBranch(dn, top)) {
       throw new NotFoundError(`Source organization ${dn} not found`);
+    }
+    if (!sourceOrg?.searchEntries?.length) {
+      if (!(await this.isMovedOrganization(newDn)))
+        throw new NotFoundError(`Source organization not found: ${dn}`);
+      return {
+        newDn,
+        ...(await this.follower().followMove(dn, newDn, changeContext(req))),
+      };
     }
     if (!this.isOu(sourceOrg.searchEntries[0])) {
       throw new BadRequestError(`${dn} is not an organizational unit`);
@@ -1537,9 +1631,16 @@ export default class LdapOrganizations extends DmPlugin {
       );
     }
 
-    // Perform the LDAP modifyDN operation
+    // Perform the LDAP modifyDN operation, then follow it
+    const sync = this.follower();
+    let report: FollowReport;
     try {
-      await this.server.ldap.rename(dn, newDn, req);
+      report = await sync.moveAndFollow(
+        dn,
+        newDn,
+        () => this.server.ldap.rename(dn, newDn, req),
+        changeContext(req)
+      );
       this.logger.info(`Moved organization from ${dn} to ${newDn}`);
     } catch (err) {
       if (err instanceof HttpError || isAuthzRefusal(err)) throw err;
@@ -1548,7 +1649,36 @@ export default class LdapOrganizations extends DmPlugin {
       });
     }
 
-    return { newDn };
+    return { newDn, ...report };
+  }
+
+  /**
+   * What brings the entries naming a moved organization to its new DN: a
+   * move answered without it would leave them on a DN that no longer exists
+   */
+  private follower(): LdapDepartmentSync {
+    const sync = this.server.loadedPlugins['ldapDepartmentSync'] as
+      LdapDepartmentSync | undefined;
+    if (!sync)
+      throw new ServiceUnavailableError(
+        'Organizations cannot be moved: core/ldap/departmentSync is not loaded'
+      );
+    return sync;
+  }
+
+  /** Whether `dn` holds an organization of the tree, as the server reads it */
+  private async isMovedOrganization(dn: string): Promise<boolean> {
+    try {
+      // As the server: the move was judged first (authorize), this only shapes the answer
+      const found = (await this.server.ldap.system.search(
+        { paged: false, scope: 'base' },
+        dn
+      )) as SearchResult;
+      const entry = found.searchEntries?.[0];
+      return entry !== undefined && this.isOu(entry);
+    } catch {
+      return false;
+    }
   }
 
   async deleteOrganization(dn: string, req?: Request): Promise<boolean> {

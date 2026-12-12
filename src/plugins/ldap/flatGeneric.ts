@@ -102,12 +102,6 @@ class LdapFlatInstance extends LdapFlat {
    */
   valueLabels?: Record<string, LocalizedText>;
 
-  // Ensure department sync is loaded to maintain consistency
-  // when organizations are renamed/moved
-  dependencies = {
-    departmentSync: 'core/ldap/departmentSync',
-  };
-
   constructor(server: DM, config: ConstructorParameters<typeof LdapFlat>[1]) {
     super(server, config);
   }

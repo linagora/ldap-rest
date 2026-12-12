@@ -2653,7 +2653,7 @@
     "/api/v1/ldap/organizations/{dn}/move": {
       "post": {
         "summary": "Move organization to another parent",
-        "description": "Performs an LDAP `modifyDN` to relocate the organizational unit `:dn`\nunder `targetOrgDn`. The new DN is returned in the response.\nMoving into a descendant or the current parent is rejected.\n",
+        "description": "Performs an LDAP `modifyDN` to relocate the organizational unit `:dn`\nunder `targetOrgDn`, then brings what names it, or an entry below\nit, to the new DN: the paths of the moved tree, the organization\nlink and path of the entries attached to it, and every other pointer\na loaded schema declares. The update is finished when the call\nreturns.\n\nMoving into a descendant or the current parent is rejected, as is\nmoving the top organization or the transit branch, or moving into the\ntransit branch.\n\nRe-issuing the same move is a repair, not an error: when the\norganization already stands under `targetOrgDn`, the update runs\nalone. That is how a `207` is finished off.\n",
         "parameters": [
           {
             "name": "dn",
@@ -2668,13 +2668,15 @@
         ],
         "responses": {
           "200": {
-            "description": "Organization moved. Returns the new DN.",
+            "description": "Organization moved and every entry naming it updated.",
             "content": {
               "application/json": {
                 "schema": {
                   "type": "object",
                   "required": [
-                    "success"
+                    "success",
+                    "newDn",
+                    "referencesUpdated"
                   ],
                   "properties": {
                     "success": {
@@ -2682,17 +2684,57 @@
                     },
                     "newDn": {
                       "type": "string"
+                    },
+                    "referencesUpdated": {
+                      "type": "integer"
                     }
                   }
                 },
                 "example": {
-                  "newDn": "ou=Engineering,ou=divisions,ou=organizations,dc=example,dc=com"
+                  "success": true,
+                  "newDn": "ou=Engineering,ou=divisions,ou=organizations,dc=example,dc=com",
+                  "referencesUpdated": 12
+                }
+              }
+            }
+          },
+          "207": {
+            "description": "Organization moved, but some entries naming it could not be\nupdated: `referencesFailed` counts them per attribute (`*` for\na lookup that failed, which the server log names). The move is\nnot rolled back; re-issuing the same request runs the update\nagain, lookups included.\n",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "newDn": {
+                      "type": "string"
+                    },
+                    "referencesUpdated": {
+                      "type": "integer"
+                    },
+                    "referencesFailed": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "attribute": {
+                            "type": "string"
+                          },
+                          "count": {
+                            "type": "integer"
+                          }
+                        }
+                      }
+                    }
+                  }
                 }
               }
             }
           },
           "400": {
-            "description": "Invalid target (circular move, same location, …).",
+            "description": "Invalid source or target (circular move, same location, the top\norganization, the transit branch, …).\n",
             "content": {
               "application/json": {
                 "schema": {
@@ -2703,6 +2745,16 @@
           },
           "401": {
             "description": "Unauthorized"
+          },
+          "403": {
+            "description": "The caller may not delete on the parent the organization leaves,\nor write on the target; a retry that finishes a move is judged\non the rights held at the retry.\n",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "404": {
             "description": "Source or target organization not found.",
@@ -2716,6 +2768,16 @@
           },
           "500": {
             "description": "Internal server error"
+          },
+          "503": {
+            "description": "`core/ldap/departmentSync` is not loaded: nothing would bring the\nentries naming the organization to its new DN.\n",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         },
         "tags": [
