@@ -890,14 +890,6 @@ export default class AuthzLinid1 extends AuthzBase {
     return this.globalWriteBranches().some(dn => isDnInBranch(branch, dn));
   }
 
-  /**
-   * Taking an entry out of a global write branch removes it from there: it
-   * asks what a delete asks, not the read every administrator holds
-   */
-  protected sourcePermission(branch: string): keyof BranchPermissions {
-    return this.isGlobalWrite(branch) ? 'delete' : 'read';
-  }
-
   /** The organizations naming `user` a helpdesk, for the write refinement. */
   private async helpdeskBranchesOf(user: string): Promise<string[]> {
     if (!this.helpdeskAttr) return [];
