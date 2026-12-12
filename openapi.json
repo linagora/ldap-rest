@@ -94,7 +94,7 @@
     "/api/v1/authz/scope": {
       "get": {
         "summary": "Administration scope of the current user",
-        "description": "Returns the branches the signed-in user administers, the permissions\nheld on each, and — per entity — whether they may create a new entry.\nA client uses it to show the scope explicitly and to hide actions that\nwould be refused.\n\nWith no authorization plugin judging the caller the server grants\neverything, and the answer says so through `unrestricted: true`.\nWhen plugins judge the caller and none of them can describe a scope\n(`authzPerRoute`, `authzDynamic`), the answer is `described: false`\nwith nothing in it: no model can say what will be granted, and a\nclient should not offer what it cannot know.\n\n`sources` names the authorization plugins judging the caller, and\n`source` the one this scope comes from — the first loaded, or the one\n`--authz-scope-source` names — so a client can tell a scope from one\nmodel among several from the server's whole answer.\n\nEach branch carries its `read`, `write` and `delete` permissions and,\nwith `authzLinid1`, a `role`: `admin` (full), `helpdesk`, or `reader`.\nA `helpdesk` branch has `write: false` but still lets the caller reset\na password, lock or unlock, and set the lifecycle state to the enabled\nor disabled value; a client uses the role to offer those and hide the\nrest. It is absent when the describing plugin cannot name one.\n\n`transit` is the transit branch (`--authz-transit-branch`) when the\ndescribing plugin judges entries by their attachment, `null`\notherwise. Every administrator may put an entry they manage there,\nand claim one from it into a branch they write.\n\n`transitAddress` names the attributes an entry in transit carries its\naddressee and its note in, when a loaded authorization plugin keeps\nthem (`--authz-transit-target-attribute`), `null` otherwise. A hand-over\n(`POST …/move` to `transit`) may then give `transitTarget`, any\norganization, and `transitNote`, at most `noteMaxLength` characters.\nAn entry with an addressee is claimed only by a caller writing that\norganization or a branch above it.\n\n`delegatedGroups` lists the groups the caller reads, and whose\nmembers of their own organizations they may add or remove, through\n`--authz-group-admin-attribute`. It is absent when that option is off\nor the caller has none.\n\n`linksAnyDomain` says whether the caller may link an organization to\nany mail domain, rather than only to those an organization above it\nlinks: with `authzLinid1`, an administrator holding write on the top\norganization or on `--authz-global-organization`. `true` when\nunrestricted, `false` when the describing plugin cannot tell, and\nwhen the scope is not described. Like the rest of the scope, it is\nthe answer of `source` alone: another authorization plugin judging\nthe same caller may still refuse the link — `authzPerBranch`\ngrants it on the top organization only.\n\n`passwordPolicies` says whether the caller may list the password\npolicies (`GET /password-policies`), so a client offers them without\nasking for them and being refused: the judgement the describing\nplugin makes of a search of `--ppolicy-base` — with `authzLinid1`\nand `--authz-global-branches` holding it, only those who read that\nbranch. `true` when unrestricted, `false` when the scope is not\ndescribed, and absent when `core/ldap/passwordPolicy` is not loaded.\nIt is the answer of `source` too: another authorization plugin\njudging the same caller (`--authz-combine`) may still refuse the\nlisting, and so may a route-level gate (`authzPerRoute`).\n",
+        "description": "Returns the branches the signed-in user administers, the permissions\nheld on each, and — per entity — whether they may create a new entry.\nA client uses it to show the scope explicitly and to hide actions that\nwould be refused.\n\nWith no authorization plugin judging the caller the server grants\neverything, and the answer says so through `unrestricted: true`.\nWhen plugins judge the caller and none of them can describe a scope\n(`authzPerRoute`, `authzDynamic`), the answer is `described: false`\nwith nothing in it: no model can say what will be granted, and a\nclient should not offer what it cannot know.\n\n`sources` names the authorization plugins judging the caller, and\n`source` the one this scope comes from — the first loaded, or the one\n`--authz-scope-source` names — so a client can tell a scope from one\nmodel among several from the server's whole answer.\n\nEach branch carries its `read`, `write` and `delete` permissions and,\nwith `authzLinid1`, a `role`: `admin` (full), `helpdesk`, or `reader`.\nA `helpdesk` branch has `write: false` but still lets the caller reset\na password, lock or unlock, and set the lifecycle state to the enabled\nor disabled value; a client uses the role to offer those and hide the\nrest. It is absent when the describing plugin cannot name one.\n\n`transit` is the transit branch (`--authz-transit-branch`) when the\ndescribing plugin judges entries by their attachment, `null`\notherwise. Every administrator may put an entry they manage there,\nand claim one from it into a branch they write.\n\n`transitAddress` names the attributes an entry in transit carries its\naddressee and its note in, when a loaded authorization plugin keeps\nthem (`--authz-transit-target-attribute`), `null` otherwise. A hand-over\n(`POST …/move` to `transit`) may then give `transitTarget`, any\norganization, and `transitNote`, at most `noteMaxLength` characters.\nAn entry with an addressee is claimed only by a caller writing that\norganization or a branch above it. `targetBases` lists\n`--authz-transit-target-base`: where `GET /authz/transit-targets`\nfinds an addressee the caller does not read (empty when off).\n\n`delegatedGroups` lists the groups the caller reads, and whose\nmembers of their own organizations they may add or remove, through\n`--authz-group-admin-attribute`. It is absent when that option is off\nor the caller has none.\n\n`linksAnyDomain` says whether the caller may link an organization to\nany mail domain, rather than only to those an organization above it\nlinks: with `authzLinid1`, an administrator holding write on the top\norganization or on `--authz-global-organization`. `true` when\nunrestricted, `false` when the describing plugin cannot tell, and\nwhen the scope is not described. Like the rest of the scope, it is\nthe answer of `source` alone: another authorization plugin judging\nthe same caller may still refuse the link — `authzPerBranch`\ngrants it on the top organization only.\n\n`passwordPolicies` says whether the caller may list the password\npolicies (`GET /password-policies`), so a client offers them without\nasking for them and being refused: the judgement the describing\nplugin makes of a search of `--ppolicy-base` — with `authzLinid1`\nand `--authz-global-branches` holding it, only those who read that\nbranch. `true` when unrestricted, `false` when the scope is not\ndescribed, and absent when `core/ldap/passwordPolicy` is not loaded.\nIt is the answer of `source` too: another authorization plugin\njudging the same caller (`--authz-combine`) may still refuse the\nlisting, and so may a route-level gate (`authzPerRoute`).\n",
         "responses": {
           "200": {
             "description": "Scope of the current user.",
@@ -194,7 +194,8 @@
                           "required": [
                             "targetAttribute",
                             "noteAttribute",
-                            "noteMaxLength"
+                            "noteMaxLength",
+                            "targetBases"
                           ],
                           "properties": {
                             "targetAttribute": {
@@ -205,6 +206,12 @@
                             },
                             "noteMaxLength": {
                               "type": "number"
+                            },
+                            "targetBases": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
                             }
                           }
                         },
@@ -282,7 +289,10 @@
                   "transitAddress": {
                     "targetAttribute": "twakeTransitTarget",
                     "noteAttribute": "twakeTransitNote",
-                    "noteMaxLength": 500
+                    "noteMaxLength": 500,
+                    "targetBases": [
+                      "ou=organization,dc=example,dc=com"
+                    ]
                   },
                   "delegatedGroups": [
                     {
@@ -318,6 +328,114 @@
           },
           "404": {
             "description": "Not found"
+          },
+          "500": {
+            "description": "Internal server error"
+          }
+        },
+        "tags": [
+          "Authorization"
+        ]
+      }
+    },
+    "/api/v1/authz/transit-targets": {
+      "get": {
+        "summary": "Organizations a hand-over may be addressed to",
+        "description": "Searches the organizations under `--authz-transit-target-base` whose\nname or path contains `q`, for a sender to pick the addressee of a\nhand-over to transit (`transitTarget`) among organizations they may\nnot read. Only the DN, the name and the path of each are answered:\nno other attribute, no attached entry, no listing. The transit\nbranch, which is no addressee, is left out.\n\nAny caller who may put an entry in transit may search — one holding\nwrite on at least one branch, as the describing plugin judges them;\nothers are refused with 403. The route answers 404 when no base is\nconfigured: a sender then finds only the organizations they read,\nthrough `/ldap/organizations/:dn/search`.\n\nAt most `ldap_organization_max_subnodes` (default 50) organizations\nare returned, sorted by path; `truncated` says more matched, and a\nnarrower query helps.\n",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Substring of the name or the path of the organization.",
+            "example": "eng"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Matching organizations.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "organizations",
+                    "truncated"
+                  ],
+                  "properties": {
+                    "organizations": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "dn"
+                        ],
+                        "properties": {
+                          "dn": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "path": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "truncated": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "organizations": [
+                    {
+                      "dn": "ou=Engineering,ou=organization,dc=example,dc=com",
+                      "name": "Engineering",
+                      "path": "Engineering"
+                    }
+                  ],
+                  "truncated": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request"
+          },
+          "401": {
+            "description": "No authenticated user.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller may not put an entry in transit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No `--authz-transit-target-base` is configured.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "500": {
             "description": "Internal server error"

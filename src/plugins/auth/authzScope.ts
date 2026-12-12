@@ -25,7 +25,17 @@ import {
 } from '../../lib/authz/composition.js';
 import type { BranchPermissions } from '../../config/args.js';
 import type { AttributesList, SearchResult } from '../../lib/ldapActions.js';
-import { UnauthorizedError } from '../../lib/errors.js';
+import {
+  ForbiddenError,
+  NotFoundError,
+  UnauthorizedError,
+} from '../../lib/errors.js';
+import { extractLdapCode } from '../../lib/ldapCodes.js';
+import {
+  isDnInBranch,
+  normalizeDn,
+  substringSearchFilter,
+} from '../../lib/utils.js';
 import {
   TRANSIT_NOTE_MAX_LENGTH,
   keptTransitAddress,
@@ -53,7 +63,27 @@ interface AuthzLike extends DmPlugin {
   searchRefusal?(user: string, base: string): Promise<string | undefined>;
   /** The role a branch grants the caller (admin, helpdesk, reader). */
   branchRole?(user: string, branch: string): Promise<string | undefined>;
+  /** `--authz-transit-target-base`, where the plugin keeps the addressee. */
+  transitTargetBases?(): string[];
 }
+
+/** The most organizations `GET /authz/transit-targets` answers. */
+const TRANSIT_TARGETS_DEFAULT_CAP = 50;
+
+export const TransitTargetsQuery = Type.Object({
+  q: Type.String({ minLength: 1 }),
+});
+
+export const TransitTargetsResponse = Type.Object({
+  organizations: Type.Array(
+    Type.Object({
+      dn: Type.String(),
+      name: Type.Optional(Type.String()),
+      path: Type.Optional(Type.String()),
+    })
+  ),
+  truncated: Type.Boolean(),
+});
 
 /** One entity, and whether the caller may create one. */
 interface CreatableEntity {
@@ -98,6 +128,7 @@ export const ScopeResponse = Type.Object({
         targetAttribute: Type.String(),
         noteAttribute: Type.String(),
         noteMaxLength: Type.Number(),
+        targetBases: Type.Array(Type.String()),
       }),
       Type.Null(),
     ])
@@ -170,7 +201,9 @@ export default class AuthzScope extends DmPlugin {
      *   (`POST …/move` to `transit`) may then give `transitTarget`, any
      *   organization, and `transitNote`, at most `noteMaxLength` characters.
      *   An entry with an addressee is claimed only by a caller writing that
-     *   organization or a branch above it.
+     *   organization or a branch above it. `targetBases` lists
+     *   `--authz-transit-target-base`: where `GET /authz/transit-targets`
+     *   finds an addressee the caller does not read (empty when off).
      *
      *   `delegatedGroups` lists the groups the caller reads, and whose
      *   members of their own organizations they may add or remove, through
@@ -221,6 +254,7 @@ export default class AuthzScope extends DmPlugin {
      *             targetAttribute: twakeTransitTarget
      *             noteAttribute: twakeTransitNote
      *             noteMaxLength: 500
+     *             targetBases: ['ou=organization,dc=example,dc=com']
      *           delegatedGroups:
      *             - dn: cn=all-staff,ou=groups,dc=example,dc=com
      *               manageMembers: true
@@ -241,6 +275,72 @@ export default class AuthzScope extends DmPlugin {
       path: `${this.config.api_prefix}/v1/authz/scope`,
       responses: { 200: ScopeResponse },
       handler: async ({ req, res }) => this.scope(req as DmRequest, res),
+    });
+
+    /**
+     * @openapi
+     * summary: Organizations a hand-over may be addressed to
+     * description: |
+     *   Searches the organizations under `--authz-transit-target-base` whose
+     *   name or path contains `q`, for a sender to pick the addressee of a
+     *   hand-over to transit (`transitTarget`) among organizations they may
+     *   not read. Only the DN, the name and the path of each are answered:
+     *   no other attribute, no attached entry, no listing. The transit
+     *   branch, which is no addressee, is left out.
+     *
+     *   Any caller who may put an entry in transit may search — one holding
+     *   write on at least one branch, as the describing plugin judges them;
+     *   others are refused with 403. The route answers 404 when no base is
+     *   configured: a sender then finds only the organizations they read,
+     *   through `/ldap/organizations/:dn/search`.
+     *
+     *   At most `ldap_organization_max_subnodes` (default 50) organizations
+     *   are returned, sorted by path; `truncated` says more matched, and a
+     *   narrower query helps.
+     * parameters:
+     *   - in: query
+     *     name: q
+     *     required: true
+     *     schema: { type: string }
+     *     description: Substring of the name or the path of the organization.
+     *     example: eng
+     * tags:
+     *   - Authorization
+     * responses:
+     *   '200':
+     *     description: Matching organizations.
+     *     content:
+     *       application/json:
+     *         example:
+     *           organizations:
+     *             - dn: ou=Engineering,ou=organization,dc=example,dc=com
+     *               name: Engineering
+     *               path: Engineering
+     *           truncated: false
+     *   '401':
+     *     description: No authenticated user.
+     *     content:
+     *       application/json:
+     *         schema: { $ref: '#/components/schemas/Error' }
+     *   '403':
+     *     description: The caller may not put an entry in transit.
+     *     content:
+     *       application/json:
+     *         schema: { $ref: '#/components/schemas/Error' }
+     *   '404':
+     *     description: No `--authz-transit-target-base` is configured.
+     *     content:
+     *       application/json:
+     *         schema: { $ref: '#/components/schemas/Error' }
+     */
+    defineRoute(app, {
+      method: 'get',
+      path: `${this.config.api_prefix}/v1/authz/transit-targets`,
+      query: TransitTargetsQuery,
+      responses: { 200: TransitTargetsResponse },
+      handler: async ({ req, query, res }) => {
+        res.json(await this.transitTargets(req as DmRequest, query.q));
+      },
     });
   }
 
@@ -399,28 +499,32 @@ export default class AuthzScope extends DmPlugin {
   }
 
   /**
-   * Answer the scope request.
+   * The authorization plugins judging a caller, and the one describing them.
    *
-   * @param req Express request, carrying the authenticated user
-   * @param res Express response
+   * An anonymous caller is refused as soon as anything authorizes: every
+   * plugin skips a request without an identity, so nothing would judge
+   * them here and the answer would be `unrestricted` — the one an
+   * identified caller of the same server does not get. Only a server with
+   * no authorization at all is unrestricted, and it is for anyone.
+   *
+   * The describing plugin is the named source when it judges the caller,
+   * the first loaded otherwise. A describer that does not judge this caller
+   * (`--authz-for`) is not their model, whatever it would answer.
+   *
+   * @param req the request
+   * @throws UnauthorizedError for an anonymous caller where anything
+   *   authorizes
    */
-  private async scope(req: DmRequest, res: Response): Promise<void> {
-    // An anonymous caller is refused as soon as anything authorizes: every
-    // plugin skips a request without an identity, so nothing would judge
-    // them here and the answer would be `unrestricted` — the one an
-    // identified caller of the same server does not get. Only a server with
-    // no authorization at all is unrestricted, and it is for anyone.
+  private describing(req: DmRequest): {
+    authz: AuthzLike | undefined;
+    sources: DmPlugin[];
+  } {
     const describers = this.describers();
     const authorizes = Object.values(this.server.loadedPlugins).some(plugin =>
       plugin.roles?.includes('authz')
     );
     if (authorizes && !req.user)
       throw new UnauthorizedError('No authenticated user');
-
-    // Every authorization plugin whose verdict applies to this caller, and
-    // the one describing them: the named source when it judges them, the
-    // first loaded otherwise. A describer that does not judge this caller
-    // (`--authz-for`) is not their model, whatever it would answer.
     const sources = Object.values(this.server.loadedPlugins).filter(
       plugin =>
         plugin.roles?.includes('authz') && AuthzScope.judges(plugin, req)
@@ -428,6 +532,189 @@ export default class AuthzScope extends DmPlugin {
     const judging = describers.filter(plugin => sources.includes(plugin));
     const named = this.config.authz_scope_source;
     const authz = judging.find(plugin => plugin.name === named) ?? judging[0];
+    return { authz, sources };
+  }
+
+  /**
+   * The organizations a hand-over may be addressed to, by name and path:
+   * `GET /authz/transit-targets`.
+   *
+   * Read as the server under `--authz-transit-target-base`, which the
+   * deployment chose to show every sender; nothing else of them is read.
+   *
+   * @param req the request
+   * @param q what the name or the path contains
+   * @throws NotFoundError when the describing plugin names no base
+   * @throws ForbiddenError when the caller may put no entry in transit
+   */
+  private async transitTargets(
+    req: DmRequest,
+    q: string
+  ): Promise<{
+    organizations: { dn: string; name?: string; path?: string }[];
+    truncated: boolean;
+  }> {
+    const { authz, sources } = this.describing(req);
+    const unconfigured = new NotFoundError(
+      'No --authz-transit-target-base configured'
+    );
+    if (!authz) {
+      // Something judges this caller and cannot say whether they hand over
+      if (sources.length > 0)
+        throw new ForbiddenError('No authorization model describes you');
+      throw unconfigured;
+    }
+    const bases = authz.transitTargetBases?.() ?? [];
+    if (bases.length === 0) throw unconfigured;
+
+    // Whoever may put an entry in transit: putting one there asks for write
+    // on the organization it leaves, so a caller writing no branch hands
+    // nothing over, even one holding read or delete there
+    const identity = identityFor(req, authz.config).value as string;
+    const user = await authz.resolveUser(identity);
+    if (!user) throw new UnauthorizedError(`Unknown user ${identity}`);
+    let sends = false;
+    for (const dn of await authz.getAuthorizedBranches(user))
+      if ((await authz.getUserPermissions(user, dn)).write === true) {
+        sends = true;
+        break;
+      }
+    if (!sends)
+      throw new ForbiddenError('You may not hand an entry over to transit');
+
+    const cap =
+      Number(this.config.ldap_organization_max_subnodes) ||
+      TRANSIT_TARGETS_DEFAULT_CAP;
+    const pathAttr = this.pathAttribute();
+    const classes = (authz.config.ldap_organization_class ?? [])
+      .map(name => String(name))
+      .filter(name => name.toLowerCase() !== 'top');
+    const classFilter =
+      classes.length === 0
+        ? '(objectClass=organizationalUnit)'
+        : classes.length === 1
+          ? `(objectClass=${classes[0]})`
+          : `(|${classes.map(name => `(objectClass=${name})`).join('')})`;
+    const filter = `(&${classFilter}${substringSearchFilter(
+      q,
+      pathAttr ? `ou,${pathAttr}` : 'ou'
+    )})`;
+    // Not addressees: the transit branch, and what the trash holds
+    const excluded = [authz.transitBranch?.(), this.config.trash_base]
+      .map(dn => String(dn ?? '').trim())
+      .filter(Boolean);
+
+    const found = new Map<
+      string,
+      { dn: string; name?: string; path?: string }
+    >();
+    let truncated = false;
+    const attributes = ['ou', ...(pathAttr ? [pathAttr] : [])];
+    for (const base of bases) {
+      const under = await this.transitTargetsUnder(
+        base,
+        filter,
+        attributes,
+        excluded,
+        cap
+      );
+      if (under.partial) truncated = true;
+      for (const entry of under.entries) {
+        const dn = String(entry.dn);
+        const key = normalizeDn(dn);
+        if (found.has(key)) continue;
+        found.set(key, { dn, ...AuthzScope.label(entry, pathAttr) });
+      }
+    }
+    const organizations = [...found.values()].sort((a, b) =>
+      (a.path ?? a.name ?? a.dn).localeCompare(b.path ?? b.name ?? b.dn)
+    );
+    if (organizations.length > cap) {
+      truncated = true;
+      organizations.length = cap;
+    }
+    return { organizations, truncated };
+  }
+
+  /**
+   * The organizations under one `--authz-transit-target-base` matching a
+   * filter, the excluded branches left out, at most `cap` of them.
+   *
+   * As `LdapOrganizations.searchOrganisationTree` does, and for the same
+   * reason, the search first goes out without a `sizeLimit`: ldapts
+   * swallows a `sizeLimitExceeded` from a request that carried one, so a
+   * bounded first attempt would let a directory whose own limit sits below
+   * the cap answer a partial list that passes for whole. Unbounded, the
+   * refusal raises (code 4), and only then is a bounded search sent, whose
+   * answer is partial by construction.
+   *
+   * @param base where to search, as the server
+   * @param filter which organizations
+   * @param attributes what to read of each
+   * @param excluded branches whose organizations are no addressees
+   * @param cap how many to keep
+   * @returns the entries kept, and whether others matched
+   */
+  private async transitTargetsUnder(
+    base: string,
+    filter: string,
+    attributes: string[],
+    excluded: string[],
+    cap: number
+  ): Promise<{ entries: AttributesList[]; partial: boolean }> {
+    const eligible = (entry: AttributesList): boolean =>
+      !excluded.some(branch => isDnInBranch(String(entry.dn), branch));
+    const kept: AttributesList[] = [];
+    let total = 0;
+    try {
+      // As the server: the deployment shows these names to every sender
+      const pages = (await this.server.ldap.system.search(
+        { paged: true, scope: 'sub', filter, attributes },
+        base
+      )) as AsyncGenerator<SearchResult>;
+      // A refusal comes from the walk, not from the call above
+      for await (const page of pages)
+        for (const entry of page.searchEntries ?? []) {
+          if (!eligible(entry)) continue;
+          total++;
+          if (kept.length < cap) kept.push(entry);
+        }
+      return { entries: kept, partial: total > cap };
+    } catch (err) {
+      const code = extractLdapCode(err);
+      if (code === 32) {
+        this.logger.warn(
+          `${this.name}: --authz-transit-target-base ${base} does not exist`
+        );
+        return { entries: [], partial: false };
+      }
+      if (code !== 4) throw err;
+    }
+    // As the server, bounded: the directory refused to list them all
+    const bounded = (await this.server.ldap.system.search(
+      { paged: false, scope: 'sub', filter, attributes, sizeLimit: cap + 1 },
+      base
+    )) as SearchResult;
+    this.logger.warn(
+      `${this.name}: a search under ${base} matched more organizations than ` +
+        'the directory will list in one answer, so the addressees answered ' +
+        'are partial. Raise the size limit for the account ldap-rest binds ' +
+        'as (olcLimits, or olcSizeLimit) to search them all.'
+    );
+    return {
+      entries: (bounded.searchEntries ?? []).filter(eligible).slice(0, cap),
+      partial: true,
+    };
+  }
+
+  /**
+   * Answer the scope request.
+   *
+   * @param req Express request, carrying the authenticated user
+   * @param res Express response
+   */
+  private async scope(req: DmRequest, res: Response): Promise<void> {
+    const { authz, sources } = this.describing(req);
     const sourceNames = sources.map(plugin => plugin.name);
 
     if (!authz) {
@@ -542,7 +829,7 @@ export default class AuthzScope extends DmPlugin {
       branches,
       // Where any administrator may hand an entry over, and claim one from.
       transit: authz.transitBranch?.() ?? null,
-      transitAddress: this.transitAddress(),
+      transitAddress: this.transitAddress(authz.transitTargetBases?.() ?? []),
       ...(delegated && delegated.length > 0
         ? { delegatedGroups: delegated }
         : {}),
@@ -558,11 +845,15 @@ export default class AuthzScope extends DmPlugin {
    * The `transitAddress` field: the attributes the move routes write, as a
    * client reads them. Those of whichever loaded plugin keeps them, not only
    * of the plugin describing the scope.
+   *
+   * @param targetBases where the describing plugin lets a sender search
+   *   the addressee, `--authz-transit-target-base`
    */
-  private transitAddress(): {
+  private transitAddress(targetBases: string[]): {
     targetAttribute: string;
     noteAttribute: string;
     noteMaxLength: number;
+    targetBases: string[];
   } | null {
     const address = keptTransitAddress(this.server.loadedPlugins);
     return address
@@ -570,6 +861,7 @@ export default class AuthzScope extends DmPlugin {
           targetAttribute: address.target,
           noteAttribute: address.note,
           noteMaxLength: TRANSIT_NOTE_MAX_LENGTH,
+          targetBases,
         }
       : null;
   }
@@ -609,6 +901,37 @@ export default class AuthzScope extends DmPlugin {
   }
 
   /**
+   * The attribute an organization keeps its path in. The role first, as the
+   * enterprise rules read it: a deployment naming the path attribute only
+   * through the schema got raw DNs in the sidebar.
+   */
+  private pathAttribute(): string | undefined {
+    const organizations = this.server.loadedPlugins['ldapOrganizations'] as
+      { schema?: Schema } | undefined;
+    return (
+      roleAttribute(organizations?.schema, 'organizationPath') ||
+      this.config.ldap_organization_path_attribute ||
+      undefined
+    );
+  }
+
+  /** The name and the path of an organization entry, as a client shows it. */
+  private static label(
+    entry: AttributesList,
+    pathAttr: string | undefined
+  ): { name?: string; path?: string } {
+    const first = (value: unknown): string | undefined => {
+      const one = Array.isArray(value) ? (value[0] as unknown) : value;
+      if (typeof one === 'string') return one || undefined;
+      if (Buffer.isBuffer(one)) return one.toString('utf8') || undefined;
+      return undefined;
+    };
+    const name = first(entry.ou) || first(entry.o) || first(entry.cn);
+    const path = pathAttr ? first(entry[pathAttr]) : undefined;
+    return { ...(name ? { name } : {}), ...(path ? { path } : {}) };
+  }
+
+  /**
    * Read the display name and path of a branch, so a client can show the
    * scope in the words the directory uses rather than as a raw DN.
    *
@@ -618,13 +941,7 @@ export default class AuthzScope extends DmPlugin {
   private async branchLabel(
     dn: string
   ): Promise<{ name?: string; path?: string }> {
-    // The role first, as the enterprise rules read it: a deployment naming
-    // the path attribute only through the schema got raw DNs in the sidebar.
-    const organizations = this.server.loadedPlugins['ldapOrganizations'] as
-      { schema?: Schema } | undefined;
-    const pathAttr =
-      roleAttribute(organizations?.schema, 'organizationPath') ||
-      this.config.ldap_organization_path_attribute;
+    const pathAttr = this.pathAttribute();
     try {
       // As the server: names of the branches the caller holds, which the rules already granted
       const result = (await this.server.ldap.system.search(
@@ -637,16 +954,7 @@ export default class AuthzScope extends DmPlugin {
       )) as SearchResult;
       const entry = result?.searchEntries?.[0] as AttributesList | undefined;
       if (!entry) return {};
-      const first = (value: unknown): string | undefined => {
-        const one = Array.isArray(value) ? (value[0] as unknown) : value;
-        if (typeof one === 'string') return one || undefined;
-        if (Buffer.isBuffer(one)) return one.toString('utf8') || undefined;
-        return undefined;
-      };
-      return {
-        name: first(entry.ou) || first(entry.o) || first(entry.cn),
-        path: pathAttr ? first(entry[pathAttr]) : undefined,
-      };
+      return AuthzScope.label(entry, pathAttr);
       // eslint-disable-next-line @typescript-eslint/no-unused-vars
     } catch (err) {
       return {};

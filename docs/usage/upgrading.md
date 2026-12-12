@@ -109,6 +109,9 @@ directory's schema first (see
 then set both options: the server refuses to start with only one of them, or
 with no `--authz-transit-branch`
 ([details](plugins/auth/authz-linid1.md#handing-an-entry-over-to-an-organization)).
+To let a sender find an addressee they do not read, also set
+`--authz-transit-target-base`
+([details](plugins/auth/authz-linid1.md#finding-the-addressee)).
 
 ### Scheduled lifecycle task
 

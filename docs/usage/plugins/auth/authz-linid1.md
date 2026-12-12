@@ -209,6 +209,34 @@ those of whichever loaded authorization plugin keeps them, which are the ones
 the moves write. The server refuses to start when two plugins keep them in
 different attributes.
 
+##### Finding the addressee
+
+A sender needs no right on the addressee, but finds only the organizations
+they read: the administrator of `ou=Sales` alone cannot search for
+`ou=Engineering`. To let every sender find it, name where to look:
+
+```bash
+--authz-transit-target-base "ou=organization,dc=example,dc=com"   # repeatable
+```
+
+Any caller who may put an entry in transit (one writing a branch) may then
+search the organizations under those bases by name or path through
+[`GET /api/v1/authz/transit-targets?q=…`](authz-scope.md#addressees-of-a-hand-over),
+which answers their DN, name and path and nothing else: no other attribute, no
+attached entry, no listing. What the caller reads otherwise is unchanged, and
+the transit branch is never answered.
+
+It is off by default, and deliberately so: it shows every organization's name
+under the bases to every local administrator. A single-company directory names
+the top organization; a multi-tenant one (several ministries or customers in
+one tree), where an administrator must not learn the other tenants'
+organizations, names one base per tenant only if a hand-over across them is
+meant, or leaves it off. The server refuses to start with a base outside
+`--ldap-top-organization`, within the transit branch, or without
+`--authz-transit-target-attribute` and `--authz-transit-note-attribute`, and
+without [`core/auth/authzScope`](authz-scope.md), which serves the search. The
+scope lists the bases in `transitAddress.targetBases`.
+
 ### Mail domains
 
 The mail domains an organization's entries may use are those it links in

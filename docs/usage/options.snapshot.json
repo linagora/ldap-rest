@@ -299,6 +299,14 @@
     "env": "DM_AUTHZ_TRANSIT_TARGET_ATTRIBUTE"
   },
   {
+    "cli": "--authz-transit-target-base",
+    "type": "array",
+    "default": [],
+    "plural": "--authz-transit-target-bases",
+    "env": "DM_AUTHZ_TRANSIT_TARGET_BASES",
+    "kind": "dns"
+  },
+  {
     "cli": "--authz-unresolved-user",
     "type": "string",
     "default": "deny",

@@ -151,6 +151,39 @@ everything, and the answer says so:
 }
 ```
 
+### Addressees of a hand-over
+
+```
+GET /api/v1/authz/transit-targets?q=eng
+```
+
+```json
+{
+  "organizations": [
+    {
+      "dn": "ou=Engineering,ou=organization,dc=example,dc=com",
+      "name": "Engineering",
+      "path": "Acme / Engineering"
+    }
+  ],
+  "truncated": false
+}
+```
+
+A hand-over to transit may name any organization as its addressee
+(`transitTarget`), but a local administrator only finds the organizations
+they read. With
+[`--authz-transit-target-base`](authz-linid1.md#finding-the-addressee) set,
+this route searches the organizations under those bases whose name or path
+contains `q`, for any caller who may put an entry in transit (one holding
+write on a branch), and answers their DN, name and path only. The transit
+branch is left out. At most `ldap_organization_max_subnodes` (50)
+organizations come back, sorted by path; `truncated: true` says more matched.
+
+Without a base the route answers `404`, and a caller who may hand nothing over
+gets `403`. The scope's `transitAddress.targetBases` lists the bases (empty
+when off), so a client knows whether to offer this search and where it looks.
+
 ## Errors
 
 | Status | When                                                                                        |

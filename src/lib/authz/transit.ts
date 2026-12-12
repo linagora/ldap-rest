@@ -39,6 +39,18 @@ export function transitAddressAttributes(
   return target && note ? { target, note } : undefined;
 }
 
+/**
+ * `--authz-transit-target-base`: where any sender searches the organization
+ * they address a hand-over to. Nothing unless the addressee is kept
+ * ({@link transitAddressAttributes}).
+ */
+export function transitTargetBases(config: Config): string[] {
+  if (!transitAddressAttributes(config)) return [];
+  return (config.authz_transit_target_base ?? [])
+    .map(base => String(base).trim())
+    .filter(Boolean);
+}
+
 /** An authorization plugin that keeps addressed hand-overs. */
 interface AddressingJudge {
   transitAddress(): TransitAddressAttributes | undefined;
