@@ -399,6 +399,53 @@ describe('LdapAudit', function () {
       });
     });
 
+    it('follows an entry by its DN across a rename', async () => {
+      const dn = `uid=${ADMIN_A},${orgA}`;
+      const uuid = await uuidOf(dn);
+      await store.record(
+        seedRecord({ org: orgA, dn: `uid=former,${orgA}`, entryUUID: uuid })
+      );
+      await store.record(seedRecord({ org: orgA, dn, entryUUID: uuid }));
+      const res = await request
+        .get(`/api/v1/audit?entry=${encodeURIComponent(dn)}`)
+        .set(as(ADMIN_A));
+      expect(res.status, JSON.stringify(res.body)).to.equal(200);
+      expect(res.body.entries.map((e: AuditRecord) => e.dn)).to.have.members([
+        dn,
+        `uid=former,${orgA}`,
+      ]);
+    });
+
+    it('answers 404 for an entry the caller cannot read, or that is not there', async () => {
+      // Attached to B: an account attached to nothing is anybody's to read
+      const inB = `uid=aud.entry.b,${orgB}`;
+      await server.ldap.add(inB, {
+        objectClass: ['top', 'twakeAccount', 'twakeWhitePages'],
+        uid: 'aud.entry.b',
+        cn: 'aud.entry.b',
+        sn: 'B',
+        mail: 'aud.entry.b@example.com',
+        twakeDepartmentLink: orgB,
+        twakeDepartmentPath: 'AudOrgB',
+      });
+      try {
+        const seen = await request
+          .get(`/api/v1/audit?entry=${encodeURIComponent(inB)}`)
+          .set(as(ADMIN_B));
+        expect(seen.status, JSON.stringify(seen.body)).to.equal(200);
+        const hidden = await request
+          .get(`/api/v1/audit?entry=${encodeURIComponent(inB)}`)
+          .set(as(ADMIN_A));
+        expect(hidden.status).to.equal(404);
+      } finally {
+        await server.ldap.delete(inB).catch(() => undefined);
+      }
+      const missing = await request
+        .get(`/api/v1/audit?entry=${encodeURIComponent(`uid=nobody,${orgA}`)}`)
+        .set(as(ADMIN_A));
+      expect(missing.status).to.equal(404);
+    });
+
     it('rejects an unparseable date or cursor with 400, not 500', async () => {
       const bad = await request
         .get('/api/v1/audit?from=not-a-date')
