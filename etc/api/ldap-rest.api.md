@@ -537,6 +537,12 @@ export interface Config {
     // (undocumented)
     rate_limit_window_ms?: number;
     // (undocumented)
+    rule_group_accounts?: string;
+    // (undocumented)
+    rule_group_attribute?: string;
+    // (undocumented)
+    rule_group_recompute_interval?: number;
+    // (undocumented)
     schemas_path: string;
     // (undocumented)
     scim_base_header_root?: string;

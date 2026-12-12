@@ -42,6 +42,7 @@ import {
   trashOptions,
 } from '../plugins/ldap/ldap.options.js';
 import { auditOptions } from '../plugins/ldap/audit.options.js';
+import { ruleGroupsOptions } from '../plugins/ldap/ruleGroups.options.js';
 import { appAccountsOptions } from '../plugins/twake/appAccounts.options.js';
 import { calendarOptions } from '../plugins/twake/calendar.options.js';
 import { clouderyOptions } from '../plugins/twake/cloudery.options.js';
@@ -120,6 +121,11 @@ export interface Config {
   groups_allow_unexistent_members?: boolean;
   group_dummy_user?: string;
   group_schema?: string;
+
+  // Rule-based groups plugin
+  rule_group_attribute?: string;
+  rule_group_accounts?: string;
+  rule_group_recompute_interval?: number;
 
   /** Where core/metrics serves `GET /metrics` */
   metrics_port?: number;
@@ -641,6 +647,7 @@ const configArgs: ConfigTemplate = [
 
   // LDAP groups and external users plugins
   ...toConfigEntries(groupsOptions),
+  ...toConfigEntries(ruleGroupsOptions),
   ...toConfigEntries(externalUsersOptions),
 
   // static

@@ -1291,6 +1291,24 @@
     "env": "DM_RATE_LIMIT_WINDOW_MS"
   },
   {
+    "cli": "--rule-group-accounts",
+    "type": "string",
+    "default": "",
+    "env": "DM_RULE_GROUP_ACCOUNTS"
+  },
+  {
+    "cli": "--rule-group-attribute",
+    "type": "string",
+    "default": "",
+    "env": "DM_RULE_GROUP_ATTRIBUTE"
+  },
+  {
+    "cli": "--rule-group-recompute-interval",
+    "type": "number",
+    "default": 86400,
+    "env": "DM_RULE_GROUP_RECOMPUTE_INTERVAL"
+  },
+  {
     "cli": "--schemas-path",
     "type": "string",
     "default": "<repo>/static/schemas",

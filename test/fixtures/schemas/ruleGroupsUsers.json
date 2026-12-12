@@ -1,0 +1,47 @@
+{
+  "strict": false,
+  "entity": {
+    "name": "rgUser",
+    "mainAttribute": "uid",
+    "objectClass": ["top", "twakeAccount", "twakeWhitePages"],
+    "singularName": "rguser",
+    "pluralName": "rgusers",
+    "base": "ou=rgusers,__ldap_base__"
+  },
+  "attributes": {
+    "objectClass": {
+      "type": "array",
+      "required": true,
+      "default": ["top", "twakeAccount", "twakeWhitePages"]
+    },
+    "uid": {
+      "type": "string",
+      "required": true,
+      "role": "identifier",
+      "test": "^[a-zA-Z0-9._-]{1,255}$"
+    },
+    "cn": { "type": "string" },
+    "sn": { "type": "string", "required": true },
+    "displayName": { "type": "string", "role": "displayName" },
+    "mail": { "type": "string", "role": "primaryEmail" },
+    "title": { "type": "pointer", "role": "position" },
+    "personalTitle": { "type": "pointer", "role": "personalTitle" },
+    "twakeDepartmentLink": {
+      "type": "pointer",
+      "branch": ["__LDAP_BASE__"],
+      "role": "organizationLink"
+    },
+    "twakeDepartmentPath": {
+      "type": "string",
+      "role": "organizationPath"
+    },
+    "twakeAccountStatus": {
+      "type": "pointer",
+      "role": "accountStatus",
+      "states": {
+        "enabled": "cn=active,ou=twakeAccountStatus,ou=nomenclature,__LDAP_BASE__",
+        "disabled": "cn=disabled,ou=twakeAccountStatus,ou=nomenclature,__LDAP_BASE__"
+      }
+    }
+  }
+}
