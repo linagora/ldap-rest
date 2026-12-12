@@ -397,6 +397,46 @@ describe('LDAP Bulk Import Plugin', function () {
         `uid=rules.import,ou=users,${base}`
       )) as { searchEntries: Record<string, unknown>[] };
       expect(created.searchEntries[0].twakeAccountStatus).to.equal(disabled);
+
+      // An existing account's state is not a row's to change: /status is
+      const update = (status: string): ReturnType<typeof request.post> =>
+        request
+          .post('/api/v1/ldap/bulk-import/shipped')
+          .attach(
+            'file',
+            Buffer.from(
+              [
+                'uid,employeeNumber,sn,givenName,displayName,mail,twakeAccountStatus,organizationDn',
+                `rules.import,RULES001,Import,Rule,Rule Updated,rules.import@example.com,${status},"${getTestOrg1Dn()}"`,
+              ].join('\n')
+            ),
+            'test.csv'
+          )
+          .field('dryRun', 'false')
+          .field('updateExisting', 'true');
+      const active = `cn=active,ou=twakeAccountStatus,ou=nomenclature,${base}`;
+      const refusedUpdate = await update(`"${active}"`);
+      expect(refusedUpdate.body).to.include({ updated: 0, failed: 1 });
+      expect(refusedUpdate.body.errors[0].error).to.match(
+        /"twakeAccountStatus" sets the state of a new account only/
+      );
+      const updated = await update('');
+      expect(updated.body, JSON.stringify(updated.body)).to.include({
+        updated: 1,
+        failed: 0,
+      });
+      const after = (await server.ldap.search(
+        {
+          paged: false,
+          scope: 'base',
+          attributes: ['twakeAccountStatus', 'displayName'],
+        },
+        `uid=rules.import,ou=users,${base}`
+      )) as { searchEntries: Record<string, unknown>[] };
+      expect(after.searchEntries[0]).to.include({
+        twakeAccountStatus: disabled,
+        displayName: 'Rule Updated',
+      });
     });
 
     it('should handle dry run mode', async () => {

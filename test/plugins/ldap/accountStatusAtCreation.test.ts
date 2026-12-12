@@ -78,7 +78,28 @@ describe('Account status at creation', function () {
               status: value,
             }),
           JSON.stringify(value)
-        ).to.throw(/one of the states the schema declares: enabled, disabled/);
+        ).to.throw(
+          /one of the states the schema declares \(enabled, disabled\), not /
+        );
+      expect(() =>
+        assertClientMaySet(schema, ['status'], undefined, { status: 'nope' })
+      ).to.throw(/, not "nope"$/);
+    });
+
+    it('refuses the state under a name carrying an option', () => {
+      // The directory knows no `status;binary`: refused as before
+      expect(() =>
+        assertClientMaySet(schema, ['status;binary'], undefined, {
+          'status;binary': states.disabled,
+        })
+      ).to.throw(/computed by the server/);
+      const values = {
+        'status;binary': 'CN=Disabled,OU=status,DC=example,DC=com',
+      };
+      declaredStates(schema, values);
+      expect(values['status;binary']).to.equal(
+        'CN=Disabled,OU=status,DC=example,DC=com'
+      );
     });
 
     it('still refuses the state outside a creation, and other computed values', () => {

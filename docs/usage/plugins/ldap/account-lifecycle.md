@@ -64,9 +64,11 @@ curl -X POST http://localhost:8081/api/v1/ldap/users \
 ```
 
 A DN is matched whatever its case and spacing, and written as the schema
-spells it. Any other value, or several, is refused with a 400 listing the
-state names. Without the attribute, the account gets `default`. A
-modification still refuses the attribute: a change goes through `/status`.
+spells it; any other value is compared as text, without case. Any other
+value, or several, is refused with a 400 naming the states and the value
+refused, and so is the attribute under an option (`twakeAccountStatus;binary`).
+Without the attribute, the account gets `default`. A modification still
+refuses the attribute: a change goes through `/status`.
 
 ## Changing the state
 

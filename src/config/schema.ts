@@ -709,9 +709,9 @@ export function tooLongValue(
 }
 
 /**
- * The state of an `accountStatus` attribute that `value` names, in the
- * schema's own spelling: a DN as a DN, whatever its case and spacing, any
- * other value without case. Undefined unless `value` is a single value
+ * The state of an `accountStatus` attribute that `value` names, as the
+ * schema writes it, as text: a DN as a DN, whatever its case and spacing,
+ * any other value without case. Undefined unless `value` is a single value
  * naming one of the states the schema declares.
  *
  * @param attr the status attribute's definition
@@ -729,7 +729,7 @@ export function declaredState(
     : value;
   if (typeof one !== 'string' || one.trim() === '') return undefined;
   const asDn = isDnSyntax(one) ? normalizeDn(one) : undefined;
-  for (const state of Object.values(attr.states ?? {})) {
+  for (const [, state] of Object.entries(attr.states ?? {})) {
     if (Array.isArray(state)) continue;
     const declared = String(state);
     if (
@@ -757,6 +757,8 @@ export function declaredStates(
 ): void {
   if (!schema) return;
   for (const name of Object.keys(values)) {
+    // A name carrying an option is refused, not a state
+    if (name.includes(';')) continue;
     const attr = schemaAttribute(schema, name)?.[1];
     if (!attr || !hasRole(attr, 'accountStatus') || !attr.states) continue;
     const declared = declaredState(attr, values[name]);
@@ -802,16 +804,24 @@ export function assertClientMaySet(
     )
       continue;
     if (!attr.generated && !attr.readOnly) continue;
+    // Named as the schema names it: under an option, the value would reach
+    // the directory under a name it does not know
     if (
       created &&
       !attr.readOnly &&
+      !name.includes(';') &&
       hasRole(attr, 'accountStatus') &&
       attr.states &&
       Object.keys(attr.states).length > 0
     ) {
-      if (declaredState(attr, created[name]) !== undefined) continue;
+      const value = created[name];
+      if (declaredState(attr, value) !== undefined) continue;
       throw new BadRequestError(
-        `Attribute "${name}" takes at creation one of the states the schema declares: ${Object.keys(attr.states).join(', ')}`
+        `Attribute "${name}" takes at creation one of the states the schema declares (${Object.entries(
+          attr.states
+        )
+          .map(([state]) => state)
+          .join(', ')}), not ${JSON.stringify(value)}`
       );
     }
     throw new BadRequestError(

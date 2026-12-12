@@ -581,6 +581,7 @@ export default class LdapBulkImport extends DmPlugin {
             result.skipped++;
             continue;
           }
+          if (exists) this.refuseStateChange(entry, resource);
 
           if (dryRun) {
             // The import judges the write itself again: a row let through
@@ -645,6 +646,27 @@ export default class LdapBulkImport extends DmPlugin {
       res.json(result);
     } catch (error) {
       return serverError(res, error);
+    }
+  }
+
+  /**
+   * Refuse a row that would change an existing account's state: a row sets
+   * the state of the account it creates, as the API's creation does, and a
+   * change goes through `/status`, as the API's modification is refused it.
+   *
+   * @throws naming the state attribute the row carries
+   */
+  private refuseStateChange(
+    entry: AttributesList,
+    resource: BulkImportResource
+  ): void {
+    const status = this.findAttributeByRole(resource.schema, 'accountStatus');
+    if (!status) return;
+    for (const name of Object.keys(entry)) {
+      if (name.split(';')[0].toLowerCase() !== status.toLowerCase()) continue;
+      throw new Error(
+        `Attribute "${name}" sets the state of a new account only: an existing account's state changes through /status`
+      );
     }
   }
 
