@@ -66,11 +66,20 @@ GET /api/v1/ldap/groups
   in a filter, so a DN needing escapes cannot be expressed), `+`, `/` and `!`. It is not combined with
   `attribute`, which builds a substring filter that `member` cannot answer.
 - `attributes` (optional): Comma-separated list of attributes to return
+- `ids` (optional): Comma-separated group names (`cn`) to read, each matched
+  exactly, at most 200, combined with `match` when both are given. Empty
+  names nothing: the answer is `{}`
+- `limit` (optional): Return at most this many groups, counted among those
+  the caller may read; `X-Result-Truncated: true` says others were left
+  out. Without it, a list longer than the directory's size limit is a
+  `422`. Both work as on the flat lists: see
+  [Long lists](flat-generic.md#long-lists)
 
 **Example:**
 
 ```bash
 curl "http://localhost:8081/api/v1/ldap/groups?match=admin&attribute=cn,mail&attributes=cn,member,description"
+curl -i "http://localhost:8081/api/v1/ldap/groups?match=sal&attribute=cn,description,mail&attributes=cn,mail&limit=6"
 ```
 
 **Response (200):**
