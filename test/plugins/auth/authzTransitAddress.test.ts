@@ -21,6 +21,8 @@ import AuthzScope from '../../../src/plugins/auth/authzScope';
 import LdapFlatGeneric from '../../../src/plugins/ldap/flatGeneric';
 import LdapGroups from '../../../src/plugins/ldap/groups';
 import LdapOrganizations from '../../../src/plugins/ldap/organizations';
+import { keptTransitAddress } from '../../../src/lib/authz/transit';
+import type DmPlugin from '../../../src/abstract/plugin';
 import { skipIfMissingEnvVars } from '../../helpers/env';
 
 class TestAuthPlugin extends AuthBase {
@@ -37,6 +39,7 @@ class TestAuthPlugin extends AuthBase {
 }
 
 const TARGET = 'twakeTransitTarget';
+const LINK = 'twakeDepartmentLink';
 const NOTE = 'twakeTransitNote';
 const SENDER = 'addr.sender';
 const ENGINEER = 'addr.engineer';
@@ -333,6 +336,9 @@ addressSuite(
         targetOrgDn: ctx.marketing,
       });
       expect(res.status).to.equal(403);
+      expect(await ctx.stored(userDn(HANDED), LINK)).to.deep.equal([
+        ctx.transit,
+      ]);
       expect(await ctx.stored(userDn(HANDED), TARGET)).to.deep.equal([
         ctx.backend,
       ]);
@@ -346,6 +352,9 @@ addressSuite(
       expect(res.status).to.equal(403);
       expect(await ctx.stored(userDn(HANDED), TARGET)).to.deep.equal([
         ctx.backend,
+      ]);
+      expect(await ctx.stored(userDn(HANDED), NOTE)).to.deep.equal([
+        'Moves to Backend on 5 January',
       ]);
     });
 
@@ -411,7 +420,45 @@ addressSuite(
         const res = await handOver(NOT_ORG, { transitTarget });
         expect(res.status, transitTarget).to.equal(400);
       }
+      expect(await ctx.stored(userDn(NOT_ORG), LINK)).to.deep.equal([
+        ctx.sales,
+      ]);
       expect(await ctx.stored(userDn(NOT_ORG), TARGET)).to.deep.equal([]);
+    });
+
+    it('judges the caller before the addressee, so it cannot probe DNs', async () => {
+      const targets = [
+        ctx.backend,
+        `ou=Nowhere,${ctx.marketing}`,
+        userDn(MARKETER),
+      ];
+      // One they cannot read, one they read in transit but may not claim
+      for (const [uid, expected] of [
+        [NOT_ORG, 404],
+        [HANDED, 403],
+      ] as [string, number][]) {
+        for (const transitTarget of targets) {
+          const res = await move(uid, MARKETER, {
+            targetOrgDn: ctx.transit,
+            transitTarget,
+          });
+          expect(res.status, `${uid} ${transitTarget}`).to.equal(expected);
+        }
+        for (const transitTarget of targets) {
+          const res = await ctx.request
+            .put(`/api/v1/ldap/users/${uid}`)
+            .set(as(MARKETER))
+            .send({ replace: { [TARGET]: transitTarget } });
+          expect(res.status, `PUT ${uid} ${transitTarget}`).to.equal(403);
+        }
+      }
+      expect(await ctx.stored(userDn(NOT_ORG), LINK)).to.deep.equal([
+        ctx.sales,
+      ]);
+      expect(await ctx.stored(userDn(NOT_ORG), TARGET)).to.deep.equal([]);
+      expect(await ctx.stored(userDn(HANDED), TARGET)).to.deep.equal([
+        ctx.backend,
+      ]);
     });
 
     it('writes no addressee on a move that does not end in transit', async () => {
@@ -448,6 +495,8 @@ addressSuite(
         .set(as(MARKETER))
         .send({ targetOrgDn: ctx.marketing });
       expect(refused.status).to.equal(403);
+      expect(await ctx.stored(groupDn, LINK)).to.deep.equal([ctx.transit]);
+      expect(await ctx.stored(groupDn, TARGET)).to.deep.equal([ctx.backend]);
       const claimed = await ctx.request
         .post(`/api/v1/ldap/groups/${GROUP}/move`)
         .set(as(ENGINEER))
@@ -455,6 +504,45 @@ addressSuite(
       expect(claimed.status, JSON.stringify(claimed.body)).to.equal(200);
       expect(await ctx.stored(groupDn, TARGET)).to.deep.equal([]);
       expect(await ctx.stored(groupDn, NOTE)).to.deep.equal([]);
+    });
+
+    it('names in the scope the attributes the moves write', async () => {
+      const res = await ctx.request
+        .get('/api/v1/authz/scope')
+        .set(as(MARKETER));
+      const kept = keptTransitAddress(ctx.server.loadedPlugins);
+      expect(res.body.transitAddress).to.deep.include({
+        targetAttribute: kept?.target,
+        noteAttribute: kept?.note,
+      });
+    });
+
+    it('refuses to start when two plugins keep the address apart', () => {
+      const other = {
+        name: 'otherAuthz',
+        roles: ['authz'],
+        transitAddress: () => ({ target: 'title', note: 'description' }),
+      } as unknown as DmPlugin;
+      const plugins = ctx.server.loadedPlugins;
+      expect(keptTransitAddress(plugins)).to.deep.equal({
+        target: TARGET,
+        note: NOTE,
+      });
+      plugins.otherAuthz = other;
+      try {
+        expect(() => keptTransitAddress(plugins)).to.throw(
+          /different attributes/
+        );
+        const authz = plugins.authzLinid1 as AuthzLinid1;
+        expect(() => authz.assertComposition()).to.throw(
+          /different attributes/
+        );
+        (other as unknown as { transitAddress: () => unknown }).transitAddress =
+          (): unknown => ({ target: TARGET.toLowerCase(), note: NOTE });
+        expect(() => authz.assertComposition()).to.not.throw();
+      } finally {
+        delete plugins.otherAuthz;
+      }
     });
 
     it('names both attributes in the scope', async () => {

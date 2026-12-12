@@ -204,7 +204,10 @@ above.
   administrators if it wants to.
 
 `GET /api/v1/authz/scope` names the two attributes in `transitAddress`
-(`null` without them), so that a client offers the addressee and the note.
+(`null` without them), so that a client offers the addressee and the note:
+those of whichever loaded authorization plugin keeps them, which are the ones
+the moves write. The server refuses to start when two plugins keep them in
+different attributes.
 
 ### Mail domains
 

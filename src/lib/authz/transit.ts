@@ -46,24 +46,44 @@ interface AddressingJudge {
 
 /**
  * The attributes the loaded authorization plugins keep a hand-over's
- * address in, when one of them keeps it.
+ * address in, when one of them keeps it: what the move routes write and
+ * what `GET /authz/scope` reports.
  *
  * Only such a plugin may have them written: it is the one that checks the
  * addressee is an organization, that the entry ends in transit, and that
  * only the addressee claims it.
  *
  * @param plugins the loaded plugins
+ * @throws Error when two plugins keep it in different attributes: which
+ *   one is written would depend on load order
  */
 export function keptTransitAddress(
   plugins: Record<string, DmPlugin>
 ): TransitAddressAttributes | undefined {
+  let kept: TransitAddressAttributes | undefined;
+  let keeper = '';
   for (const plugin of Object.values(plugins)) {
     if (!plugin.roles?.includes('authz')) continue;
     const judge = plugin as unknown as Partial<AddressingJudge>;
     const attributes = judge.transitAddress?.();
-    if (attributes) return attributes;
+    if (!attributes) continue;
+    if (!kept) {
+      [kept, keeper] = [attributes, plugin.name];
+      continue;
+    }
+    const same = (a: string, b: string): boolean =>
+      a.toLowerCase() === b.toLowerCase();
+    if (
+      !same(kept.target, attributes.target) ||
+      !same(kept.note, attributes.note)
+    )
+      throw new Error(
+        `${keeper} and ${plugin.name} keep a hand-over's addressee and note ` +
+          `in different attributes (${kept.target}, ${kept.note} against ` +
+          `${attributes.target}, ${attributes.note})`
+      );
   }
-  return undefined;
+  return kept;
 }
 
 /**

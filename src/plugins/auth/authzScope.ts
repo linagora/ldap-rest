@@ -26,7 +26,10 @@ import {
 import type { BranchPermissions } from '../../config/args.js';
 import type { AttributesList, SearchResult } from '../../lib/ldapActions.js';
 import { UnauthorizedError } from '../../lib/errors.js';
-import { TRANSIT_NOTE_MAX_LENGTH } from '../../lib/authz/transit.js';
+import {
+  TRANSIT_NOTE_MAX_LENGTH,
+  keptTransitAddress,
+} from '../../lib/authz/transit.js';
 import { roleAttribute, type Schema } from '../../config/schema.js';
 
 /** A group whose members the caller may manage through a delegation. */
@@ -42,8 +45,6 @@ interface AuthzLike extends DmPlugin {
   getUserPermissions(user: string, branch: string): Promise<BranchPermissions>;
   /** `--authz-transit-branch`, where the plugin honours it. */
   transitBranch?(): string | undefined;
-  /** The attributes a hand-over is addressed with, where it keeps them. */
-  transitAddress?(): { target: string; note: string } | undefined;
   /** The groups the caller manages through a delegation. */
   delegatedGroups?(user: string): Promise<DelegatedGroup[]>;
   /** Whether the caller links an organization to any mail domain. */
@@ -164,8 +165,8 @@ export default class AuthzScope extends DmPlugin {
      *   and claim one from it into a branch they write.
      *
      *   `transitAddress` names the attributes an entry in transit carries its
-     *   addressee and its note in, when the describing plugin keeps them
-     *   (`--authz-transit-target-attribute`), `null` otherwise. A hand-over
+     *   addressee and its note in, when a loaded authorization plugin keeps
+     *   them (`--authz-transit-target-attribute`), `null` otherwise. A hand-over
      *   (`POST …/move` to `transit`) may then give `transitTarget`, any
      *   organization, and `transitNote`, at most `noteMaxLength` characters.
      *   An entry with an addressee is claimed only by a caller writing that
@@ -541,7 +542,7 @@ export default class AuthzScope extends DmPlugin {
       branches,
       // Where any administrator may hand an entry over, and claim one from.
       transit: authz.transitBranch?.() ?? null,
-      transitAddress: this.transitAddressOf(authz),
+      transitAddress: this.transitAddress(),
       ...(delegated && delegated.length > 0
         ? { delegatedGroups: delegated }
         : {}),
@@ -553,13 +554,17 @@ export default class AuthzScope extends DmPlugin {
     });
   }
 
-  /** The `transitAddress` field: the attributes, as a client reads them. */
-  private transitAddressOf(authz: AuthzLike): {
+  /**
+   * The `transitAddress` field: the attributes the move routes write, as a
+   * client reads them. Those of whichever loaded plugin keeps them, not only
+   * of the plugin describing the scope.
+   */
+  private transitAddress(): {
     targetAttribute: string;
     noteAttribute: string;
     noteMaxLength: number;
   } | null {
-    const address = authz.transitAddress?.();
+    const address = keptTransitAddress(this.server.loadedPlugins);
     return address
       ? {
           targetAttribute: address.target,

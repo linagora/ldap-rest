@@ -42,6 +42,7 @@ import {
 import { authzFor, servesRequest } from './composition.js';
 import {
   TRANSIT_NOTE_MAX_LENGTH,
+  keptTransitAddress,
   transitAddressAttributes,
   type TransitAddressAttributes,
 } from './transit.js';
@@ -542,6 +543,14 @@ export default abstract class AuthzBase extends DmPlugin {
     return transitAddressAttributes(this.config);
   }
 
+  /**
+   * Refuse authorization plugins keeping a hand-over's address in
+   * different attributes: see {@link keptTransitAddress}.
+   */
+  assertComposition(): void {
+    keptTransitAddress(this.server.loadedPlugins);
+  }
+
   /** Whether a modify names an attribute, whatever case it spells it in. */
   private static changesName(
     changes: ModifyRequest,
@@ -662,8 +671,10 @@ export default abstract class AuthzBase extends DmPlugin {
       )) as SearchResult;
       stored = res.searchEntries[0];
     } catch (err) {
-      // A missing entry fails the write anyway. Otherwise a move goes on
-      // with nothing to clear, but an address cannot be judged unread.
+      // A missing entry fails the write anyway. An address cannot be judged
+      // unread, so its write is refused; a move goes on as the origin's
+      // does, its stale address left: nothing reads it outside transit, and
+      // the next hand-over removes what it does not write.
       if (writes && (err as { code?: unknown })?.code !== 32)
         throw new ServiceUnavailableError('Directory unavailable');
     }
