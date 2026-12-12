@@ -743,6 +743,16 @@ See [instances](plugins/integrations/instances.md).
 
 **Requires:** `core/rabbitmq`
 
+#### `core/twake/accountServices`
+
+Loaded by `core/twake/james`, `core/twake/calendar` and `core/twake/instances`.
+
+| CLI                                | Env                                 | Default | Description                                |
+| ---------------------------------- | ----------------------------------- | ------- | ------------------------------------------ |
+| `--twake-account-services-timeout` | `DM_TWAKE_ACCOUNT_SERVICES_TIMEOUT` | `5000`  | Milliseconds each service's state may take |
+
+See [account services](plugins/integrations/account-services.md).
+
 #### `core/twake/tombstone`
 
 Reads the `--twake-lifecycle-*` attributes above, and:

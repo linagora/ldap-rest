@@ -2,6 +2,7 @@ import { expect } from 'chai';
 import nock from 'nock';
 
 import { DM } from '../../../src/bin';
+import AccountServices from '../../../src/plugins/twake/accountServices';
 import James from '../../../src/plugins/twake/james';
 import OnLdapChange from '../../../src/plugins/ldap/onChange';
 import LdapGroups from '../../../src/plugins/ldap/groups';
@@ -40,6 +41,7 @@ describe('James Plugin - user deletion', () => {
     await dm.ready;
     await dm.registerPlugin('onLdapChange', new OnLdapChange(dm));
     await dm.registerPlugin('ldapGroups', new LdapGroups(dm));
+    await dm.registerPlugin('accountServices', new AccountServices(dm));
     await dm.registerPlugin('james', new James(dm));
     dm.hookBus.subscribe('onLdapEntryChange', (d, _before, after) => {
       if (after === null) deleted.push(d);

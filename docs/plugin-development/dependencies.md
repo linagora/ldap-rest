@@ -206,6 +206,7 @@ the registration rules.
 - **Dependencies**:
   - `onLdapChange: 'core/ldap/onChange'` ⚠️ **Required**
   - `ldapGroups: 'core/ldap/groups'` ⚠️ **Required**
+  - `accountServices: 'core/twake/accountServices'` - serves its mail state
 - **Provides Hooks**:
   - `ldapadddone` - After user added
   - `onLdapMailChange` - Syncs mailbox on mail change
@@ -230,6 +231,7 @@ the registration rules.
 
 - **Dependencies**:
   - `onLdapChange: 'core/ldap/onChange'` ⚠️ **Required**
+  - `accountServices: 'core/twake/accountServices'` - serves its calendar state
 - **Provides Hooks**:
   - `ldapcalendarResourceadddone` - After calendar resource added
   - `ldapcalendarResourcemodifydone` - After calendar resource modified
@@ -238,6 +240,24 @@ the registration rules.
 - **Consumes Hooks**: (Hooks provided by `onLdapChange`)
 - **Notes**: Synchronizes calendar resources and registered users with Twake
   Calendar. Formerly `calendarResources`, still loadable under that name
+
+#### `twakeInstances` (twake/instances)
+
+- **Dependencies**:
+  - `rabbitmq: 'core/rabbitmq'` ⚠️ **Required**
+  - `accountServices: 'core/twake/accountServices'` - serves its workplace state
+- **Provides Hooks**: None
+- **Consumes Hooks**: None
+- **Notes**: Gives each account its Workplace instance, see
+  [instances](../usage/plugins/integrations/instances.md)
+
+#### `accountServices` (twake/accountServices)
+
+- **Dependencies**: None
+- **Provides Services**: `AccountServicesRegistry`, where `james`, `calendar`
+  and `twakeInstances` register the check and the setup of their service
+- **Notes**: The state of an account's Twake services, see
+  [account services](../usage/plugins/integrations/account-services.md)
 
 #### `appAccountsConsistency` (twake/appAccountsConsistency)
 

@@ -1605,6 +1605,12 @@
     "env": "DM_TRUSTED_PROXY_AUTH_HEADER"
   },
   {
+    "cli": "--twake-account-services-timeout",
+    "type": "number",
+    "default": 5000,
+    "env": "DM_TWAKE_ACCOUNT_SERVICES_TIMEOUT"
+  },
+  {
     "cli": "--twake-drive-concurrency",
     "type": "number",
     "default": 10,

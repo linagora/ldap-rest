@@ -18,6 +18,7 @@ import type {
   AttributesList,
   SearchResult,
 } from '../../../src/lib/ldapActions';
+import AccountServices from '../../../src/plugins/twake/accountServices';
 import TwakeInstances, {
   type WorkplaceCreated,
 } from '../../../src/plugins/twake/instances';
@@ -83,6 +84,7 @@ async function server(
   const rabbit = new StubRabbitMq();
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   dm.loadedPlugins['rabbitmq'] = rabbit as any;
+  await dm.registerPlugin('accountServices', new AccountServices(dm));
   await dm.registerPlugin('core/twake/instances', new TwakeInstances(dm));
   return { dm, rabbit };
 }
@@ -941,6 +943,7 @@ describe('Twake instances plugin', function () {
       await dm2.ready;
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       dm2.loadedPlugins['rabbitmq'] = new StubRabbitMq() as any;
+      await dm2.registerPlugin('accountServices', new AccountServices(dm2));
       expect(
         String(
           await refusal(
@@ -958,6 +961,7 @@ describe('Twake instances plugin', function () {
       await dm2.ready;
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       dm2.loadedPlugins['rabbitmq'] = new StubRabbitMq() as any;
+      await dm2.registerPlugin('accountServices', new AccountServices(dm2));
       expect(
         String(
           await refusal(
@@ -2975,6 +2979,7 @@ describe('Twake instances plugin', function () {
       down.up = false;
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       dm2.loadedPlugins['rabbitmq'] = down as any;
+      await dm2.registerPlugin('accountServices', new AccountServices(dm2));
       expect(
         String(
           await refusal(

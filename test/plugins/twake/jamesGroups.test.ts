@@ -2,6 +2,7 @@ import nock from 'nock';
 import { expect } from 'chai';
 
 import { DM } from '../../../src/bin';
+import AccountServices from '../../../src/plugins/twake/accountServices';
 import James from '../../../src/plugins/twake/james';
 import OnLdapChange from '../../../src/plugins/ldap/onChange';
 import LdapGroups from '../../../src/plugins/ldap/groups';
@@ -103,6 +104,7 @@ describe('James and groups', () => {
     await dm.registerPlugin('onLdapChange', new OnLdapChange(dm));
     await dm.registerPlugin('ldapGroups', groups);
     james = new James(dm);
+    await dm.registerPlugin('accountServices', new AccountServices(dm));
     await dm.registerPlugin('james', james);
 
     const scope = nock(

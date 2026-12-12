@@ -18,6 +18,7 @@ Plugins for connecting LDAP-Rest to external systems.
 | [app-accounts](app-accounts.md)         | Applicative accounts API (devices, apps) |
 | [lifecycle-events](lifecycle-events.md) | Account lifecycle events to RabbitMQ     |
 | [instances](instances.md)               | Workplace instance of each account       |
+| [account-services](account-services.md) | State and setup of an account's services |
 | [tombstone](tombstone.md)               | Deleted accounts kept as tombstones      |
 | [groups](groups.md)                     | Organization groups                      |
 | [spaces](spaces.md)                     | Organization spaces, with member roles   |
@@ -41,10 +42,12 @@ James plugins require:
 
 ```
 core/twake/james
-  └─ requires: core/ldap/onChange
+  ├─ requires: core/ldap/onChange
+  └─ loads: core/twake/accountServices
 
 core/twake/calendar
-  └─ requires: core/ldap/onChange
+  ├─ requires: core/ldap/onChange
+  └─ loads: core/twake/accountServices
 
 core/twake/migrationProxy
   └─ requires: core/ldap/onChange

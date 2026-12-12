@@ -64,6 +64,7 @@ Connect to external systems:
 | [lifecycle-events](integrations/lifecycle-events.md) | Account lifecycle events to RabbitMQ |
 | [lifecycle-schedule](twake/lifecycle-schedule.md)    | Scheduled disable and deletion       |
 | [instances](integrations/instances.md)               | Workplace instance of each account   |
+| [account-services](integrations/account-services.md) | State and setup of account services  |
 | [tombstone](integrations/tombstone.md)               | Deleted accounts kept as tombstones  |
 | [groups](integrations/groups.md)                     | Organization groups                  |
 
