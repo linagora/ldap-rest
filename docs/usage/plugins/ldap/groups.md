@@ -227,21 +227,35 @@ POST /api/v1/ldap/groups/{cn}/rename
 
 ```json
 {
-  "newCn": "new-group-name"
+  "newId": "new-group-name"
 }
 ```
+
+`newCn`, the former name of the field, is still accepted.
 
 **Response (200):**
 
 ```json
 {
-  "success": true
+  "success": true,
+  "dn": "cn=new-group-name,ou=groups,dc=example,dc=com",
+  "referencesUpdated": 2
 }
 ```
 
 **Description:**
 
-Renames a group by changing its `cn` attribute. This performs an LDAP modifyDN operation to change the RDN of the group entry.
+Renames a group by changing its `cn`, then rewrites the references other
+entries hold to its old DN: the groups holding it as a member or an owner,
+and every pointer a loaded schema declares towards the groups branch (with
+`ldapEnterpriseRules` loaded). The rewrite is finished when the call returns,
+as for the [rename of a flat entity](flat-generic.md).
+
+When a reference cannot be rewritten, the answer is `207` with
+`"success": false` and `referencesFailed` (`[{ "attribute", "count" }]`); the
+rename is not rolled back. Sending the same request again finishes the
+rewrite: a group already carrying the new name only has its references
+rewritten.
 
 ### Move Group
 

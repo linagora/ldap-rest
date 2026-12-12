@@ -296,6 +296,20 @@ export default abstract class AuthzBase extends DmPlugin {
     return dn;
   }
 
+  /** Whether the directory holds `dn`, read as the server. */
+  protected async entryExists(dn: string): Promise<boolean> {
+    try {
+      // As the server: the judgement's own read: as the caller, it would be judged by itself
+      const res = (await this.server.ldap.system.search(
+        { paged: false, scope: 'base', attributes: ['1.1'] },
+        dn
+      )) as SearchResult;
+      return (res.searchEntries?.length ?? 0) > 0;
+    } catch {
+      return false;
+    }
+  }
+
   /**
    * A DN about to be written, under its parent as the directory names it:
    * see {@link storedDn}.
@@ -2118,8 +2132,15 @@ export default abstract class AuthzBase extends DmPlugin {
       await this.guardAdministratorAccount(user, from);
       const to = await this.storedParent(newDn);
       await this.guardAdministratorAccount(user, to);
-      const sourceBranch = this.extractBranchDn(from);
-      const destBranch = this.extractBranchDn(to);
+      // Renamed where it stands, an entry leaves no branch: it is judged
+      // where a modify of it is, on its organization link when entries are
+      // judged by attachment, which the flat `ou=users` grants nobody
+      const inPlace =
+        normalizeDn(getParentDn(from)) === normalizeDn(getParentDn(to));
+      const sourceBranch = inPlace
+        ? await this.effectiveBranch((await this.entryExists(from)) ? from : to)
+        : this.extractBranchDn(from);
+      const destBranch = inPlace ? sourceBranch : this.extractBranchDn(to);
 
       // Check the source permission (`delete`, or what else it asks)
       const sourcePermissions = await this.getUserPermissions(

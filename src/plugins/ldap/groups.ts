@@ -31,6 +31,11 @@ import {
   WriteResponse,
 } from '../../lib/expressFormatedResponses.js';
 import { extractLdapCode } from '../../lib/ldapCodes.js';
+import {
+  renameWithReferences,
+  sendRenameOutcome,
+  type ReferenceRewriter,
+} from '../../lib/renameCascade.js';
 import { loadEntitySchema } from '../../lib/schemaFile.js';
 import { staticSchemaUrl } from '../../lib/staticFiles.js';
 import {
@@ -195,7 +200,11 @@ export const GroupMoveBody = Type.Object({
   ),
 });
 
-export const GroupRenameBody = Type.Object({ newCn: Type.String() });
+// `newId` as for every flat entity; `newCn`, its former name, still taken
+export const GroupRenameBody = Type.Object({
+  newId: Type.Optional(Type.String()),
+  newCn: Type.Optional(Type.String()),
+});
 
 import {
   groupsOptions,
@@ -678,46 +687,121 @@ export default class LdapGroups extends DmPlugin {
     /**
      * @openapi
      * summary: Rename group (change CN)
+     * description: |
+     *   Changes the group's CN, and so its DN, and rewrites the references
+     *   other entries hold to the old DN: the groups holding it as a member
+     *   or an owner, and every pointer a loaded schema declares towards the
+     *   groups branch, as the rename of an account does. The rewrite is
+     *   finished when the call returns.
+     *
+     *   Re-issuing the same rename is a repair, not an error: when the group
+     *   already carries the new CN, the reference rewrite runs alone. That is
+     *   how a `207` is finished off.
      * requestBody:
      *   required: true
      *   content:
      *     application/json:
      *       schema:
      *         type: object
-     *         required: [newCn]
      *         properties:
-     *           newCn:
+     *           newId:
      *             type: string
      *             description: New CN value (RDN attribute).
+     *           newCn:
+     *             type: string
+     *             description: Former name of `newId`, still accepted.
      *       example:
-     *         newCn: site-admins
+     *         newId: site-admins
      * responses:
      *   '200':
-     *     description: Group renamed.
+     *     description: Group renamed and every reference rewritten.
      *     content:
      *       application/json:
-     *         example: { success: true }
+     *         schema: { $ref: '#/components/schemas/FlatRenameResult' }
+     *         example:
+     *           success: true
+     *           dn: cn=site-admins,ou=groups,dc=example,dc=com
+     *           referencesUpdated: 2
+     *   '207':
+     *     description: |
+     *       Group renamed, but at least one reference could not be
+     *       rewritten. The rename is not rolled back; re-issue the same
+     *       request to finish the rewrite.
+     *     content:
+     *       application/json:
+     *         schema: { $ref: '#/components/schemas/FlatRenameResult' }
+     *   '400':
+     *     description: Missing or invalid `newId`.
+     *     content:
+     *       application/json:
+     *         schema: { $ref: '#/components/schemas/Error' }
+     *   '404':
+     *     description: Group not found.
+     *     content:
+     *       application/json:
+     *         schema: { $ref: '#/components/schemas/Error' }
+     *   '409':
+     *     description: The CN is already taken.
+     *     content:
+     *       application/json:
+     *         schema: { $ref: '#/components/schemas/Error' }
      */
     // Rename group (change cn)
     defineRoute(app, {
       method: 'post',
       path: `${this.config.api_prefix}/v1/ldap/groups/:cn/rename`,
-      responses: { 200: WriteResponse },
       params: GroupParams,
       body: GroupRenameBody,
       handler: async ({ req, params, res, body }) => {
         const cn = params.cn;
+        const newName = body.newId ?? body.newCn;
+        if (typeof newName !== 'string' || newName.length === 0)
+          throw new BadRequestError('newId is required');
+        if (
+          body.newId !== undefined &&
+          body.newCn !== undefined &&
+          body.newId !== body.newCn
+        )
+          throw new BadRequestError('newId and newCn name different groups');
         const dn = this.routeGroupDn(cn);
         // Renamed into the groups branch, as a group, or not at all
-        const newDn = /,/.test(body.newCn)
-          ? this.routeGroupDn(body.newCn)
-          : this.toGroupDn(body.newCn);
-        await this.judgedGroup(dn, () =>
+        const newDn = /,/.test(newName)
+          ? this.routeGroupDn(newName)
+          : this.toGroupDn(newName);
+        // A group already renamed is a retry, finishing the rewrite: it is
+        // the new DN that must be a group then. Said only once judged.
+        const renamed =
+          !(await this.groupExists(dn)) && (await this.groupExists(newDn));
+        await this.judgedGroup(renamed ? newDn : dn, () =>
           this.ldap.authorize('ldaprenamerequest', [dn, newDn, req])
         );
-        await tryMethod(res, this.renameGroup.bind(this), cn, body.newCn, req);
+        const outcome = await renameWithReferences({
+          dn,
+          newDn,
+          label: 'group',
+          newName,
+          rules: this.requirePlugin<ReferenceRewriter>('ldapEnterpriseRules'),
+          exists: entry => this.groupExists(entry),
+          rename: () => this.renameGroup(cn, newName, req),
+          req,
+        });
+        sendRenameOutcome(res, outcome);
       },
     });
+  }
+
+  /** Whether the directory holds `dn`, whatever the caller may read */
+  private async groupExists(dn: string): Promise<boolean> {
+    try {
+      // As the server: the rename was judged first, this only shapes the answer
+      const result = (await this.ldap.system.search(
+        { paged: false, scope: 'base', attributes: ['1.1'] },
+        dn
+      )) as SearchResult;
+      return result.searchEntries.length > 0;
+    } catch {
+      return false;
+    }
   }
 
   /**
