@@ -41,14 +41,15 @@
 
 ### Added
 
-- `twake/accountServices`: `GET /api/v1/users/:id/services` gives the state
-  of an account's Twake services — mail, calendar, Workplace instance — each
-  `ready`, `pending`, `missing` or `error`, checked independently within
-  `--twake-account-services-timeout`; `POST
-/api/v1/users/:id/services/:service/setup` sets one up again. Reading
-  follows the read of the account, the setup its write. Loaded by
-  `twake/james`, `twake/calendar` and `twake/instances`, and advertised in
-  `/api/v1/config` under `accountServices`
+- Two new routes on every server loading `twake/james`, `twake/calendar` or
+  `twake/instances`, which now load `twake/accountServices`:
+  `GET /api/v1/users/:id/services` answers the state of an account's mail,
+  calendar and Workplace instance (`ready`, `pending`, `missing` or
+  `error`), and `POST /api/v1/users/:id/services/:service/setup` sets one up
+  again. Reading needs the read of the account, the setup its write. Each
+  service is checked within `--twake-account-services-timeout` milliseconds
+  (5000 by default) and reads `error` past it. Advertised in `/api/v1/config`
+  under `accountServices`
   ([details](docs/usage/plugins/integrations/account-services.md), #887).
 - `audit`: a directory change history for the console "History" view, **off by
   default** (enable with `--audit-enabled`). Every write is emitted as one

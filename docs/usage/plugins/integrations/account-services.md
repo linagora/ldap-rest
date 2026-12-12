@@ -66,7 +66,7 @@ loaded, and leaves it out otherwise:
 ```json
 "accountServices": {
   "enabled": true,
-  "services": ["mail", "workplace"],
+  "services": ["mail", "calendar", "workplace"],
   "endpoints": {
     "list": "/api/v1/users/:id/services",
     "setup": "/api/v1/users/:id/services/:service/setup"
@@ -135,4 +135,6 @@ A provider that refused the instance takes the reservation back, and the
 account reads `missing`. A call to the provider that timed out keeps it, so
 the account reads `pending` until the instance is built or set up again.
 The setup is `POST /api/v1/twake/instances/ensure`: it finds the instance or
-asks for it, and announces the account once it is built.
+asks for it, and announces the account once it is built. An account that
+reads `ready` already is left as it is: its instance is not provisioned
+again.

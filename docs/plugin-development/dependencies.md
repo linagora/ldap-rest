@@ -535,6 +535,7 @@ graph TB
     %% Twake Integration
     james[james]
     calendar[calendar]
+    accountServices[accountServices]
 
     %% Utility
     static[static]
@@ -544,6 +545,8 @@ graph TB
     %% Explicit dependencies
     james -->|requires| onChange
     james -->|requires| groups
+    james -->|loads| accountServices
+    calendar -->|loads| accountServices
     externalUsers -->|requires| groups
     flatGeneric -.->|optionally uses| departmentSync
 
@@ -559,7 +562,7 @@ graph TB
 
     class authToken,authLLNG,openidconnect,crowdsec,rateLimit,authzPerBranch,authzLinid1 auth
     class onChange,flatGeneric,groups,organizations,departmentSync,externalUsers,trash,bulkImport ldap
-    class james,calendar twake
+    class james,calendar,accountServices twake
     class static,weblogs,configApi util
 ```
 

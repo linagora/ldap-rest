@@ -43,10 +43,15 @@ James plugins require:
 ```
 core/twake/james
   ├─ requires: core/ldap/onChange
+  ├─ requires: core/ldap/groups
   └─ loads: core/twake/accountServices
 
 core/twake/calendar
   ├─ requires: core/ldap/onChange
+  └─ loads: core/twake/accountServices
+
+core/twake/instances
+  ├─ requires: core/rabbitmq
   └─ loads: core/twake/accountServices
 
 core/twake/migrationProxy
