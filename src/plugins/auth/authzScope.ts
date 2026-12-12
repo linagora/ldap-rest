@@ -156,6 +156,9 @@ export default class AuthzScope extends DmPlugin {
   name = 'authzScope';
   roles: Role[] = ['api'] as const;
 
+  /** The target bases a partial addressee search was already logged for. */
+  private sizeLimitWarned = new Set<string>();
+
   /**
    * Register `GET {api_prefix}/v1/authz/scope`.
    *
@@ -695,12 +698,17 @@ export default class AuthzScope extends DmPlugin {
       { paged: false, scope: 'sub', filter, attributes, sizeLimit: cap + 1 },
       base
     )) as SearchResult;
-    this.logger.warn(
+    // Once per base: a picker searches at every keystroke
+    const message =
       `${this.name}: a search under ${base} matched more organizations than ` +
-        'the directory will list in one answer, so the addressees answered ' +
-        'are partial. Raise the size limit for the account ldap-rest binds ' +
-        'as (olcLimits, or olcSizeLimit) to search them all.'
-    );
+      'the directory will list in one answer, so the addressees answered ' +
+      'are partial. Raise the size limit for the account ldap-rest binds ' +
+      'as (olcLimits, or olcSizeLimit) to search them all.';
+    if (this.sizeLimitWarned.has(base)) this.logger.debug(message);
+    else {
+      this.sizeLimitWarned.add(base);
+      this.logger.warn(message);
+    }
     return {
       entries: (bounded.searchEntries ?? []).filter(eligible).slice(0, cap),
       partial: true,
