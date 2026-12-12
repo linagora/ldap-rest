@@ -7,7 +7,7 @@ import type { Request } from 'express';
 import supertest from 'supertest';
 
 import { DM } from '../../../src/bin';
-import type { LifecycleDue } from '../../../src/hooks';
+import type { LifecycleDue, TransitHandOver } from '../../../src/hooks';
 import OnLdapChange from '../../../src/plugins/ldap/onChange';
 import Scim from '../../../src/plugins/scim/scim';
 import TwakeLifecycleEvents, {
@@ -164,6 +164,17 @@ const RULES = [
           payload: { id: '$dn.id', daysLeft: '$daysLeft' },
         },
       ],
+      handedOver: {
+        routingKey: 'account.handed.over',
+        payload: {
+          id: '$dn.id',
+          email: '$mail',
+          for: '$transitTarget',
+          note: '$transitNote',
+          by: '$context.actor',
+          changed: '$changed.mail',
+        },
+      },
     },
   },
   {
@@ -1359,6 +1370,85 @@ describe('Twake lifecycle events plugin', function () {
         'daysLeft',
         'reminderDays'
       );
+    });
+  });
+
+  describe('hand-overs', () => {
+    const ORG = 'ou=Backend,ou=organization,dc=example,dc=com';
+    const handOver = (
+      name = 'lc-alice',
+      note: string | null = 'From 5 January'
+    ): TransitHandOver => ({
+      dn: dnOf(name),
+      target: ORG,
+      ...(note === null ? {} : { note }),
+      context: { actor: 'sophie' },
+    });
+
+    it('publishes handedOver with the addressee, the note and who handed it over', async () => {
+      await add('lc-alice');
+      await seen(dnOf('lc-alice'));
+      rabbit.published = [];
+      await plugin.hooks.onTransitHandOver!(handOver());
+      expect(rabbit.published).to.have.length(1);
+      const [p] = rabbit.published;
+      expect(p.routingKey).to.equal('account.handed.over');
+      expect(p.exchange).to.equal('accounts');
+      // Read after the write: `$changed.` gives nothing, the target still goes
+      expect(p.message).to.deep.equal({
+        id: 'lc-alice',
+        email: 'lc-alice@example.org',
+        for: ORG,
+        note: 'From 5 January',
+        by: 'sophie',
+      });
+    });
+
+    it('leaves the note out when there is none', async () => {
+      await add('lc-alice');
+      await seen(dnOf('lc-alice'));
+      rabbit.published = [];
+      await plugin.hooks.onTransitHandOver!(handOver('lc-alice', null));
+      expect(rabbit.published[0].message).to.not.have.property('note');
+    });
+
+    it('publishes nothing for an entry no longer there', async () => {
+      await plugin.hooks.onTransitHandOver!(handOver('lc-bob'));
+      expect(rabbit.published).to.deep.equal([]);
+    });
+
+    it('subscribes only with a rule publishing hand-overs', () => {
+      const none = withRules([
+        { dn: '.', exchange: 'x', events: { created: 'k' } },
+      ]);
+      expect(none.hooks.onTransitHandOver).to.equal(undefined);
+      expect(plugin.hooks.onTransitHandOver).to.be.a('function');
+    });
+
+    it('leaves the hand-over sources out of other events, and asks no attribute for them', async () => {
+      const sourcing = withRules([
+        {
+          dn: '.',
+          exchange: 'x',
+          events: {
+            created: {
+              routingKey: 'k',
+              payload: { a: '$transitTarget', b: '$transitNote' },
+            },
+          },
+        },
+      ]);
+      expect(
+        sourcing.followedOperationalAttributes?.map(a => a.toLowerCase())
+      ).to.not.include.members(['transittarget', 'transitnote']);
+      await sourcing.hooks.onLdapEntryChange!(
+        dnOf('lc-alice'),
+        null,
+        { dn: dnOf('lc-alice'), transitTarget: 'x', transitNote: 'y' },
+        {}
+      );
+      expect(keys()).to.deep.equal(['k']);
+      expect(rabbit.published[0].message).to.not.have.any.keys('a', 'b');
     });
   });
 

@@ -4,6 +4,9 @@
 
 ### Fixed
 
+- Schema amendment examples (role links, disable date, mailbox type): they
+  no longer drop every other class of the Twake schema entry; check a
+  directory they were applied to ([upgrade note](docs/usage/upgrading.md#schema-amendments-applied-as-written-may-have-dropped-twake-classes)).
 - `ldap/departmentSync`: moving an organization, or renaming one through
   `ldap.rename`, also rewrites the other references to it and to the entries
   below it — a group's delegation (`--authz-group-admin-attribute`), the
@@ -98,6 +101,19 @@
 - `twake/instances`: `user.created` carries `timestamp`, the time it is sent
   and marked, so a consumer can tell a redelivered one from a newer account
   (#892).
+- `authzLinid1`, `authzPerBranch`: a hand-over to the transit branch can name
+  the organization the entry is for (`transitTarget`, any organization) and
+  carry a note (`transitNote`, 500 characters) on `POST …/move`. An addressed
+  entry is claimed only by an administrator writing that organization or a
+  branch above it; any move out of transit clears both. Off until
+  `--authz-transit-target-attribute` and `--authz-transit-note-attribute` name
+  two attributes the deployment adds to its schema
+  ([amendment](docs/client-development/examples/ldif/twake-transit-address-schema-amendment.ldif));
+  `GET /authz/scope` names them in `transitAddress`. No mail is sent: the
+  `onTransitHandOver` hook and the `handedOver` lifecycle event let a consumer
+  tell the organization's administrators. See
+  [details](docs/usage/plugins/auth/authz-linid1.md#handing-an-entry-over-to-an-organization)
+  (#886).
 
 ### Changed
 

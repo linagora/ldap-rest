@@ -34,6 +34,11 @@ import { extractLdapCode } from '../../lib/ldapCodes.js';
 import { loadEntitySchema } from '../../lib/schemaFile.js';
 import { staticSchemaUrl } from '../../lib/staticFiles.js';
 import {
+  TRANSIT_NOTE_MAX_LENGTH,
+  transitAddressChanges,
+  type TransitAddressRequest,
+} from '../../lib/authz/transit.js';
+import {
   assertedRdnValue,
   escapeDnValue,
   escapeLdapFilter,
@@ -182,7 +187,13 @@ export const GroupMembersBody = Type.Object({
   member: Type.Union([Type.String(), Type.Array(Type.String())]),
 });
 
-export const GroupMoveBody = Type.Object({ targetOrgDn: Type.String() });
+export const GroupMoveBody = Type.Object({
+  targetOrgDn: Type.String(),
+  transitTarget: Type.Optional(Type.String()),
+  transitNote: Type.Optional(
+    Type.String({ maxLength: TRANSIT_NOTE_MAX_LENGTH })
+  ),
+});
 
 export const GroupRenameBody = Type.Object({ newCn: Type.String() });
 
@@ -603,6 +614,20 @@ export default class LdapGroups extends DmPlugin {
        *           targetOrgDn:
        *             type: string
        *             description: DN of the destination organization.
+       *           transitTarget:
+       *             type: string
+       *             description: |
+       *               On a hand-over to the transit branch, the organization
+       *               the group is for: only an administrator writing it may
+       *               claim the group. Needs
+       *               `--authz-transit-target-attribute`.
+       *           transitNote:
+       *             type: string
+       *             maxLength: 500
+       *             description: |
+       *               On a hand-over to the transit branch, a note for the
+       *               administrators who claim it. Needs
+       *               `--authz-transit-note-attribute`.
        *       example:
        *         targetOrgDn: ou=engineering,ou=organizations,dc=example,dc=com
        * responses:
@@ -622,10 +647,18 @@ export default class LdapGroups extends DmPlugin {
           const cn = params.cn;
           const dn = this.routeGroupDn(cn);
           const linkAttr = this.orgSettings.ldap_organization_link_attribute;
+          const address = {
+            transitTarget: body.transitTarget,
+            transitNote: body.transitNote,
+          };
+          const addressed = transitAddressChanges(
+            this.server.loadedPlugins,
+            address
+          );
           await this.judgedGroup(dn, () =>
             this.ldap.authorize('ldapmodifyrequest', [
               dn,
-              { replace: { [linkAttr]: body.targetOrgDn } },
+              { replace: { [linkAttr]: body.targetOrgDn, ...addressed } },
               this.opNumber(),
               req,
             ])
@@ -635,7 +668,8 @@ export default class LdapGroups extends DmPlugin {
             this.moveGroup.bind(this),
             cn,
             body.targetOrgDn,
-            req
+            req,
+            address
           );
         },
       });
@@ -1190,23 +1224,27 @@ export default class LdapGroups extends DmPlugin {
    * This method should only be called when organization attributes are configured
    * @param cn Group cn or DN
    * @param targetOrgDn DN of the target organization
+   * @param address on a hand-over to the transit branch, who the group is
+   *   for and a note for them
    * @returns Success status
    */
   async moveGroup(
     cn: string,
     targetOrgDn: string,
-    req?: Request
+    req?: Request,
+    address: TransitAddressRequest = {}
   ): Promise<{ success: boolean }> {
     const linkAttr = this.orgSettings.ldap_organization_link_attribute;
     const pathAttr = this.orgSettings.ldap_organization_path_attribute;
     const dn = this.toGroupDn(cn);
+    const addressed = transitAddressChanges(this.server.loadedPlugins, address);
 
     // Judged before the group and the target are read, as the server: which
     // organization holds a group, and whether either is there, are not for
     // a caller who may not move it there
     await this.ldap.authorize('ldapmodifyrequest', [
       dn,
-      { replace: { [linkAttr]: targetOrgDn } },
+      { replace: { [linkAttr]: targetOrgDn, ...addressed } },
       this.opNumber(),
       req,
     ]);
@@ -1288,6 +1326,7 @@ export default class LdapGroups extends DmPlugin {
         replace: {
           [linkAttr]: targetOrgDn,
           [pathAttr]: targetPath,
+          ...addressed,
         },
       },
       req

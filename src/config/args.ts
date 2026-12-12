@@ -258,6 +258,18 @@ export interface Config {
    * from. Empty records nothing. It must exist in the directory's schema.
    */
   authz_transit_origin_attribute?: string;
+  /**
+   * The attribute an entry in transit keeps the organization it is handed
+   * over to in. Set with `authz_transit_note_attribute` or not at all; it
+   * must exist in the directory's schema.
+   */
+  authz_transit_target_attribute?: string;
+  /**
+   * The attribute an entry in transit keeps a note for its addressee in.
+   * Set with `authz_transit_target_attribute` or not at all; it must exist
+   * in the directory's schema.
+   */
+  authz_transit_note_attribute?: string;
   authz_unresolved_user?: string;
   authz_identity?: string;
   /**
@@ -762,6 +774,8 @@ const configArgs: ConfigTemplate = [
   ],
   ['--authz-transit-branch', 'DM_AUTHZ_TRANSIT_BRANCH', ''],
   ['--authz-transit-origin-attribute', 'DM_AUTHZ_TRANSIT_ORIGIN_ATTRIBUTE', ''],
+  ['--authz-transit-target-attribute', 'DM_AUTHZ_TRANSIT_TARGET_ATTRIBUTE', ''],
+  ['--authz-transit-note-attribute', 'DM_AUTHZ_TRANSIT_NOTE_ATTRIBUTE', ''],
   ...toConfigEntries(perBranchOptions),
 
   // Auth authzDynamic plugin

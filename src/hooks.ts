@@ -65,6 +65,21 @@ export interface LifecycleDue {
   reminderDays: number;
 }
 
+/**
+ * An entry handed over in transit to an organization, as the authorization
+ * plugins judging by attachment announce it once the write has landed.
+ */
+export interface TransitHandOver {
+  /** The entry */
+  dn: string;
+  /** The organization it is handed over to */
+  target: string;
+  /** The note for that organization's administrators, if any */
+  note?: string;
+  /** Who handed it over, and through which door */
+  context: ChangeContext;
+}
+
 export type VoidHook<T extends unknown[]> = (...args: T) => MaybePromise<void>;
 export { utils };
 
@@ -368,6 +383,13 @@ export interface Hooks {
    * a subscriber failed, is raised again at the next run.
    */
   onLifecycleDue?: (due: LifecycleDue) => MaybePromise<boolean>;
+
+  /**
+   * An entry was handed over in transit to an organization, or given
+   * another addressee there. Nothing is sent by ldap-rest itself: a
+   * subscriber tells whom it wants.
+   */
+  onTransitHandOver?: (handOver: TransitHandOver) => MaybePromise<void>;
 }
 
 /**

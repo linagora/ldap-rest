@@ -66,6 +66,12 @@ import { extractLdapCode } from '../lib/ldapCodes.js';
 import type { FlatHookBus } from '../lib/hookBus.js';
 import { loadSchemaFile } from '../lib/schemaFile.js';
 import {
+  TRANSIT_NOTE_MAX_LENGTH,
+  keptTransitAddress,
+  transitAddressChanges,
+  type TransitAddressRequest,
+} from '../lib/authz/transit.js';
+import {
   SECRET_ATTRIBUTES,
   maskSecretAttributes,
 } from '../lib/secretAttributes.js';
@@ -299,6 +305,21 @@ export interface LdapFlatConfig {
  *       type: string
  *       description: DN of the destination organisational unit.
  *       example: ou=engineering,ou=departments,dc=example,dc=com
+ *     transitTarget:
+ *       type: string
+ *       description: |
+ *         On a hand-over to the transit branch, the organization the entry
+ *         is for: only an administrator writing it may claim the entry.
+ *         Needs `--authz-transit-target-attribute`.
+ *       example: ou=backend,ou=engineering,ou=departments,dc=example,dc=com
+ *     transitNote:
+ *       type: string
+ *       maxLength: 500
+ *       description: |
+ *         On a hand-over to the transit branch, a note for the
+ *         administrators who claim it. Needs
+ *         `--authz-transit-note-attribute`.
+ *       example: Moves to Backend on 5 January
  *   example:
  *     targetOrgDn: ou=engineering,ou=departments,dc=example,dc=com
  * FlatRenameRequest:
@@ -361,6 +382,10 @@ export const FlatEntryParams = Type.Object({
 
 export const FlatMoveBody = Type.Object({
   targetOrgDn: Type.String({ minLength: 1 }),
+  transitTarget: Type.Optional(Type.String()),
+  transitNote: Type.Optional(
+    Type.String({ maxLength: TRANSIT_NOTE_MAX_LENGTH })
+  ),
 });
 
 export const FlatMoveResponse = Type.Object({
@@ -1265,11 +1290,14 @@ export default abstract class LdapFlat extends DmPlugin {
   }
 
   async apiMove(req: Request, res: Response): Promise<void> {
-    const body = req.body as { targetOrgDn: string };
+    const body = req.body as { targetOrgDn: string } & TransitAddressRequest;
     const id = req.params.id as string;
-    const { targetOrgDn } = body;
+    const { targetOrgDn, transitTarget, transitNote } = body;
 
-    const result = await this.moveEntry(id, targetOrgDn, req);
+    const result = await this.moveEntry(id, targetOrgDn, req, {
+      transitTarget,
+      transitNote,
+    });
     res.json({
       success: true,
       ...result,
@@ -1664,13 +1692,18 @@ export default abstract class LdapFlat extends DmPlugin {
   /**
    * Move entry to a different organization
    * Updates department link and path attributes
+   *
+   * @param address on a hand-over to the transit branch, who the entry is
+   *   for and a note for them
    */
   async moveEntry(
     id: string,
     targetOrgDn: string,
-    req?: Request
+    req?: Request,
+    address: TransitAddressRequest = {}
   ): Promise<{ departmentPath: string; departmentLink: string }> {
     assertRfc4514Escapes(targetOrgDn, 'targetOrgDn');
+    const addressed = transitAddressChanges(this.server.loadedPlugins, address);
     const dn = this.resolveDn(id);
 
     // Get link and path attribute names from config
@@ -1718,7 +1751,7 @@ export default abstract class LdapFlat extends DmPlugin {
     // modifyEntry judges the full change again.
     await this.ldap.authorize('ldapmodifyrequest', [
       dn,
-      { replace: { [linkAttr]: targetOrgDn } },
+      { replace: { [linkAttr]: targetOrgDn, ...addressed } },
       this.opNumber(),
       req,
     ]);
@@ -1734,6 +1767,7 @@ export default abstract class LdapFlat extends DmPlugin {
       replace: {
         [linkAttr]: targetOrgDn,
         [pathAttr]: departmentPath,
+        ...addressed,
       },
     };
 
@@ -1917,7 +1951,25 @@ export default abstract class LdapFlat extends DmPlugin {
   }
 
   async validateChanges(dn: string, changes: ModifyRequest): Promise<boolean> {
+    // The address of a hand-over is no attribute of the entity: the
+    // authorization plugin keeping it judges it, a strict schema would
+    // refuse it.
+    const address = keptTransitAddress(this.server.loadedPlugins);
+    let kept: AttributesList | undefined;
+    if (address && changes.replace) {
+      const names = [address.target, address.note].map(n => n.toLowerCase());
+      const entries = Object.entries(changes.replace);
+      const mine = ([name]: [string, unknown]): boolean =>
+        names.includes(name.split(';')[0].toLowerCase());
+      if (entries.some(mine)) {
+        kept = Object.fromEntries<AttributesList[string]>(entries.filter(mine));
+        changes.replace = Object.fromEntries<AttributesList[string]>(
+          entries.filter(entry => !mine(entry))
+        );
+      }
+    }
     await this.validator().validateChanges(changes);
+    if (kept) changes.replace = { ...changes.replace, ...kept };
     return true;
   }
 }

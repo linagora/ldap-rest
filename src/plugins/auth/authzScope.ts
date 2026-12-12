@@ -26,6 +26,10 @@ import {
 import type { BranchPermissions } from '../../config/args.js';
 import type { AttributesList, SearchResult } from '../../lib/ldapActions.js';
 import { UnauthorizedError } from '../../lib/errors.js';
+import {
+  TRANSIT_NOTE_MAX_LENGTH,
+  keptTransitAddress,
+} from '../../lib/authz/transit.js';
 import { roleAttribute, type Schema } from '../../config/schema.js';
 
 /** A group whose members the caller may manage through a delegation. */
@@ -88,6 +92,16 @@ export const ScopeResponse = Type.Object({
     })
   ),
   transit: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+  transitAddress: Type.Optional(
+    Type.Union([
+      Type.Object({
+        targetAttribute: Type.String(),
+        noteAttribute: Type.String(),
+        noteMaxLength: Type.Number(),
+      }),
+      Type.Null(),
+    ])
+  ),
   delegatedGroups: Type.Optional(
     Type.Array(
       Type.Object({
@@ -150,6 +164,14 @@ export default class AuthzScope extends DmPlugin {
      *   otherwise. Every administrator may put an entry they manage there,
      *   and claim one from it into a branch they write.
      *
+     *   `transitAddress` names the attributes an entry in transit carries its
+     *   addressee and its note in, when a loaded authorization plugin keeps
+     *   them (`--authz-transit-target-attribute`), `null` otherwise. A hand-over
+     *   (`POST …/move` to `transit`) may then give `transitTarget`, any
+     *   organization, and `transitNote`, at most `noteMaxLength` characters.
+     *   An entry with an addressee is claimed only by a caller writing that
+     *   organization or a branch above it.
+     *
      *   `delegatedGroups` lists the groups the caller reads, and whose
      *   members of their own organizations they may add or remove, through
      *   `--authz-group-admin-attribute`. It is absent when that option is off
@@ -195,6 +217,10 @@ export default class AuthzScope extends DmPlugin {
      *               delete: true
      *               role: admin
      *           transit: ou=Transit,ou=organization,dc=example,dc=com
+     *           transitAddress:
+     *             targetAttribute: twakeTransitTarget
+     *             noteAttribute: twakeTransitNote
+     *             noteMaxLength: 500
      *           delegatedGroups:
      *             - dn: cn=all-staff,ou=groups,dc=example,dc=com
      *               manageMembers: true
@@ -516,6 +542,7 @@ export default class AuthzScope extends DmPlugin {
       branches,
       // Where any administrator may hand an entry over, and claim one from.
       transit: authz.transitBranch?.() ?? null,
+      transitAddress: this.transitAddress(),
       ...(delegated && delegated.length > 0
         ? { delegatedGroups: delegated }
         : {}),
@@ -525,6 +552,26 @@ export default class AuthzScope extends DmPlugin {
       ...this.passwordPolicies(await this.readsPolicies(authz, user)),
       entities,
     });
+  }
+
+  /**
+   * The `transitAddress` field: the attributes the move routes write, as a
+   * client reads them. Those of whichever loaded plugin keeps them, not only
+   * of the plugin describing the scope.
+   */
+  private transitAddress(): {
+    targetAttribute: string;
+    noteAttribute: string;
+    noteMaxLength: number;
+  } | null {
+    const address = keptTransitAddress(this.server.loadedPlugins);
+    return address
+      ? {
+          targetAttribute: address.target,
+          noteAttribute: address.note,
+          noteMaxLength: TRANSIT_NOTE_MAX_LENGTH,
+        }
+      : null;
   }
 
   /** The password policy plugin, when loaded. */

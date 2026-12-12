@@ -162,6 +162,53 @@ move: what it refuses, it refuses the move with.
 
 Without the option, nothing is recorded.
 
+#### Handing an entry over to an organization
+
+A hand-over to the transit branch is for anyone. To say whom it is for, name
+the two attributes an entry in transit keeps its addressee and a note in:
+
+```bash
+--authz-transit-target-attribute twakeTransitTarget
+--authz-transit-note-attribute twakeTransitNote
+```
+
+The directory's schema must define them and allow them on every entry that
+can be handed over: see
+[`twake-transit-address-schema-amendment.ldif`](../../../client-development/examples/ldif/twake-transit-address-schema-amendment.ldif).
+The server refuses to start with one of the two options and not the other,
+or with neither a transit branch, nor an attribute of their own (not the
+link, the path, or the origin attribute). Without them, transit works as
+above.
+
+- **Handing over.** `POST /api/v1/ldap/users/:id/move` (or
+  `/ldap/groups/:cn/move`) towards the transit branch may carry
+  `transitTarget`, the DN of the organization the entry is for, and
+  `transitNote`, at most 500 characters. Whoever may put the entry in
+  transit may give both: the addressee can be any organization of the tree,
+  on which the sender needs no right; the server checks only that it is one,
+  and keeps it as the directory spells it. Either may be left out.
+- **Claiming.** An entry addressed to an organization is claimed (moved out
+  of transit, or given another addressee there) only by an administrator who
+  writes that organization, or a branch above it. One with no addressee is
+  claimed as above.
+- **Clearing.** Any move out of transit removes both attributes, and so does
+  a hand-over for those it does not give. Neither is written on an entry the
+  write does not leave in transit.
+- **Reading.** Every administrator still reads the entries in transit. Both
+  attributes come back with the entry, and in the listing of the transit
+  branch (`GET /api/v1/ldap/organizations/:dn/subnodes`).
+- **Telling.** LDAP-Rest sends no mail. Once a hand-over addressed to an
+  organization lands, it raises the `onTransitHandOver` hook, which
+  [lifecycle events](../integrations/lifecycle-events.md#hand-overs) publish
+  as `handedOver`; a consumer of that event tells the organization's
+  administrators if it wants to.
+
+`GET /api/v1/authz/scope` names the two attributes in `transitAddress`
+(`null` without them), so that a client offers the addressee and the note:
+those of whichever loaded authorization plugin keeps them, which are the ones
+the moves write. The server refuses to start when two plugins keep them in
+different attributes.
+
 ### Mail domains
 
 The mail domains an organization's entries may use are those it links in
