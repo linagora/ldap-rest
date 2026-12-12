@@ -79,7 +79,13 @@ describe('TwakeLifecycleSchedule', function () {
   const POISON = 'lc.poison';
   const GOOD2 = 'lc.good2';
   const DELETE_POISON = 'lc.delete.poison';
+  const DISABLE_SOON = 'lc.disable.soon';
+  const DISABLE_SOON_OFF = 'lc.disable.soon.off';
+  const SUNK_SOON = 'lc.sunk.soon';
   const accounts = [
+    DISABLE_SOON,
+    DISABLE_SOON_OFF,
+    SUNK_SOON,
     ADMIN_A,
     ADMIN_B,
     DISABLE_DUE,
@@ -184,6 +190,21 @@ describe('TwakeLifecycleSchedule', function () {
       [DELETE_DUE, orgA, { twakeDeletionDate: dayFromNow(-1) }],
       [DELETE_SOON, orgA, { twakeDeletionDate: dayFromNow(3) }],
       [IN_B_SOON, orgB, { twakeDeletionDate: dayFromNow(3) }],
+      [DISABLE_SOON, orgA, { twakeDisableDate: dayFromNow(2) }],
+      [
+        DISABLE_SOON_OFF,
+        orgA,
+        { twakeDisableDate: dayFromNow(2), twakeAccountStatus: disabledDn },
+      ],
+      [
+        SUNK_SOON,
+        orgA,
+        {
+          twakeDisableDate: dayFromNow(2),
+          twakeDeletionDate: dayFromNow(4),
+          twakeAccountStatus: toDeleteDn,
+        },
+      ],
     ];
     for (const [uid, org, extra] of seed) {
       await server.ldap.delete(dn(uid)).catch(() => undefined);
@@ -298,6 +319,43 @@ describe('TwakeLifecycleSchedule', function () {
       expect(ids).to.not.include(DISABLE_DUE);
       // Another branch's account is not the caller's to see
       expect(ids).to.not.include(IN_B_SOON);
+    });
+
+    it('lists a disable date only on an account still enabled, as the sweep acts', async () => {
+      const res = await request
+        .get('/api/v1/lifecycle/upcoming?days=7')
+        .set(as(ADMIN_A));
+      expect(res.status, JSON.stringify(res.body)).to.equal(200);
+      const byId = new Map(
+        (res.body.upcoming as Record<string, string>[]).map(e => [e.id, e])
+      );
+      expect(byId.get(DISABLE_SOON)).to.include({
+        disableOn: dayFromNow(2),
+      });
+      // Already disabled: the sweep will skip it
+      expect(byId.has(DISABLE_SOON_OFF)).to.equal(false);
+      // Sunk to another state: its deletion still comes, its disable not
+      const sunk = byId.get(SUNK_SOON);
+      expect(sunk).to.include({ deletionDate: dayFromNow(4) });
+      expect(sunk).not.to.have.property('disableOn');
+    });
+
+    it('gives each account its organization link', async () => {
+      const res = await request
+        .get('/api/v1/lifecycle/upcoming?days=7')
+        .set(as(ADMIN_A));
+      expect(res.status).to.equal(200);
+      const entry = (res.body.upcoming as Record<string, string>[]).find(
+        e => e.id === DELETE_SOON
+      );
+      expect(entry).to.deep.equal({
+        dn: dn(DELETE_SOON),
+        id: DELETE_SOON,
+        entity: 'lcUser',
+        displayName: `Test ${DELETE_SOON}`,
+        twakeDepartmentLink: orgA,
+        deletionDate: dayFromNow(3),
+      });
     });
 
     it('honours a wider days window', async () => {

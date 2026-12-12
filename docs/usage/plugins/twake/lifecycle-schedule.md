@@ -187,6 +187,17 @@ then required too.
 date or deletion date falls within the coming `N` days (7 by default, `limit`
 entries at most).
 
+It lists what the sweeps will act on: a disable date only on an account still
+in the `enabled` state, as the disable sweep skips any other, and a deletion
+date whatever the account's state, a tombstone excepted. An account already
+disabled that still carries a disable date is not listed for it.
+
+Each account carries its organization link, when it has one, under the
+attribute its schema gives the `organizationLink` role (`twakeDepartmentLink`
+in Twake), as an entry read would: the authorization plugins judge on it
+whether the caller may change the account, so a client can offer its row
+actions (postpone, cancel) without reading each account again.
+
 The window reads across every branch; narrowing a result to the caller is an
 `ldapsearchfilter` hook's work. The endpoint therefore **requires an
 authorization plugin that filters searches**: with none it reads unscoped, so
@@ -204,6 +215,7 @@ plugin loaded without its configuration may scope nothing.
       "id": "jdoe",
       "entity": "user",
       "displayName": "Jane Doe",
+      "twakeDepartmentLink": "ou=Sales,ou=organization,dc=example,dc=com",
       "disableOn": "20270102000000Z"
     }
   ],

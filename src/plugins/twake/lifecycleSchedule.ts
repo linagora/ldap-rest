@@ -31,12 +31,18 @@ import { roleAttribute, type Schema } from '../../config/schema.js';
 import type { LifecycleDue } from '../../hooks.js';
 import { ServiceUnavailableError } from '../../lib/errors.js';
 import type { AttributeValue, SearchResult } from '../../lib/ldapActions.js';
-import { escapeLdapFilter, normalizeDn } from '../../lib/utils.js';
+import {
+  escapeLdapFilter,
+  isDnSyntax,
+  normalizeDn,
+  organizationLink,
+} from '../../lib/utils.js';
 import { startOfUtcDay } from '../ldap/enterpriseRules.js';
 import type Storage from '../storage.js';
 
 import {
   first,
+  isTombstone,
   lifecycleAttributes,
   parseDeletedAt,
   valueOf,
@@ -61,14 +67,22 @@ export const UpcomingQuery = Type.Object({
   limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 1000 })),
 });
 
-export const UpcomingEntry = Type.Object({
-  dn: Type.String(),
-  id: Type.String(),
-  entity: Type.String(),
-  displayName: Type.Optional(Type.String()),
-  disableOn: Type.Optional(Type.String()),
-  deletionDate: Type.Optional(Type.String()),
-});
+/**
+ * An account due in the window. Its organization link, when it has one, is
+ * under the attribute the entity's schema gives the `organizationLink` role
+ * (`twakeDepartmentLink` in Twake), as an entry read would.
+ */
+export const UpcomingEntry = Type.Object(
+  {
+    dn: Type.String(),
+    id: Type.String(),
+    entity: Type.String(),
+    displayName: Type.Optional(Type.String()),
+    disableOn: Type.Optional(Type.String()),
+    deletionDate: Type.Optional(Type.String()),
+  },
+  { additionalProperties: Type.String() }
+);
 
 export const UpcomingResponse = Type.Object({
   days: Type.Integer(),
@@ -269,7 +283,11 @@ export default class TwakeLifecycleSchedule extends DmPlugin {
      * summary: Scheduled lifecycle actions due soon
      * description: |
      *   Lists accounts whose disable date or deletion date falls within the
-     *   coming `days` (7 by default). Requires an authorization plugin that
+     *   coming `days` (7 by default), as the sweeps act on them: a disable
+     *   date only on an account still enabled, a deletion date whatever the
+     *   state, a tombstone excepted. Each account carries its organization
+     *   link, under the attribute its schema gives the `organizationLink`
+     *   role. Requires an authorization plugin that
      *   filters searches (answers `503` with none); the listing is only as
      *   scoped to the caller as that plugin is configured to be.
      * tags:
@@ -678,17 +696,28 @@ export default class TwakeLifecycleSchedule extends DmPlugin {
     const upcoming: UpcomingEntryType[] = [];
     let truncated = false;
     let full = false;
+    const tombstone = lifecycleAttributes(this.config);
     for (const entity of this.userEntities()) {
       if (full) break;
       const slots = this.slotsOf(entity);
       if (!slots) continue;
-      const { disableAttr, deletionAttr } = slots;
-      const dateAttrs = [disableAttr, deletionAttr].filter((a): a is string =>
-        Boolean(a)
+      // What each sweep acts on, so the view never announces what the task
+      // will skip: a disable only on an account still enabled
+      const disableFilter = TwakeLifecycleSchedule.disableFilter(slots);
+      const deletionFilter = this.deletionFilter(slots);
+      const filters = [disableFilter, deletionFilter].filter((f): f is string =>
+        Boolean(f)
       );
-      if (dateAttrs.length === 0) continue;
+      if (filters.length === 0) continue;
+      const disableAttr = disableFilter ? slots.disableAttr : undefined;
+      const deletionAttr = deletionFilter ? slots.deletionAttr : undefined;
+      const { statusAttr, enabledValue } = slots;
       const displayAttr = roleAttribute(entity.schema, 'displayName');
-      const filter = `(|${dateAttrs.map(a => `(${a}=*)`).join('')})`;
+      const linkAttr =
+        roleAttribute(entity.schema, 'organizationLink') ||
+        this.config.ldap_organization_link_attribute;
+      const filter =
+        filters.length === 1 ? filters[0] : `(|${filters.join('')})`;
       // Request-bound, so an ldapsearchfilter hook narrows the result to the
       // caller; how much it narrows is the authorization plugin's to decide.
       const pages = (await this.server.ldap.search(
@@ -697,8 +726,14 @@ export default class TwakeLifecycleSchedule extends DmPlugin {
           filter,
           attributes: [
             entity.mainAttribute,
-            ...dateAttrs,
-            ...(displayAttr ? [displayAttr] : []),
+            ...[
+              disableAttr,
+              deletionAttr,
+              disableAttr ? statusAttr : undefined,
+              deletionAttr ? tombstone.deleted : undefined,
+              displayAttr,
+              linkAttr,
+            ].filter((a): a is string => Boolean(a)),
           ],
           paged: { pageSize: 100 },
         },
@@ -708,14 +743,29 @@ export default class TwakeLifecycleSchedule extends DmPlugin {
       for await (const page of pages) {
         for (const entry of page.searchEntries) {
           const row = entry as Record<string, AttributeValue>;
-          const disableOn = within(row, disableAttr, today, cutoff);
-          const deletionDate = within(row, deletionAttr, today, cutoff);
+          // The filter matched one of the two: each date is listed only
+          // when its own sweep would act on it
+          const enabled =
+            disableAttr !== undefined &&
+            statusAttr !== undefined &&
+            enabledValue !== undefined &&
+            sameValue(first(valueOf(row, statusAttr)), enabledValue);
+          const disableOn = enabled
+            ? within(row, disableAttr, today, cutoff)
+            : undefined;
+          const deletionDate =
+            deletionAttr && !isTombstone(row, tombstone)
+              ? within(row, deletionAttr, today, cutoff)
+              : undefined;
           if (disableOn === undefined && deletionDate === undefined) continue;
           if (upcoming.length >= limit) {
             truncated = true;
             full = true;
             break;
           }
+          const link = linkAttr
+            ? organizationLink(valueOf(row, linkAttr))
+            : undefined;
           upcoming.push({
             dn: entry.dn,
             id: String(first(valueOf(row, entity.mainAttribute)) ?? ''),
@@ -723,6 +773,7 @@ export default class TwakeLifecycleSchedule extends DmPlugin {
             ...(displayAttr
               ? { displayName: first(valueOf(row, displayAttr)) }
               : {}),
+            ...(linkAttr && link ? { [linkAttr]: link } : {}),
             ...(disableOn !== undefined ? { disableOn } : {}),
             ...(deletionDate !== undefined ? { deletionDate } : {}),
           });
@@ -746,6 +797,19 @@ function dateOf(
   if (raw === undefined) return undefined;
   const date = parseDeletedAt(raw);
   return date ? startOfUtcDay(date) : undefined;
+}
+
+/**
+ * Whether an account's state is `expected`: as DNs when both are, a state
+ * being often a nomenclature entry, else without case, as the directory
+ * matches the sweep's filter
+ */
+function sameValue(value: string | undefined, expected: string): boolean {
+  if (value === undefined) return false;
+  // isDnSyntax parses as normalizeDn does: a DN it accepts normalizes
+  if (isDnSyntax(value) && isDnSyntax(expected))
+    return normalizeDn(value) === normalizeDn(expected);
+  return value.trim().toLowerCase() === expected.trim().toLowerCase();
 }
 
 /** The raw date in `attr` when its day falls within `[today, cutoff]`. */

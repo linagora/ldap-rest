@@ -7468,7 +7468,7 @@
     "/api/v1/lifecycle/upcoming": {
       "get": {
         "summary": "Scheduled lifecycle actions due soon",
-        "description": "Lists accounts whose disable date or deletion date falls within the\ncoming `days` (7 by default). Requires an authorization plugin that\nfilters searches (answers `503` with none); the listing is only as\nscoped to the caller as that plugin is configured to be.\n",
+        "description": "Lists accounts whose disable date or deletion date falls within the\ncoming `days` (7 by default), as the sweeps act on them: a disable\ndate only on an account still enabled, a deletion date whatever the\nstate, a tombstone excepted. Each account carries its organization\nlink, under the attribute its schema gives the `organizationLink`\nrole. Requires an authorization plugin that\nfilters searches (answers `503` with none); the listing is only as\nscoped to the caller as that plugin is configured to be.\n",
         "parameters": [
           {
             "in": "query",
@@ -7510,6 +7510,9 @@
                     "upcoming": {
                       "type": "array",
                       "items": {
+                        "additionalProperties": {
+                          "type": "string"
+                        },
                         "type": "object",
                         "required": [
                           "dn",
