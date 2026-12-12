@@ -14,6 +14,8 @@
   default one (#913).
 - `ldap/passwordPolicy`: each account of `locked-accounts` and
   `expiring-soon` carries its organization link (#911).
+- `twake/lifecycleSchedule`: each account of `GET /api/v1/lifecycle/upcoming`
+  carries its organization link (#909).
 
 ### Changed
 
@@ -31,6 +33,8 @@
 - `ldap/passwordPolicy`: `locked-accounts` leaves out the accounts disabled
   by an administrator and the locks that have run out, as `password-status`
   judges `isLocked` (#910).
+- `twake/lifecycleSchedule`: `GET /api/v1/lifecycle/upcoming` lists a disable
+  date only on an account still enabled, as the disable sweep acts (#909).
 
 ## v2.10.0 (2026-12-12)
 
