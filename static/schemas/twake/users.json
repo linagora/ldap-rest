@@ -125,6 +125,7 @@
       "type": "pointer",
       "branch": ["ou=twakeTitle,ou=nomenclature,__LDAP_BASE__"],
       "referentialIntegrity": "restrict",
+      "role": "personalTitle",
       "required": false,
       "label": {
         "en": "Title",

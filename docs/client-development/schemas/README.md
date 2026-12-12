@@ -610,6 +610,7 @@ Semantic roles assign special meaning to attributes for UI and business logic ha
 | `emailAliases`            | Additional email addresses                                        | `mailAlternateAddress`, `proxyAddresses` | Alternative email addresses           |
 | `emailQuota`              | Email storage quota                                               | `mailQuota`, `mailQuotaSize`             | Storage limit for mailbox             |
 | `groupAdminOrganizations` | Organizations whose administrators manage the group's own members | `twakeGroupAdminOrgLink`                 | Delegated group membership            |
+| `personalTitle`           | Form of address of a person                                       | `personalTitle`                          | Condition of a rule group             |
 
 ### Role Usage Examples
 
