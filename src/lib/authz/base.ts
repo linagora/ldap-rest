@@ -598,10 +598,20 @@ export default abstract class AuthzBase extends DmPlugin {
 
   /**
    * Refuse authorization plugins keeping a hand-over's address in
-   * different attributes: see {@link keptTransitAddress}.
+   * different attributes: see {@link keptTransitAddress}. Refuse too a
+   * `--authz-transit-target-base` nothing serves: the search it opens is
+   * `core/auth/authzScope`'s route, and without it the option does nothing.
    */
   assertComposition(): void {
     keptTransitAddress(this.server.loadedPlugins);
+    if (
+      this.transitTargetBases().length > 0 &&
+      !this.server.loadedPlugins['authzScope']
+    )
+      throw new Error(
+        `${this.constructor.name}: --authz-transit-target-base needs ` +
+          'core/auth/authzScope, which serves the addressee search'
+      );
   }
 
   /** Whether a modify names an attribute, whatever case it spells it in. */

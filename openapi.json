@@ -291,9 +291,7 @@
                     "noteAttribute": "twakeTransitNote",
                     "noteMaxLength": 500,
                     "targetBases": [
-                      "ou=organization",
-                      "dc=example",
-                      "dc=com"
+                      "ou=organization,dc=example,dc=com"
                     ]
                   },
                   "delegatedGroups": [

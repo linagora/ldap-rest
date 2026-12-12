@@ -254,7 +254,7 @@ export default class AuthzScope extends DmPlugin {
      *             targetAttribute: twakeTransitTarget
      *             noteAttribute: twakeTransitNote
      *             noteMaxLength: 500
-     *             targetBases: [ou=organization,dc=example,dc=com]
+     *             targetBases: ['ou=organization,dc=example,dc=com']
      *           delegatedGroups:
      *             - dn: cn=all-staff,ou=groups,dc=example,dc=com
      *               manageMembers: true
@@ -567,7 +567,9 @@ export default class AuthzScope extends DmPlugin {
     const bases = authz.transitTargetBases?.() ?? [];
     if (bases.length === 0) throw unconfigured;
 
-    // Whoever may put an entry in transit: an administrator writing a branch
+    // Whoever may put an entry in transit: putting one there asks for write
+    // on the organization it leaves, so a caller writing no branch hands
+    // nothing over, even one holding read or delete there
     const identity = identityFor(req, authz.config).value as string;
     const user = await authz.resolveUser(identity);
     if (!user) throw new UnauthorizedError(`Unknown user ${identity}`);
@@ -607,38 +609,21 @@ export default class AuthzScope extends DmPlugin {
       { dn: string; name?: string; path?: string }
     >();
     let truncated = false;
+    const attributes = ['ou', ...(pathAttr ? [pathAttr] : [])];
     for (const base of bases) {
-      let result: SearchResult;
-      try {
-        // As the server: the deployment shows these names to every sender
-        result = (await this.server.ldap.system.search(
-          {
-            paged: false,
-            scope: 'sub',
-            filter,
-            attributes: ['ou', ...(pathAttr ? [pathAttr] : [])],
-            sizeLimit: cap + 1,
-          },
-          base
-        )) as SearchResult;
-      } catch (err) {
-        if (extractLdapCode(err) !== 32) throw err;
-        this.logger.warn(
-          `${this.name}: --authz-transit-target-base ${base} does not exist`
-        );
-        continue;
-      }
-      const entries = result.searchEntries ?? [];
-      if (entries.length > cap) truncated = true;
-      for (const entry of entries) {
+      const under = await this.transitTargetsUnder(
+        base,
+        filter,
+        attributes,
+        excluded,
+        cap
+      );
+      if (under.partial) truncated = true;
+      for (const entry of under.entries) {
         const dn = String(entry.dn);
-        if (excluded.some(branch => isDnInBranch(dn, branch))) continue;
         const key = normalizeDn(dn);
         if (found.has(key)) continue;
-        found.set(key, {
-          dn,
-          ...AuthzScope.label(entry, pathAttr),
-        });
+        found.set(key, { dn, ...AuthzScope.label(entry, pathAttr) });
       }
     }
     const organizations = [...found.values()].sort((a, b) =>
@@ -649,6 +634,77 @@ export default class AuthzScope extends DmPlugin {
       organizations.length = cap;
     }
     return { organizations, truncated };
+  }
+
+  /**
+   * The organizations under one `--authz-transit-target-base` matching a
+   * filter, the excluded branches left out, at most `cap` of them.
+   *
+   * As `LdapOrganizations.searchOrganisationTree` does, and for the same
+   * reason, the search first goes out without a `sizeLimit`: ldapts
+   * swallows a `sizeLimitExceeded` from a request that carried one, so a
+   * bounded first attempt would let a directory whose own limit sits below
+   * the cap answer a partial list that passes for whole. Unbounded, the
+   * refusal raises (code 4), and only then is a bounded search sent, whose
+   * answer is partial by construction.
+   *
+   * @param base where to search, as the server
+   * @param filter which organizations
+   * @param attributes what to read of each
+   * @param excluded branches whose organizations are no addressees
+   * @param cap how many to keep
+   * @returns the entries kept, and whether others matched
+   */
+  private async transitTargetsUnder(
+    base: string,
+    filter: string,
+    attributes: string[],
+    excluded: string[],
+    cap: number
+  ): Promise<{ entries: AttributesList[]; partial: boolean }> {
+    const eligible = (entry: AttributesList): boolean =>
+      !excluded.some(branch => isDnInBranch(String(entry.dn), branch));
+    const kept: AttributesList[] = [];
+    let total = 0;
+    try {
+      // As the server: the deployment shows these names to every sender
+      const pages = (await this.server.ldap.system.search(
+        { paged: true, scope: 'sub', filter, attributes },
+        base
+      )) as AsyncGenerator<SearchResult>;
+      // A refusal comes from the walk, not from the call above
+      for await (const page of pages)
+        for (const entry of page.searchEntries ?? []) {
+          if (!eligible(entry)) continue;
+          total++;
+          if (kept.length < cap) kept.push(entry);
+        }
+      return { entries: kept, partial: total > cap };
+    } catch (err) {
+      const code = extractLdapCode(err);
+      if (code === 32) {
+        this.logger.warn(
+          `${this.name}: --authz-transit-target-base ${base} does not exist`
+        );
+        return { entries: [], partial: false };
+      }
+      if (code !== 4) throw err;
+    }
+    // As the server, bounded: the directory refused to list them all
+    const bounded = (await this.server.ldap.system.search(
+      { paged: false, scope: 'sub', filter, attributes, sizeLimit: cap + 1 },
+      base
+    )) as SearchResult;
+    this.logger.warn(
+      `${this.name}: a search under ${base} matched more organizations than ` +
+        'the directory will list in one answer, so the addressees answered ' +
+        'are partial. Raise the size limit for the account ldap-rest binds ' +
+        'as (olcLimits, or olcSizeLimit) to search them all.'
+    );
+    return {
+      entries: (bounded.searchEntries ?? []).filter(eligible).slice(0, cap),
+      partial: true,
+    };
   }
 
   /**
@@ -845,13 +901,6 @@ export default class AuthzScope extends DmPlugin {
   }
 
   /**
-   * Read the display name and path of a branch, so a client can show the
-   * scope in the words the directory uses rather than as a raw DN.
-   *
-   * @param dn branch to describe
-   * @returns name and path when the entry carries them
-   */
-  /**
    * The attribute an organization keeps its path in. The role first, as the
    * enterprise rules read it: a deployment naming the path attribute only
    * through the schema got raw DNs in the sidebar.
@@ -882,6 +931,13 @@ export default class AuthzScope extends DmPlugin {
     return { ...(name ? { name } : {}), ...(path ? { path } : {}) };
   }
 
+  /**
+   * Read the display name and path of a branch, so a client can show the
+   * scope in the words the directory uses rather than as a raw DN.
+   *
+   * @param dn branch to describe
+   * @returns name and path when the entry carries them
+   */
   private async branchLabel(
     dn: string
   ): Promise<{ name?: string; path?: string }> {

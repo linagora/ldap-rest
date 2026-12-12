@@ -180,6 +180,10 @@ function addressSuite(
         'testAuth',
         new TestAuthPlugin(ctx.server)
       );
+      // Before the authorization plugin: with a target base, its
+      // composition check asks for the plugin serving the search
+      const scope = new AuthzScope(ctx.server);
+      await ctx.server.registerPlugin('authzScope', scope);
       await ctx.server.registerPlugin(
         'authzLinid1',
         new AuthzLinid1(ctx.server)
@@ -193,8 +197,6 @@ function addressSuite(
         'ldapOrganizations',
         new LdapOrganizations(ctx.server)
       );
-      const scope = new AuthzScope(ctx.server);
-      await ctx.server.registerPlugin('authzScope', scope);
       scope.afterLoad();
       ctx.server.setupErrorMiddleware();
       ctx.request = supertest(ctx.server.app);
@@ -771,6 +773,48 @@ addressSuite(
       expect(res.body.transitAddress.targetBases).to.deep.equal([
         process.env.DM_LDAP_TOP_ORGANIZATION,
       ]);
+    });
+
+    it('refuses to start with a base and no plugin serving the search', () => {
+      const plugins = ctx.server.loadedPlugins;
+      const authz = plugins.authzLinid1 as AuthzLinid1;
+      expect(() => authz.assertComposition()).to.not.throw();
+      const scope = plugins.authzScope;
+      delete plugins.authzScope;
+      try {
+        expect(() => authz.assertComposition()).to.throw(
+          /needs core\/auth\/authzScope/
+        );
+      } finally {
+        plugins.authzScope = scope;
+      }
+    });
+
+    it('says the answer is partial when the directory refuses to list it all', async () => {
+      const ldap = ctx.server.ldap;
+      const original = ldap.search.bind(ldap);
+      // The directory's own size limit: an unbounded search is refused
+      // with sizeLimitExceeded, a bounded one answers what fits
+      ldap.search = (async (...args: Parameters<typeof ldap.search>) => {
+        const [options] = args;
+        if (
+          options.paged &&
+          String(options.filter ?? '').includes('Addr') &&
+          options.scope === 'sub'
+        )
+          throw Object.assign(new Error('Size Limit Exceeded'), { code: 4 });
+        return original(...args);
+      }) as typeof ldap.search;
+      try {
+        const res = await search(SENDER, 'Addr');
+        expect(res.status, JSON.stringify(res.body)).to.equal(200);
+        const body = res.body as TransitTargets;
+        expect(body.truncated).to.equal(true);
+        expect(body.organizations.length).to.be.greaterThan(0);
+        expect(dns(body)).not.to.include(ctx.transit.toLowerCase());
+      } finally {
+        ldap.search = original;
+      }
     });
 
     it('refuses to start with a base outside the organizations', () => {

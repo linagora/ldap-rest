@@ -233,7 +233,8 @@ one tree), where an administrator must not learn the other tenants'
 organizations, names one base per tenant only if a hand-over across them is
 meant, or leaves it off. The server refuses to start with a base outside
 `--ldap-top-organization`, within the transit branch, or without
-`--authz-transit-target-attribute` and `--authz-transit-note-attribute`. The
+`--authz-transit-target-attribute` and `--authz-transit-note-attribute`, and
+without [`core/auth/authzScope`](authz-scope.md), which serves the search. The
 scope lists the bases in `transitAddress.targetBases`.
 
 ### Mail domains
