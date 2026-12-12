@@ -4,6 +4,9 @@
 
 ### Fixed
 
+- Schema amendment examples (role links, disable date, mailbox type): they
+  no longer drop every other class of the Twake schema entry; check a
+  directory they were applied to ([upgrade note](docs/usage/upgrading.md#schema-amendments-applied-as-written-may-have-dropped-twake-classes)).
 - `ldap/departmentSync`: moving an organization, or renaming one through
   `ldap.rename`, also rewrites the other references to it and to the entries
   below it — a group's delegation (`--authz-group-admin-attribute`), the

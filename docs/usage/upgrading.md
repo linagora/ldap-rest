@@ -77,6 +77,26 @@ and set both options. Until both are set, the links store nothing and grant
 nothing
 ([details](plugins/auth/authz-linid1.md#helpdesk-and-reader-roles)).
 
+### Schema amendments applied as written may have dropped Twake classes
+
+**Who is affected:** a deployment that applied
+`twake-role-links-schema-amendment.ldif`,
+`twake-disable-date-schema-amendment.ldif` or
+`twake-mailbox-type-schema-amendment.ldif` as shipped before this release.
+
+Their `replace: olcObjectClasses` replaced every object class of the Twake
+schema entry with the one it named. Count what is left:
+
+```bash
+ldapsearch -Y EXTERNAL -H ldapi:/// -LLL -b 'cn={N}twake,cn=schema,cn=config' olcObjectClasses | grep -c '^olcObjectClasses:'
+```
+
+Fewer classes than the stock Twake schema defines (`twakeAccount`,
+`twakeWhitePages`, `twakeDepartment`, the group classes…) means they were
+lost: add the missing ones back from the stock schema, with
+`add: olcObjectClasses`, then re-apply the amendments, which now delete and
+re-add only the class they change.
+
 ### Addressed hand-overs need a schema amendment
 
 **Who is affected:** a deployment with a transit branch that wants a
