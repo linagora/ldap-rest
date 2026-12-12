@@ -4,46 +4,35 @@
 
 ### Added
 
-- `authzLinid1`, `authzPerBranch`, `authzScope`: `--authz-transit-target-base`
-  lets any sender find the organization a hand-over is addressed to, by name
-  and path only (`GET /api/v1/authz/transit-targets`), off by default
+- `authzLinid1`, `authzPerBranch`, `authzScope`: find the organization a
+  hand-over is addressed to, off by default
   ([details](docs/usage/plugins/auth/authz-linid1.md#finding-the-addressee),
   #906).
-- `ldap/passwordPolicy`: `password-status` gives `assignedPolicy`, the
-  policy the account's `pwdPolicySubentry` names, `null` when it follows the
-  default one (#913).
-- `ldap/passwordPolicy`: each account of `locked-accounts` and
-  `expiring-soon` carries its organization link (#911).
-- `twake/lifecycleSchedule`: each account of `GET /api/v1/lifecycle/upcoming`
-  carries its organization link (#909).
-- `ldap/flatGeneric`, `ldap/bulkImport`: a creation may name the account's
-  state, one of the `states` its schema declares, so that an account
-  prepared ahead of its start is never usable
+- `ldap/passwordPolicy`: `password-status` gives `assignedPolicy` (#913); the
+  listings give each account's organization link (#911).
+- `twake/lifecycleSchedule`: `upcoming` gives each account's organization link
+  (#909).
+- Flat entities: an account can be created in a given state, also by bulk
+  import
   ([details](docs/usage/plugins/ldap/account-lifecycle.md#creating-an-account-in-a-given-state),
   #916).
-- Flat entities: `GET /api/v1/ldap/{pluralName}?ids=a,b,c` reads up to 200
-  entries by identifier in one request
+- Flat entities: `?ids=a,b,c` reads several entries in one request
   ([details](docs/usage/plugins/ldap/flat-generic.md#reading-several-entries-by-identifier),
   #917).
 
 ### Changed
 
-- `ldap/passwordPolicy`: `locked-accounts` and `expiring-soon` read the
-  directory a page at a time and return at most `limit` accounts (100 by
-  default, 1000 at most), with `truncated: true` when more matched or the
-  directory's size limit ended the search
-  ([upgrading](docs/usage/upgrading.md#from-2100), #912).
+- `ldap/passwordPolicy`: the listings are paged and return at most `limit`
+  accounts (100 by default) ([upgrade note](docs/usage/upgrading.md#from-2100),
+  #912).
 
 ### Fixed
 
-- `authzLinid1`: `GET /api/v1/authz/scope` reports `helpdesk` on a
-  sub-organization where the caller is only reader but helpdesk of an
-  enclosing organization, as the server enforces it (#905).
-- `ldap/passwordPolicy`: `locked-accounts` leaves out the accounts disabled
-  by an administrator and the locks that have run out, as `password-status`
-  judges `isLocked` (#910).
-- `twake/lifecycleSchedule`: `GET /api/v1/lifecycle/upcoming` lists a disable
-  date only on an account still enabled, as the disable sweep acts (#909).
+- `authzLinid1`: `scope` reports helpdesk on a sub-organization of one the
+  caller is helpdesk of (#905).
+- `ldap/passwordPolicy`: `locked-accounts` lists only current lockouts (#910).
+- `twake/lifecycleSchedule`: `upcoming` lists a disable date only for an
+  enabled account (#909).
 
 ## v2.10.0 (2026-12-12)
 
