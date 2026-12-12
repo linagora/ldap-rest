@@ -623,6 +623,7 @@ export default class LdapOrganizations extends DmPlugin {
      *       application/json:
      *         schema:
      *           type: object
+     *           required: [success, newDn, referencesUpdated]
      *           properties:
      *             success: { type: boolean }
      *             newDn: { type: string }
