@@ -790,6 +790,25 @@ export default class AuthzLinid1 extends AuthzBase {
   }
 
   /**
+   * The attributes naming the holders of each role, for
+   * `GET /authz/delegations`: an empty one is a role this server does not
+   * grant.
+   */
+  delegationAttributes(): {
+    admin: string;
+    helpdesk: string;
+    reader: string;
+    groupAdmin: string;
+  } {
+    return {
+      admin: this.adminAttr,
+      helpdesk: this.helpdeskAttr,
+      reader: this.readerAttr,
+      groupAdmin: this.groupAdminAttr,
+    };
+  }
+
+  /**
    * The organizations naming `dn` one of their administrators, helpdesks or
    * readers. Taking one of those accounts over grants its branches and the
    * operations its role allows, so the base refuses a caller who does not hold

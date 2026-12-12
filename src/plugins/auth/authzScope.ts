@@ -26,14 +26,19 @@ import {
 import type { BranchPermissions } from '../../config/args.js';
 import type { AttributesList, SearchResult } from '../../lib/ldapActions.js';
 import {
+  BadRequestError,
   ForbiddenError,
   NotFoundError,
   UnauthorizedError,
+  isAuthzRefusal,
 } from '../../lib/errors.js';
 import { extractLdapCode } from '../../lib/ldapCodes.js';
 import {
+  escapeLdapFilter,
+  getParentDn,
   isDnInBranch,
   normalizeDn,
+  organizationLink,
   substringSearchFilter,
 } from '../../lib/utils.js';
 import {
@@ -41,6 +46,7 @@ import {
   keptTransitAddress,
 } from '../../lib/authz/transit.js';
 import { roleAttribute, type Schema } from '../../config/schema.js';
+import { hasOrganizationClass } from '../ldap/ldap.options.js';
 
 /** A group whose members the caller may manage through a delegation. */
 interface DelegatedGroup {
@@ -65,6 +71,81 @@ interface AuthzLike extends DmPlugin {
   branchRole?(user: string, branch: string): Promise<string | undefined>;
   /** `--authz-transit-target-base`, where the plugin keeps the addressee. */
   transitTargetBases?(): string[];
+  /** The attributes naming the holders of each role, where roles are named. */
+  delegationAttributes?(): DelegationAttributes;
+}
+
+/** The attributes naming role holders; an empty one is a role not granted. */
+interface DelegationAttributes {
+  admin: string;
+  helpdesk: string;
+  reader: string;
+  groupAdmin: string;
+}
+
+/** Organizations `GET /authz/delegations` answers when no limit is named. */
+const DELEGATIONS_DEFAULT_LIMIT = 100;
+/** The most organizations, and groups, `GET /authz/delegations` answers. */
+const DELEGATIONS_MAX_LIMIT = 1000;
+/** Entries `GET /authz/delegations` reads from the directory at a time. */
+const DELEGATIONS_PAGE_SIZE = 100;
+
+export const DelegationsQuery = Type.Object({
+  base: Type.Optional(Type.String({ minLength: 1 })),
+  entry: Type.Optional(Type.String({ minLength: 1 })),
+  account: Type.Optional(Type.String({ minLength: 1 })),
+  limit: Type.Optional(
+    Type.Integer({ minimum: 1, maximum: DELEGATIONS_MAX_LIMIT })
+  ),
+});
+
+const RoleHolders = {
+  admins: Type.Array(Type.String()),
+  helpdesk: Type.Array(Type.String()),
+  readers: Type.Array(Type.String()),
+};
+
+export const DelegationsResponse = Type.Object({
+  organizations: Type.Array(
+    Type.Object({
+      dn: Type.String(),
+      name: Type.Optional(Type.String()),
+      path: Type.Optional(Type.String()),
+      ...RoleHolders,
+    })
+  ),
+  groups: Type.Array(
+    Type.Object({
+      dn: Type.String(),
+      organizations: Type.Array(Type.String()),
+    })
+  ),
+  effective: Type.Optional(Type.Object(RoleHolders)),
+  enclosing: Type.Optional(Type.Boolean()),
+  truncated: Type.Boolean(),
+});
+
+/** Who holds which role on one organization. */
+interface Holders {
+  admins: string[];
+  helpdesk: string[];
+  readers: string[];
+}
+
+/** An organization naming role holders, as `GET /authz/delegations` answers it. */
+interface DelegatedOrganization extends Holders {
+  dn: string;
+  name?: string;
+  path?: string;
+}
+
+/** The answer of `GET /authz/delegations`. */
+interface Delegations {
+  organizations: DelegatedOrganization[];
+  groups: { dn: string; organizations: string[] }[];
+  effective?: Holders;
+  enclosing?: boolean;
+  truncated: boolean;
 }
 
 /** The most organizations `GET /authz/transit-targets` answers. */
@@ -345,6 +426,120 @@ export default class AuthzScope extends DmPlugin {
         res.json(await this.transitTargets(req as DmRequest, query.q));
       },
     });
+
+    /**
+     * @openapi
+     * summary: Who holds a role on the organizations
+     * description: |
+     *   Lists, in one request, the organizations naming an administrator, a
+     *   helpdesk or a reader (`--authz-local-admin-attribute`,
+     *   `--authz-helpdesk-attribute`, `--authz-reader-attribute`), and the
+     *   groups delegating the management of their members
+     *   (`--authz-group-admin-attribute`). Everything is read as the
+     *   caller, through their own read filter: nothing is answered that the
+     *   caller could not read one organization or group at a time.
+     *
+     *   Give at most one of:
+     *
+     *   - `base`: every organization of that subtree naming a role holder
+     *     (the top organization when nothing is given), and the groups
+     *     delegating to one of its organizations or to one above it. A
+     *     subtree the caller does not read, or that does not exist, answers
+     *     nothing: `base` filters, it does not tell which DNs exist;
+     *   - `entry`: the organizations from the one an entry belongs to (the
+     *     entry itself for an organization, the one its organization link
+     *     names otherwise) up to the top, as far as the caller reads them.
+     *     `effective` gives each holder once, in the strongest role held
+     *     along that chain, as the scope rules it; `enclosing: true` says
+     *     the chain goes on above what the caller reads, without naming
+     *     those organizations. The groups are those delegating to one of
+     *     the organizations of the chain;
+     *   - `account`: only the organizations naming that account, and the
+     *     groups delegating to one of them or to an organization above.
+     *
+     *   The role lists give the attribute values as stored (DNs): a client
+     *   reads the accounts' names itself (`ids=` on the flat lists). An
+     *   organization lists every holder of each of its roles, whatever the
+     *   mode. Organizations come sorted by path (by chain for `entry`),
+     *   groups by DN; at most `limit` (default 100, at most 1000) of each
+     *   are answered, and `truncated` says more matched, or that the
+     *   directory's size limit ended the read.
+     *
+     *   Anyone holding a branch may call it (administrators, helpdesk,
+     *   readers), each seeing what they read; a caller holding none is
+     *   refused with 403. The route answers 404 when no authorization plugin
+     *   names role holders (only `authzLinid1` does).
+     * parameters:
+     *   - in: query
+     *     name: base
+     *     schema: { type: string }
+     *     description: The subtree whose organizations are listed.
+     *     example: ou=Sales,ou=organization,dc=example,dc=com
+     *   - in: query
+     *     name: entry
+     *     schema: { type: string }
+     *     description: An entry whose chain of organizations is listed.
+     *     example: uid=bob,ou=users,dc=example,dc=com
+     *   - in: query
+     *     name: account
+     *     schema: { type: string }
+     *     description: An account whose roles are listed.
+     *     example: uid=alice,ou=users,dc=example,dc=com
+     *   - in: query
+     *     name: limit
+     *     schema: { type: integer, minimum: 1, maximum: 1000 }
+     *     description: The most organizations, and groups, answered.
+     * tags:
+     *   - Authorization
+     * responses:
+     *   '200':
+     *     description: The role holders the caller reads.
+     *     content:
+     *       application/json:
+     *         example:
+     *           organizations:
+     *             - dn: ou=France,ou=Sales,ou=organization,dc=example,dc=com
+     *               name: France
+     *               path: Sales / France
+     *               admins: ['uid=alice,ou=users,dc=example,dc=com']
+     *               helpdesk: []
+     *               readers: ['uid=carol,ou=users,dc=example,dc=com']
+     *           groups:
+     *             - dn: cn=all-staff,ou=groups,dc=example,dc=com
+     *               organizations: ['ou=Sales,ou=organization,dc=example,dc=com']
+     *           truncated: false
+     *   '400':
+     *     description: More than one of `base`, `entry` and `account`, or a malformed DN.
+     *     content:
+     *       application/json:
+     *         schema: { $ref: '#/components/schemas/Error' }
+     *   '401':
+     *     description: No authenticated user.
+     *     content:
+     *       application/json:
+     *         schema: { $ref: '#/components/schemas/Error' }
+     *   '403':
+     *     description: The caller holds no branch.
+     *     content:
+     *       application/json:
+     *         schema: { $ref: '#/components/schemas/Error' }
+     *   '404':
+     *     description: |
+     *       No authorization plugin names role holders, or the entry is not
+     *       found or not read by the caller.
+     *     content:
+     *       application/json:
+     *         schema: { $ref: '#/components/schemas/Error' }
+     */
+    defineRoute(app, {
+      method: 'get',
+      path: `${this.config.api_prefix}/v1/authz/delegations`,
+      query: DelegationsQuery,
+      responses: { 200: DelegationsResponse },
+      handler: async ({ req, query, res }) => {
+        res.json(await this.delegations(req as DmRequest, query));
+      },
+    });
   }
 
   /**
@@ -589,19 +784,9 @@ export default class AuthzScope extends DmPlugin {
       Number(this.config.ldap_organization_max_subnodes) ||
       TRANSIT_TARGETS_DEFAULT_CAP;
     const pathAttr = this.pathAttribute();
-    const classes = (authz.config.ldap_organization_class ?? [])
-      .map(name => String(name))
-      .filter(name => name.toLowerCase() !== 'top');
-    const classFilter =
-      classes.length === 0
-        ? '(objectClass=organizationalUnit)'
-        : classes.length === 1
-          ? `(objectClass=${classes[0]})`
-          : `(|${classes.map(name => `(objectClass=${name})`).join('')})`;
-    const filter = `(&${classFilter}${substringSearchFilter(
-      q,
-      pathAttr ? `ou,${pathAttr}` : 'ou'
-    )})`;
+    const filter = `(&${AuthzScope.anyOf(
+      AuthzScope.organizationClasses(authz).map(name => `(objectClass=${name})`)
+    )}${substringSearchFilter(q, pathAttr ? `ou,${pathAttr}` : 'ou')})`;
     // Not addressees: the transit branch, and what the trash holds
     const excluded = [authz.transitBranch?.(), this.config.trash_base]
       .map(dn => String(dn ?? '').trim())
@@ -713,6 +898,446 @@ export default class AuthzScope extends DmPlugin {
       entries: (bounded.searchEntries ?? []).filter(eligible).slice(0, cap),
       partial: true,
     };
+  }
+
+  /**
+   * The classes an organization carries, `top` aside: the plugin's
+   * `--ldap-organization-class`, as `hasOrganizationClass` reads it, and
+   * `organizationalUnit` when none is configured.
+   */
+  private static organizationClasses(authz: AuthzLike): string[] {
+    const classes = (authz.config.ldap_organization_class ?? [])
+      .map(name => String(name))
+      .filter(name => name.toLowerCase() !== 'top');
+    return classes.length === 0 ? ['organizationalUnit'] : classes;
+  }
+
+  /** An LDAP OR of filter terms, the term itself when there is one. */
+  private static anyOf(terms: string[]): string {
+    return terms.length === 1 ? terms[0] : `(|${terms.join('')})`;
+  }
+
+  /** The values of an attribute as strings, empty ones left out. */
+  private static values(value: unknown): string[] {
+    if (value === undefined || value === null) return [];
+    return (Array.isArray(value) ? (value as unknown[]) : [value])
+      .map(one =>
+        Buffer.isBuffer(one) ? one.toString('utf8') : String(one as string)
+      )
+      .map(one => one.trim())
+      .filter(Boolean);
+  }
+
+  /** `isDnInBranch`, with a malformed DN judged as outside. */
+  private static within(dn: string, branch: string): boolean {
+    try {
+      return isDnInBranch(dn, branch);
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Who holds a role on the organizations: `GET /authz/delegations`.
+   *
+   * Read as the caller, so the hooks keep out what they may not read: the
+   * answer is what the caller would gather reading the organizations and the
+   * groups one at a time, in one request.
+   *
+   * @param req the request
+   * @param query `base`, `entry` or `account`, and `limit`
+   * @throws BadRequestError when more than one mode is given, or for a
+   *   malformed `base` or `entry`
+   * @throws NotFoundError when no authorization plugin names role holders
+   * @throws ForbiddenError when the caller holds no branch
+   */
+  private async delegations(
+    req: DmRequest,
+    query: { base?: string; entry?: string; account?: string; limit?: number }
+  ): Promise<Delegations> {
+    const modes = [query.base, query.entry, query.account].filter(
+      value => value !== undefined
+    );
+    if (modes.length > 1)
+      throw new BadRequestError('Give one of base, entry or account');
+
+    const { authz, sources } = this.describing(req);
+    const unserved = new NotFoundError(
+      'No authorization plugin names role holders'
+    );
+    if (!authz) {
+      if (sources.length > 0)
+        throw new ForbiddenError('No authorization model describes you');
+      throw unserved;
+    }
+    const attributes = authz.delegationAttributes?.();
+    if (!attributes?.admin) throw unserved;
+
+    const identity = identityFor(req, authz.config).value as string;
+    const user = await authz.resolveUser(identity);
+    if (!user) throw new UnauthorizedError(`Unknown user ${identity}`);
+    // Administrators, helpdesk and readers: whoever holds a branch
+    if ((await authz.getAuthorizedBranches(user)).length === 0)
+      throw new ForbiddenError('You hold no branch');
+
+    const limit = query.limit ?? DELEGATIONS_DEFAULT_LIMIT;
+    const tree = this.config.ldap_top_organization || this.server.ldap.base;
+    const roles = [
+      attributes.admin,
+      attributes.helpdesk,
+      attributes.reader,
+    ].filter(Boolean);
+    const classes = AuthzScope.organizationClasses(authz);
+    const classFilter = AuthzScope.anyOf(
+      classes.map(name => `(objectClass=${name})`)
+    );
+    const pathAttr = this.pathAttribute();
+    const read = ['ou', 'o', 'cn', ...(pathAttr ? [pathAttr] : []), ...roles];
+    const describe = (entry: AttributesList): DelegatedOrganization => ({
+      dn: String(entry.dn),
+      ...AuthzScope.label(entry, pathAttr),
+      ...this.holders(entry, attributes),
+    });
+    const holdsRole = (organization: Holders): boolean =>
+      organization.admins.length > 0 ||
+      organization.helpdesk.length > 0 ||
+      organization.readers.length > 0;
+
+    if (query.entry !== undefined) {
+      const chain = await this.chainOf(
+        query.entry,
+        req,
+        tree,
+        classes,
+        classFilter,
+        read
+      );
+      const visible = chain.organizations.map(describe);
+      const effective = AuthzScope.effective(visible);
+      const organizations = visible.filter(holdsRole);
+      const groups = await this.delegatingGroups(
+        attributes.groupAdmin,
+        req,
+        delegations =>
+          chain.dns.some(dn =>
+            delegations.some(delegation => AuthzScope.within(dn, delegation))
+          ),
+        limit
+      );
+      return {
+        organizations: organizations.slice(0, limit),
+        groups: groups.groups,
+        effective,
+        enclosing: chain.enclosing,
+        truncated: organizations.length > limit || groups.truncated,
+      };
+    }
+
+    const base = query.base ?? tree;
+    const account = query.account;
+    const holding =
+      account === undefined
+        ? roles.map(attr => `(${attr}=*)`)
+        : roles.map(attr => `(${attr}=${escapeLdapFilter(account)})`);
+    const walked = await this.walkDelegations(
+      base,
+      `(&${classFilter}${AuthzScope.anyOf(holding)})`,
+      read,
+      req
+    );
+    const organizations = walked.entries
+      .map(describe)
+      .filter(holdsRole)
+      .sort((a, b) =>
+        (a.path ?? a.name ?? a.dn).localeCompare(b.path ?? b.name ?? b.dn)
+      );
+    const named = organizations.map(organization => organization.dn);
+    // Under the subtree; for an account, the groups whose delegation it
+    // exercises, as the scope lists them: one of its organizations lies in
+    // a delegated one
+    const relevant =
+      account === undefined
+        ? // Delegating within the subtree, or above it: a delegation on an
+          // enclosing organization covers the members of the subtree too
+          (delegations: string[]): boolean =>
+            delegations.some(
+              delegation =>
+                AuthzScope.within(delegation, base) ||
+                AuthzScope.within(base, delegation)
+            )
+        : (delegations: string[]): boolean =>
+            named.some(dn =>
+              delegations.some(delegation => AuthzScope.within(dn, delegation))
+            );
+    const groups = await this.delegatingGroups(
+      attributes.groupAdmin,
+      req,
+      relevant,
+      limit
+    );
+    return {
+      organizations: organizations.slice(0, limit),
+      groups: groups.groups,
+      truncated:
+        walked.partial || organizations.length > limit || groups.truncated,
+    };
+  }
+
+  /** The holders of each role an organization entry names. */
+  private holders(
+    entry: AttributesList,
+    attributes: DelegationAttributes
+  ): Holders {
+    const of = (attr: string): string[] =>
+      attr ? AuthzScope.values(entry[attr]) : [];
+    return {
+      admins: of(attributes.admin),
+      helpdesk: of(attributes.helpdesk),
+      readers: of(attributes.reader),
+    };
+  }
+
+  /**
+   * Each holder once, in the strongest role held along a chain: the role
+   * an enclosing organization grants flows down, as the scope rules it.
+   *
+   * @param chain the organizations of the chain the caller reads
+   */
+  private static effective(chain: Holders[]): Holders {
+    const rank = new Map<string, { dn: string; rank: number }>();
+    const hold = (dns: string[], level: number): void => {
+      for (const dn of dns) {
+        let key: string;
+        try {
+          key = normalizeDn(dn);
+        } catch {
+          key = dn.toLowerCase();
+        }
+        const held = rank.get(key);
+        if (!held || held.rank < level) rank.set(key, { dn, rank: level });
+      }
+    };
+    for (const organization of chain) {
+      hold(organization.admins, 3);
+      hold(organization.helpdesk, 2);
+      hold(organization.readers, 1);
+    }
+    const out: Holders = { admins: [], helpdesk: [], readers: [] };
+    for (const { dn, rank: level } of rank.values())
+      (level === 3
+        ? out.admins
+        : level === 2
+          ? out.helpdesk
+          : out.readers
+      ).push(dn);
+    return out;
+  }
+
+  /**
+   * The organizations from the one an entry belongs to up to the top, as
+   * the caller reads them.
+   *
+   * @param dn the entry
+   * @param req the request, so the hooks judge each read
+   * @param tree the top of the organizations
+   * @param classes the classes an organization carries
+   * @param classFilter the filter matching them
+   * @param attributes what to read of each organization
+   * @returns the DNs of the chain, the organizations of it the caller
+   *   reads, and whether some of it is out of their reach
+   * @throws NotFoundError when the caller reads no such entry
+   */
+  private async chainOf(
+    dn: string,
+    req: DmRequest,
+    tree: string,
+    classes: string[],
+    classFilter: string,
+    attributes: string[]
+  ): Promise<{
+    dns: string[];
+    organizations: AttributesList[];
+    enclosing: boolean;
+  }> {
+    const linkAttr = this.config.ldap_organization_link_attribute;
+    const own = await this.readAs(req, dn, undefined, [
+      'objectClass',
+      ...(linkAttr ? [linkAttr] : []),
+      ...attributes,
+    ]);
+    if (!own) throw new NotFoundError(`${dn} not found`);
+    const isOrganization =
+      AuthzScope.within(dn, tree) &&
+      hasOrganizationClass(own.objectClass, {
+        ldap_organization_class: classes,
+      });
+    const start = isOrganization
+      ? String(own.dn)
+      : linkAttr
+        ? organizationLink(own[linkAttr])
+        : undefined;
+    const none = { dns: [], organizations: [], enclosing: false };
+    if (!start) return none;
+    // A malformed link names no organization: the entry belongs to none
+    try {
+      normalizeDn(start);
+    } catch {
+      return none;
+    }
+
+    const dns: string[] = [];
+    for (let current = start; ;) {
+      dns.push(current);
+      if (!AuthzScope.within(current, tree)) break;
+      let parent: string;
+      try {
+        if (normalizeDn(current) === normalizeDn(tree)) break;
+        parent = getParentDn(current);
+        if (normalizeDn(parent) === normalizeDn(current)) break;
+      } catch {
+        break;
+      }
+      current = parent;
+    }
+
+    const organizations: AttributesList[] = [];
+    let enclosing = false;
+    for (const organization of dns) {
+      if (isOrganization && organization === start) {
+        organizations.push(own);
+        continue;
+      }
+      let entry: AttributesList | undefined;
+      try {
+        entry = await this.readAs(req, organization, classFilter, attributes);
+      } catch (err) {
+        // Refused as the caller: out of their reach, like one hidden
+        if (!isAuthzRefusal(err)) throw err;
+      }
+      if (entry) organizations.push(entry);
+      else enclosing = true;
+    }
+    return { dns, organizations, enclosing };
+  }
+
+  /**
+   * One entry as the caller reads it.
+   *
+   * @returns the entry, or undefined when it is missing or hidden from them
+   * @throws BadRequestError for a malformed DN
+   */
+  private async readAs(
+    req: DmRequest,
+    dn: string,
+    filter: string | undefined,
+    attributes: string[]
+  ): Promise<AttributesList | undefined> {
+    try {
+      const result = (await this.server.ldap.search(
+        {
+          paged: false,
+          scope: 'base',
+          attributes,
+          ...(filter ? { filter } : {}),
+        },
+        dn,
+        req
+      )) as SearchResult;
+      return result.searchEntries?.[0];
+    } catch (err) {
+      const code = extractLdapCode(err);
+      if (code === 32) return undefined;
+      if (code === 34) throw new BadRequestError(`${dn} is not a valid DN`);
+      throw err;
+    }
+  }
+
+  /**
+   * The groups delegating the management of their members, as the caller
+   * reads them, those `relevant` keeps, sorted by DN, at most `limit`.
+   *
+   * @param attr `--authz-group-admin-attribute`, empty when off
+   * @param req the request
+   * @param relevant whether a group's delegated organizations concern the answer
+   * @param limit how many to keep
+   */
+  private async delegatingGroups(
+    attr: string,
+    req: DmRequest,
+    relevant: (delegations: string[]) => boolean,
+    limit: number
+  ): Promise<{
+    groups: { dn: string; organizations: string[] }[];
+    truncated: boolean;
+  }> {
+    const base = (
+      this.server.loadedPlugins['ldapGroups'] as { base?: string } | undefined
+    )?.base;
+    if (!attr || !base) return { groups: [], truncated: false };
+    const walked = await this.walkDelegations(base, `(${attr}=*)`, [attr], req);
+    const groups = walked.entries
+      .map(entry => ({
+        dn: String(entry.dn),
+        organizations: AuthzScope.values(entry[attr]),
+      }))
+      .filter(group => group.organizations.length > 0)
+      .filter(group => relevant(group.organizations))
+      .sort((a, b) => a.dn.localeCompare(b.dn));
+    return {
+      groups: groups.slice(0, limit),
+      truncated: walked.partial || groups.length > limit,
+    };
+  }
+
+  /**
+   * Every entry under `base` matching `filter`, as the caller reads them, a
+   * page at a time. A directory whose size limit ends the walk leaves what
+   * was read, said to be partial.
+   *
+   * @returns nothing for a base that does not exist: hidden and missing
+   *   read alike, so the answer tells no one which DNs exist
+   * @throws BadRequestError when it is not a DN
+   */
+  private async walkDelegations(
+    base: string,
+    filter: string,
+    attributes: string[],
+    req: DmRequest
+  ): Promise<{ entries: AttributesList[]; partial: boolean }> {
+    const entries: AttributesList[] = [];
+    try {
+      const pages = (await this.server.ldap.search(
+        {
+          paged: { pageSize: DELEGATIONS_PAGE_SIZE },
+          scope: 'sub',
+          filter,
+          attributes,
+        },
+        base,
+        req
+      )) as AsyncGenerator<SearchResult>;
+      // A refusal comes from the walk, not from the call above
+      for await (const page of pages)
+        entries.push(...(page.searchEntries ?? []));
+      return { entries, partial: false };
+    } catch (err) {
+      const code = extractLdapCode(err);
+      if (code === 32) return { entries: [], partial: false };
+      if (code === 34) throw new BadRequestError(`${base} is not a valid DN`);
+      if (code !== 4) throw err;
+    }
+    const key = `delegations:${base}`;
+    const message =
+      `${this.name}: a delegation listing under ${base} matched more entries ` +
+      'than the directory will list in one answer, so it is partial. Raise ' +
+      'the size limit for the account ldap-rest binds as (olcLimits, or ' +
+      'olcSizeLimit) to list them all.';
+    if (this.sizeLimitWarned.has(key)) this.logger.debug(message);
+    else {
+      this.sizeLimitWarned.add(key);
+      this.logger.warn(message);
+    }
+    return { entries, partial: true };
   }
 
   /**

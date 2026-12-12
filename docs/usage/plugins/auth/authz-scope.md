@@ -184,6 +184,77 @@ Without a base the route answers `404`, and a caller who may hand nothing over
 gets `403`. The scope's `transitAddress.targetBases` lists the bases (empty
 when off), so a client knows whether to offer this search and where it looks.
 
+### Who holds a role on the organizations
+
+```
+GET /api/v1/authz/delegations?base=<dn>     # every organization of a subtree naming a role holder
+GET /api/v1/authz/delegations?entry=<dn>    # the organizations from an entry's own up to the top
+GET /api/v1/authz/delegations?account=<dn>  # the organizations naming an account
+```
+
+```json
+{
+  "organizations": [
+    {
+      "dn": "ou=France,ou=Sales,ou=organization,dc=example,dc=com",
+      "name": "France",
+      "path": "Sales / France",
+      "admins": ["uid=alice,ou=users,dc=example,dc=com"],
+      "helpdesk": [],
+      "readers": ["uid=carol,ou=users,dc=example,dc=com"]
+    }
+  ],
+  "groups": [
+    {
+      "dn": "cn=all-staff,ou=groups,dc=example,dc=com",
+      "organizations": ["ou=Sales,ou=organization,dc=example,dc=com"]
+    }
+  ],
+  "truncated": false
+}
+```
+
+"Who administers what", in one request instead of one per organization. With
+[authz-linid1](authz-linid1.md#helpdesk-and-reader-roles), it lists the
+organizations naming an administrator, a helpdesk or a reader
+(`--authz-local-admin-attribute`, `--authz-helpdesk-attribute`,
+`--authz-reader-attribute`), and the groups delegating the management of
+their members ([`--authz-group-admin-attribute`](authz-linid1.md#delegated-group-membership)).
+
+Everything is read **as the caller**, through their own read filter: the
+answer holds nothing they could not read one organization or group at a time.
+Anyone holding a branch may call it (administrators, helpdesk, readers); a
+caller holding none gets `403`.
+
+Give at most one of:
+
+| Parameter | Organizations                                                                    | Groups                                                    |
+| --------- | -------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| `base`    | those of the subtree naming a role holder (the top organization when none given) | delegating to an organization of the subtree, or above it |
+| `entry`   | from the entry's own (itself, or its organization link) up to the top            | delegating to an organization of that chain               |
+| `account` | those naming the account                                                         | delegating to one of them, or to an organization above it |
+
+- `base` filters: a subtree the caller does not read, or that does not exist,
+  answers empty lists alike, so the answer does not tell which DNs exist.
+- The role lists give the attribute values as stored (DNs). A client reads
+  the accounts' names itself, with
+  [`ids=`](../ldap/flat-generic.md#reading-several-entries-by-identifier).
+- An organization lists every holder of its roles, whatever the mode.
+- With `entry`, organizations come in chain order, the entry's own first:
+  - `effective` gives each holder once, in the strongest role held along the
+    chain, as the scope rules it;
+  - `enclosing: true` says the chain goes on above what the caller reads,
+    without naming those organizations.
+- Otherwise organizations come sorted by path, and groups by DN.
+- At most `limit` organizations and `limit` groups are answered (default 100,
+  at most 1000). `truncated` says more matched, or that the directory's size
+  limit ended the read.
+
+The route answers `404` when no loaded authorization plugin names role holders
+(only `authzLinid1` does), or when the entry is not found or not read by the
+caller; `400` for more than one mode or a
+malformed DN.
+
 ## Errors
 
 | Status | When                                                                                        |
