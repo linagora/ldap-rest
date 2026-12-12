@@ -269,8 +269,12 @@ raises a reminder, once per account, date and reminder delay. The rule is the
 first whose `dn` matches the account, as for any event, and the account is
 read as it is then: `$attr` and `$previous.attr` both give its current value,
 `$changed.attr` gives nothing and does not hold the target back, and
-`$context.*` is left out. A tombstone, or an account no longer there,
-publishes nothing.
+`$context.*` is left out. A tombstone, an account no longer there, or, for
+`disableDue`, a locked one publishes nothing. The plugin subscribes to the
+schedule's reminders only when a rule has a `disableDue` or `deletionDue`
+target; a reminder it does not publish (no rule for the account, no target
+for the event, or one of the cases above) is not recorded by the schedule,
+which raises it again at its next run.
 
 LDAP-Rest sends no mail: the consumer of these events decides who is told,
 and how. Give it what it needs to find the recipients, such as the account's

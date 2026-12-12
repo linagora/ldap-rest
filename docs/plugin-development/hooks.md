@@ -122,7 +122,7 @@ await server.hookBus.settled();
 - **scimbulkdone**: notified once a SCIM bulk request is answered
 - **scimbulkoperation**: chained before a SCIM bulk request dispatches each inner operation, with `[method, path, request]`; a subscriber throws to refuse that operation
 - **twakedeletionreplay**: notified with the DN, the entry and the context, one by one when a delete asks of an entry that is already a tombstone
-- **onLifecycleDue**: notified, strictly, with an account's coming disable or deletion (DN, kind, day, days left, reminder delay), once per account, kind, date and delay
+- **onLifecycleDue**: called with an account's coming disable or deletion (DN, kind, day, days left, reminder delay); each subscriber answers whether it took it, and a reminder taken by one and failed by none is not raised again
 
 <!-- /hooks -->
 

@@ -51,8 +51,22 @@ describe('TwakeLifecycleSchedule reminders', function () {
   const PAST = 'lcr.past';
   const OWN_14 = 'lcr.own14';
   const OWN_NONE = 'lcr.ownnone';
+  const OWN_ZERO = 'lcr.ownzero';
+  const OWN_HUGE = 'lcr.ownhuge';
   const RETRY = 'lcr.retry';
-  const accounts = [DISABLE_10, DELETE_5, FAR, PAST, OWN_14, OWN_NONE, RETRY];
+  const UNTAKEN = 'lcr.untaken';
+  const accounts = [
+    DISABLE_10,
+    DELETE_5,
+    FAR,
+    PAST,
+    OWN_14,
+    OWN_NONE,
+    OWN_ZERO,
+    OWN_HUGE,
+    RETRY,
+    UNTAKEN,
+  ];
 
   /** A server as a restart builds it: storage, the entity, the schedule. */
   async function start(days: string[]): Promise<{
@@ -60,6 +74,8 @@ describe('TwakeLifecycleSchedule reminders', function () {
     schedule: TwakeLifecycleSchedule;
     storage: Storage;
     raised: LifecycleDue[];
+    /** What the subscriber answers: whether it took the reminder */
+    take: { value: boolean };
   }> {
     const server = new DM();
     await server.ready;
@@ -76,10 +92,12 @@ describe('TwakeLifecycleSchedule reminders', function () {
       Promise.resolve(0);
     await server.registerPlugin('twakeLifecycleSchedule', schedule);
     const raised: LifecycleDue[] = [];
-    server.hookBus.subscribe('onLifecycleDue', (due): void => {
+    const take = { value: true };
+    server.hookBus.subscribe('onLifecycleDue', (due): boolean => {
       raised.push(due);
+      return take.value;
     });
-    return { server, schedule, storage, raised };
+    return { server, schedule, storage, raised, take };
   }
 
   async function stop(storage: Storage): Promise<void> {
@@ -130,6 +148,10 @@ describe('TwakeLifecycleSchedule reminders', function () {
       [PAST, { twakeDeletionDate: dayFromNow(-1) }],
       [OWN_14, { twakeDeletionDate: dayFromNow(12), description: '14' }],
       [OWN_NONE, { twakeDeletionDate: dayFromNow(5), description: '0' }],
+      // A 0 wins over the other values
+      [OWN_ZERO, { twakeDeletionDate: dayFromNow(5), description: ['7', '0'] }],
+      // Past the option's bound: ignored, the option applies
+      [OWN_HUGE, { twakeDeletionDate: dayFromNow(5), description: '4000' }],
     ];
     for (const [uid, extra] of seed) {
       await server.ldap.delete(dn(uid)).catch(() => undefined);
@@ -201,6 +223,7 @@ describe('TwakeLifecycleSchedule reminders', function () {
       expect(summary(first)).to.deep.equal([
         `${DELETE_5} deletion 7 5`,
         `${DISABLE_10} disable 30 10`,
+        `${OWN_HUGE} deletion 7 5`,
       ]);
     });
 
@@ -211,7 +234,7 @@ describe('TwakeLifecycleSchedule reminders', function () {
 
     it('reminds nothing for a past date, a far one, or an account opting out', () => {
       const uids = first.map(r => r.dn.split(',')[0]);
-      for (const uid of [PAST, FAR, OWN_NONE])
+      for (const uid of [PAST, FAR, OWN_NONE, OWN_ZERO])
         expect(uids).to.not.include(`uid=${uid}`);
     });
 
@@ -260,7 +283,7 @@ describe('TwakeLifecycleSchedule reminders', function () {
           twakeAccountStatus: activeDn,
           twakeDeletionDate: dayFromNow(3),
         });
-        const failing = (): void => {
+        const failing = (): boolean => {
           throw new Error('broker down');
         };
         server.hookBus.subscribe('onLifecycleDue', failing);
@@ -270,6 +293,36 @@ describe('TwakeLifecycleSchedule reminders', function () {
         expect((await schedule.run()).reminded).to.equal(1);
         expect(summary(raised)).to.deep.equal([`${RETRY} deletion 7 3`]);
         expect((await schedule.run()).reminded).to.equal(0);
+      } finally {
+        await stop(storage);
+      }
+    });
+
+    it('records no reminder that no subscriber took, and raises it once one does', async function () {
+      this.timeout(20000);
+      const { server, schedule, storage, raised, take } = await start([
+        '30',
+        '7',
+      ]);
+      try {
+        await server.ldap.add(dn(UNTAKEN), {
+          objectClass: ['top', 'twakeAccount', 'twakeWhitePages'],
+          uid: UNTAKEN,
+          cn: UNTAKEN,
+          sn: 'Reminder',
+          twakeAccountStatus: activeDn,
+          twakeDeletionDate: dayFromNow(2),
+        });
+        take.value = false;
+        expect((await schedule.run()).reminded).to.equal(0);
+        expect((await schedule.run()).reminded).to.equal(0);
+        take.value = true;
+        raised.length = 0;
+        expect((await schedule.run()).reminded).to.equal(1);
+        expect(summary(raised)).to.deep.equal([`${UNTAKEN} deletion 7 2`]);
+        raised.length = 0;
+        await schedule.run();
+        expect(raised).to.deep.equal([]);
       } finally {
         await stop(storage);
       }

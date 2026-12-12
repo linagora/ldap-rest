@@ -120,7 +120,8 @@ export function parseReminderDays(values: readonly string[]): number[] {
 
 /**
  * The delays an account's `accountReminderDays` value sets, or undefined when
- * it sets none. `0` means no reminder; anything not a whole number is skipped.
+ * it sets none. A `0` among them means no reminder, whatever else is there;
+ * a value that is not a whole number up to the option's bound is skipped.
  */
 function accountReminderDays(
   value: AttributeValue | undefined
@@ -130,9 +131,11 @@ function accountReminderDays(
   )
     .map(v => v.toString().trim())
     .filter(v => /^\d+$/.test(v))
-    .map(Number);
+    .map(Number)
+    .filter(n => n <= MAX_REMINDER_DAYS);
   if (values.length === 0) return undefined;
-  return [...new Set(values.filter(n => n > 0))].sort((a, b) => a - b);
+  if (values.includes(0)) return [];
+  return [...new Set(values)].sort((a, b) => a - b);
 }
 
 export default class TwakeLifecycleSchedule extends DmPlugin {
@@ -616,29 +619,34 @@ export default class TwakeLifecycleSchedule extends DmPlugin {
 
   /**
    * Raise each reminder not raised yet, and record it until its date is
-   * past. Recorded only once every subscriber took it: one that throws gets
-   * it again, with the others, at the next run.
+   * past. Recorded only once a subscriber took it and none threw; any other
+   * is raised again at the next run. Counted once recorded.
    */
   private async remind(reminders: Reminder[]): Promise<number> {
     const store = this.requirePlugin<Storage>('storage')?.store;
     if (!store) return 0;
     let reminded = 0;
     for (const { key, ...due } of reminders) {
+      let taken: boolean;
       try {
         // A store that cannot answer raises nothing: an outage must not turn
         // into a reminder on every run.
         if ((await store.get(REMINDERS, key)) !== null) continue;
-        await this.hookBus.notifyStrict('onLifecycleDue', due);
+        // `call` stops at a throw: the subscribers after it get the
+        // reminder at the next run, with the others.
+        taken = (await this.hookBus.call('onLifecycleDue', due)).includes(true);
       } catch (err: unknown) {
         this.logger.warn(
           `${this.name}: reminder of the ${due.kind} of ${due.dn} not raised, retried next run: ${String(err)}`
         );
         continue;
       }
-      reminded += 1;
-      this.logger.info(
-        `${this.name}: reminded the ${due.kind} of ${due.dn} in ${due.daysLeft} day(s)`
-      );
+      if (!taken) {
+        this.logger.debug(
+          `${this.name}: no subscriber took the reminder of the ${due.kind} of ${due.dn}`
+        );
+        continue;
+      }
       try {
         await store.set(
           REMINDERS,
@@ -648,9 +656,14 @@ export default class TwakeLifecycleSchedule extends DmPlugin {
         );
       } catch (err: unknown) {
         this.logger.warn(
-          `${this.name}: could not record the reminder of the ${due.kind} of ${due.dn}, the next run raises it again: ${String(err)}`
+          `${this.name}: raised the reminder of the ${due.kind} of ${due.dn} but could not record it, the next run raises it again: ${String(err)}`
         );
+        continue;
       }
+      reminded += 1;
+      this.logger.info(
+        `${this.name}: reminded the ${due.kind} of ${due.dn} in ${due.daysLeft} day(s)`
+      );
     }
     return reminded;
   }

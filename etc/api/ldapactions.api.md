@@ -974,7 +974,7 @@ interface Hooks {
     onLdapMove?: (oldDn: string, newDn: string, entry: Entry, context: ChangeContext) => MaybePromise<void>;
     // (undocumented)
     onLdapQuotaChange?: (dn: string, mail: string, oldQuota: number, newQuota: number) => MaybePromise<void>;
-    onLifecycleDue?: (due: LifecycleDue) => MaybePromise<void>;
+    onLifecycleDue?: (due: LifecycleDue) => MaybePromise<boolean>;
     // (undocumented)
     scimbulkdone?: VoidHook<[BulkResponse]>;
     scimbulkoperation?: ChainedHook<[string, string, Request_2?]>;

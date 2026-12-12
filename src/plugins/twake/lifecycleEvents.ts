@@ -327,6 +327,14 @@ export default class TwakeLifecycleEvents extends DmPlugin {
     this.attrs = lifecycleAttributes(this.config);
     this.memberAttribute = settings.twake_lifecycle_member_attribute;
     this.rules = parseRules(settings.twake_lifecycle_rules);
+    // Subscribed only with a rule to publish reminders: the schedule warns
+    // when nothing is, and an account no rule publishes is not taken anyway.
+    if (
+      !this.rules.some(
+        r => r.targets.disableDue?.length || r.targets.deletionDue?.length
+      )
+    )
+      delete this.hooks.onLifecycleDue;
     // An operational attribute such as pwdAccountLockedTime or entryUUID is
     // in neither side of onLdapEntryChange unless asked for by name.
     // The deletion date too: `$deletedAt` reads it without a rule naming it.
@@ -390,18 +398,21 @@ export default class TwakeLifecycleEvents extends DmPlugin {
       entry: AttributesList,
       context: ChangeContext
     ) => this.replay(dn, entry, context),
-    // Strict: a throw here leaves the reminder unrecorded, so the schedule
+    // A throw, or `false`, leaves the reminder unrecorded: the schedule
     // raises it again at its next run.
     onLifecycleDue: (due: LifecycleDue) => this.due(due),
   };
 
-  private async due(due: LifecycleDue): Promise<void> {
+  /** Publish a reminder; whether this plugin took it. */
+  private async due(due: LifecycleDue): Promise<boolean> {
     const found = this.match(due.dn);
-    if (!found) return;
+    if (!found) return false;
     const event = due.kind === 'disable' ? 'disableDue' : 'deletionDue';
-    if (!found.rule.targets[event]?.length) return;
+    if (!found.rule.targets[event]?.length) return false;
     const entry = await this.readEntry(due.dn);
-    if (!entry || isTombstone(entry, this.attrs)) return;
+    if (!entry || isTombstone(entry, this.attrs)) return false;
+    // Disabled since the schedule's search: no disable left to announce
+    if (due.kind === 'disable' && isLocked(entry, this.attrs)) return false;
     const delivered = await this.publish(found.rule, event, {
       entryDn: due.dn,
       before: entry,
@@ -412,6 +423,7 @@ export default class TwakeLifecycleEvents extends DmPlugin {
     });
     if (!delivered)
       throw new Error(`${event} of ${due.dn} not delivered to every target`);
+    return true;
   }
 
   private async readEntry(dn: string): Promise<AttributesList | undefined> {

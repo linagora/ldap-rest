@@ -1213,7 +1213,9 @@ describe('Twake lifecycle events plugin', function () {
       await add('lc-alice');
       await seen(dnOf('lc-alice'));
       rabbit.published = [];
-      await plugin.hooks.onLifecycleDue!(due('disable', 30));
+      expect(await plugin.hooks.onLifecycleDue!(due('disable', 30))).to.equal(
+        true
+      );
       expect(rabbit.published).to.have.length(1);
       const [p] = rabbit.published;
       expect(p.routingKey).to.equal('account.disable.due');
@@ -1279,9 +1281,54 @@ describe('Twake lifecycle events plugin', function () {
       expect(String(failure)).to.match(/disableDue .* not delivered/);
     });
 
-    it('publishes nothing, and does not fail, for an account no longer there', async () => {
-      await plugin.hooks.onLifecycleDue!(due('deletion', 7, 'lc-bob'));
+    it('publishes nothing, does not fail, and does not take it, for an account no longer there', async () => {
+      expect(
+        await plugin.hooks.onLifecycleDue!(due('deletion', 7, 'lc-bob'))
+      ).to.equal(false);
       expect(rabbit.published).to.deep.equal([]);
+    });
+
+    it('does not take a disable reminder of an account disabled since', async () => {
+      await add('lc-alice', { pwdAccountLockedTime: LOCKED });
+      await seen(dnOf('lc-alice'));
+      rabbit.published = [];
+      expect(await plugin.hooks.onLifecycleDue!(due('disable', 7))).to.equal(
+        false
+      );
+      expect(rabbit.published).to.deep.equal([]);
+      // Its deletion is still to announce
+      expect(await plugin.hooks.onLifecycleDue!(due('deletion', 7))).to.equal(
+        true
+      );
+      expect(keys()).to.include('account.deletion.due');
+    });
+
+    it('does not take a reminder its rule has no target for', async () => {
+      const deletionOnly = withRules([
+        {
+          dn: `^uid=(?<id>lc-[^,]+),${BASE}$`,
+          exchange: 'x',
+          events: { deletionDue: 'k' },
+        },
+      ]);
+      await add('lc-alice');
+      await seen(dnOf('lc-alice'));
+      rabbit.published = [];
+      expect(
+        await deletionOnly.hooks.onLifecycleDue!(due('disable', 7))
+      ).to.equal(false);
+      expect(rabbit.published).to.deep.equal([]);
+      expect(
+        await deletionOnly.hooks.onLifecycleDue!(due('deletion', 7))
+      ).to.equal(true);
+      expect(keys()).to.deep.equal(['k']);
+    });
+
+    it('does not subscribe to reminders without a rule publishing them', () => {
+      const none = withRules([
+        { dn: '.', exchange: 'x', events: { created: 'k' } },
+      ]);
+      expect(none.hooks.onLifecycleDue).to.equal(undefined);
     });
 
     it('leaves the due sources out of other events, and asks no attribute for them', async () => {

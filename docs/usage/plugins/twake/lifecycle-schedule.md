@@ -99,16 +99,19 @@ a list of whole numbers of days such as `30,7`, the task announces a disable
 or a deletion before it happens. It raises the `onLifecycleDue` hook, which
 [`core/twake/lifecycleEvents`](../integrations/lifecycle-events.md) publishes
 as `disableDue` or `deletionDue` to the targets its rules name. Nothing is
-announced by default, nor without such a rule.
+announced by default. Without a rule publishing reminders, `lifecycleEvents`
+does not subscribe to the hook and the task warns at start-up.
 
 At each run, for every account whose date is still to come (one day left at
 least), the task takes the **smallest delay its days left have reached** and
 raises that reminder unless it already did. With `30,7`, a deletion in 20
 days is announced once as the 30-day reminder, then once more as the 7-day
-one when 7 days are left. A date set 5 days ahead, or a server down on the
-30th day before, gets the 7-day reminder only: a larger delay passed unseen is
-not raised beside it. A reminder missed while the server was down is raised at
-the first run after, as long as the date has not come.
+one when 7 days are left. A date set 5 days ahead, or a server down from the
+30th day before until the 7th, gets the 7-day reminder only: a larger delay
+passed unseen is not raised beside it. A server back at 8 days left raises the
+30-day reminder then, late, and the 7-day one the next day: a reminder missed
+while the server was down is raised at the first run after, as long as the
+date has not come.
 
 The same accounts as the sweeps are considered: a disable is announced only
 for an account still enabled, a deletion not for a tombstone. A date is read
@@ -125,11 +128,16 @@ runs and restarts:
   would send it again;
 - a changed date is another date: it gets its own reminders. A date moved by
   a few hours within the same UTC day does not;
-- a reminder is recorded only once every subscriber took it. When
-  `lifecycleEvents` cannot deliver it to every target that applies (no broker,
-  a publish error), it is not recorded and the next run raises it again; the
-  targets that already had it get it again, with the same AMQP `messageId`, so
-  a consumer can drop the copy;
+- a reminder is recorded only once a subscriber took it and none failed.
+  `lifecycleEvents` takes it when the rule matching the account has a target
+  for its event, the account is still there and, for a disable, not locked.
+  One nobody took (no rule for that account or that event) is not recorded,
+  and is raised again at each run, so a rule added later still gets it while
+  the date is to come;
+- when `lifecycleEvents` cannot deliver it to every target that applies (no
+  broker, a publish error), it is not recorded and the next run raises it
+  again; the targets that already had it get it again, with the same AMQP
+  `messageId`, so a consumer can drop the copy;
 - a store that does not answer raises nothing, and the reminder waits for a
   run that can record it;
 - an account renamed or moved has another DN, so its reminders may be raised
@@ -159,16 +167,17 @@ An account can set its own delays in an attribute carrying the
 `accountReminderDays` schema role, for a console offering "notify before:
 none, 7, 14, 30 days". The role is optional and in no stock schema: a
 deployment that wants it declares it on an attribute of its user schema, an
-integer or a multi-valued one:
+integer, possibly multi-valued:
 
 ```json
 "twakeReminderDays": { "type": "integer", "role": "accountReminderDays" }
 ```
 
-When the attribute holds a whole number of days, it replaces
-`--twake-lifecycle-reminder-days` for that account, for both dates; `0` means
-no reminder at all. A value that is not a whole number is ignored, and an
-account with none uses the option. Declaring the role turns reminders on even
+When the attribute holds whole numbers of days, they replace
+`--twake-lifecycle-reminder-days` for that account, for both dates. A `0`
+means no reminder at all, whatever other values the attribute holds. A value
+that is not a whole number, or is above 3660 (the option's bound), is ignored,
+and an account with no valid value uses the option. Declaring the role turns reminders on even
 with the option empty, for the accounts that set a value, so `core/storage` is
 then required too.
 

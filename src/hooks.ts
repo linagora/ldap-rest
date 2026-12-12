@@ -362,12 +362,12 @@ export interface Hooks {
   ) => MaybePromise<void>;
 
   /**
-   * An account's disable or deletion date is within a reminder delay. Raised
-   * once per account, kind, date and delay; every subscriber runs, and a
-   * subscriber that throws keeps it from being recorded, so the next run
-   * raises it again for all of them.
+   * An account's disable or deletion date is within a reminder delay. Each
+   * subscriber answers whether it took the reminder: it is recorded, and not
+   * raised again, once one did and none threw. One that nobody took, or that
+   * a subscriber failed, is raised again at the next run.
    */
-  onLifecycleDue?: (due: LifecycleDue) => MaybePromise<void>;
+  onLifecycleDue?: (due: LifecycleDue) => MaybePromise<boolean>;
 }
 
 /**
