@@ -349,6 +349,96 @@ describe('LDAP Bulk Import Plugin', function () {
       ).to.be.empty;
     });
 
+    it('imports an account in the state its row names, among the declared ones', async function () {
+      this.timeout(10000);
+      const base = process.env.DM_LDAP_BASE as string;
+      const disabled = `cn=disabled,ou=twakeAccountStatus,ou=nomenclature,${base}`;
+
+      const template = await request.get(
+        '/api/v1/ldap/bulk-import/shipped/template.csv'
+      );
+      expect(template.text.trim().split(',')).to.include('twakeAccountStatus');
+
+      const refused = await request
+        .post('/api/v1/ldap/bulk-import/shipped')
+        .attach(
+          'file',
+          Buffer.from(
+            [
+              'uid,employeeNumber,sn,givenName,displayName,mail,twakeAccountStatus,organizationDn',
+              `rules.import,RULES001,Import,Rule,Rule Import,rules.import@example.com,"cn=other,${base}","${getTestOrg1Dn()}"`,
+            ].join('\n')
+          ),
+          'test.csv'
+        );
+      expect(refused.status, JSON.stringify(refused.body)).to.equal(200);
+      expect(refused.body).to.include({ created: 0, failed: 1 });
+      expect(refused.body.errors[0].error).to.match(
+        /"twakeAccountStatus" takes at creation one of the states/
+      );
+
+      const res = await request
+        .post('/api/v1/ldap/bulk-import/shipped')
+        .attach(
+          'file',
+          Buffer.from(
+            [
+              'uid,employeeNumber,sn,givenName,displayName,mail,twakeAccountStatus,organizationDn',
+              `rules.import,RULES001,Import,Rule,Rule Import,rules.import@example.com,"${disabled.toUpperCase()}","${getTestOrg1Dn()}"`,
+            ].join('\n')
+          ),
+          'test.csv'
+        )
+        .field('dryRun', 'false');
+      expect(res.status, JSON.stringify(res.body)).to.equal(200);
+      expect(res.body).to.include({ created: 1, failed: 0 });
+      const created = (await server.ldap.search(
+        { paged: false, scope: 'base', attributes: ['twakeAccountStatus'] },
+        `uid=rules.import,ou=users,${base}`
+      )) as { searchEntries: Record<string, unknown>[] };
+      expect(created.searchEntries[0].twakeAccountStatus).to.equal(disabled);
+
+      // An existing account's state is not a row's to change: /status is
+      const update = (status: string): ReturnType<typeof request.post> =>
+        request
+          .post('/api/v1/ldap/bulk-import/shipped')
+          .attach(
+            'file',
+            Buffer.from(
+              [
+                'uid,employeeNumber,sn,givenName,displayName,mail,twakeAccountStatus,organizationDn',
+                `rules.import,RULES001,Import,Rule,Rule Updated,rules.import@example.com,${status},"${getTestOrg1Dn()}"`,
+              ].join('\n')
+            ),
+            'test.csv'
+          )
+          .field('dryRun', 'false')
+          .field('updateExisting', 'true');
+      const active = `cn=active,ou=twakeAccountStatus,ou=nomenclature,${base}`;
+      const refusedUpdate = await update(`"${active}"`);
+      expect(refusedUpdate.body).to.include({ updated: 0, failed: 1 });
+      expect(refusedUpdate.body.errors[0].error).to.match(
+        /"twakeAccountStatus" sets the state of a new account only/
+      );
+      const updated = await update('');
+      expect(updated.body, JSON.stringify(updated.body)).to.include({
+        updated: 1,
+        failed: 0,
+      });
+      const after = (await server.ldap.search(
+        {
+          paged: false,
+          scope: 'base',
+          attributes: ['twakeAccountStatus', 'displayName'],
+        },
+        `uid=rules.import,ou=users,${base}`
+      )) as { searchEntries: Record<string, unknown>[] };
+      expect(after.searchEntries[0]).to.include({
+        twakeAccountStatus: disabled,
+        displayName: 'Rule Updated',
+      });
+    });
+
     it('should handle dry run mode', async () => {
       const csvContent = [
         'uid,cn,sn,givenName,mail,userPassword,organizationDn',

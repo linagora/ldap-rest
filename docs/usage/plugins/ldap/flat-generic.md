@@ -251,10 +251,10 @@ It is picked like a label. The server never shows it.
 
 ### Attributes a client may not send
 
-| Marker      | Meaning                                                                         |
-| ----------- | ------------------------------------------------------------------------------- |
-| `generated` | The server computes the value. A request that carries it is refused with a 400. |
-| `readOnly`  | The value is derived elsewhere — `memberOf` is driven from the group side.      |
+| Marker      | Meaning                                                                                                                                                                                                                    |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `generated` | The server computes the value. A request that carries it is refused with a 400, except a creation naming one of the `states` of the account status ([details](account-lifecycle.md#creating-an-account-in-a-given-state)). |
+| `readOnly`  | The value is derived elsewhere — `memberOf` is driven from the group side.                                                                                                                                                 |
 
 Both restrict the **request body** only: the core and its plugins still write
 these attributes.

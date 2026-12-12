@@ -19,6 +19,7 @@ import DmPlugin, { defineRoute, type Role } from '../../abstract/plugin.js';
 import type { DM } from '../../bin/index.js';
 import {
   assertClientMaySet,
+  declaredStates,
   type Schema,
   type SchemaAttribute,
 } from '../../config/schema.js';
@@ -580,6 +581,7 @@ export default class LdapBulkImport extends DmPlugin {
             result.skipped++;
             continue;
           }
+          if (exists) this.refuseStateChange(entry, resource);
 
           if (dryRun) {
             // The import judges the write itself again: a row let through
@@ -644,6 +646,27 @@ export default class LdapBulkImport extends DmPlugin {
       res.json(result);
     } catch (error) {
       return serverError(res, error);
+    }
+  }
+
+  /**
+   * Refuse a row that would change an existing account's state: a row sets
+   * the state of the account it creates, as the API's creation does, and a
+   * change goes through `/status`, as the API's modification is refused it.
+   *
+   * @throws naming the state attribute the row carries
+   */
+  private refuseStateChange(
+    entry: AttributesList,
+    resource: BulkImportResource
+  ): void {
+    const status = this.findAttributeByRole(resource.schema, 'accountStatus');
+    if (!status) return;
+    for (const name of Object.keys(entry)) {
+      if (name.split(';')[0].toLowerCase() !== status.toLowerCase()) continue;
+      throw new Error(
+        `Attribute "${name}" sets the state of a new account only: an existing account's state changes through /status`
+      );
     }
   }
 
@@ -747,13 +770,16 @@ export default class LdapBulkImport extends DmPlugin {
             `Attribute "${attr}" is fixed and cannot be imported`
           );
         }
-        if (base !== mainAttribute) assertClientMaySet(schema.entity, [attr]);
+        if (base !== mainAttribute)
+          assertClientMaySet(schema.entity, [attr], undefined, csvLine);
         // Support multi-value: "val1;val2;val3"
         entry[attr] = value.includes(';')
           ? value.split(';').map(v => v.trim())
           : value;
       }
     }
+    // An account state is written as the schema spells it
+    declaredStates(schema.entity, entry);
 
     // 4. The organization link; the path, read from the organization, waits
     // for completeRecord
@@ -818,9 +844,16 @@ export default class LdapBulkImport extends DmPlugin {
 
       // Exclude what the directory or the plugins own: membership is driven
       // from the group side, and a fixed or generated value is not a column.
-      // The main attribute stays: a row names its entry with it.
+      // The main attribute stays: a row names its entry with it. So does the
+      // account state, which a row may set to one of its declared states,
+      // an empty cell leaving the server's default.
       if (def.readOnly === true) continue;
-      if (def.generated === true && name !== schema.mainAttribute) continue;
+      if (
+        def.generated === true &&
+        name !== schema.mainAttribute &&
+        !def.role?.includes('accountStatus')
+      )
+        continue;
 
       // Exclude organizationLink and organizationPath (calculated auto)
       if (def.role?.includes('organizationLink')) continue;
