@@ -8,6 +8,9 @@
   organizations, in one request
   ([details](docs/usage/plugins/auth/authz-scope.md#who-holds-a-role-on-the-organizations),
   #920).
+- `ldap/audit`: the History filters by organization on either end and its
+  subtree, by entry across renames, by type and by delta value
+  ([details](docs/usage/plugins/ldap/audit.md#history-endpoint), #929).
 
 ### Fixed
 

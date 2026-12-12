@@ -102,6 +102,82 @@ describe('Audit sink, in PostgreSQL', function () {
     expect(created.some(r => r.entryUUID === 'uuid-made')).to.equal(true);
   });
 
+  it('filters by organization on either end, whatever its spelling', async () => {
+    await store.record(record({ entryUUID: 'uuid-org-own', org: ORG_A }));
+    await store.record(
+      record({
+        entryUUID: 'uuid-org-left',
+        operation: 'moved',
+        org: ORG_B,
+        orgTo: ORG_A,
+      })
+    );
+    await store.record(
+      record({ entryUUID: 'uuid-org-sub', org: `ou=Sub,${ORG_A}` })
+    );
+    const spelled = 'OU=OrgA , ou=organization,DC=example,dc=com';
+    const rows = await store.page({ org: spelled }, wide, 100);
+    const uuids = rows.map(r => r.entryUUID);
+    expect(uuids).to.include.members(['uuid-org-own', 'uuid-org-left']);
+    expect(uuids).to.not.include('uuid-org-sub');
+    const subtree = await store.page(
+      { org: spelled, orgSubtree: true },
+      wide,
+      100
+    );
+    expect(subtree.map(r => r.entryUUID)).to.include.members([
+      'uuid-org-own',
+      'uuid-org-left',
+      'uuid-org-sub',
+    ]);
+    // `ou=OrgA` does not reach `ou=OrgAB`
+    await store.record(
+      record({ entryUUID: 'uuid-org-ab', org: `ou=OrgAB,${ORG_ROOT}` })
+    );
+    const bounded = await store.page(
+      { org: ORG_A, orgSubtree: true },
+      wide,
+      100
+    );
+    expect(bounded.map(r => r.entryUUID)).to.not.include('uuid-org-ab');
+  });
+
+  it('filters by type', async () => {
+    await store.record(record({ entryUUID: 'uuid-type-g', type: 'group' }));
+    const rows = await store.page({ type: 'group' }, wide, 100);
+    expect(rows.every(r => r.type === 'group')).to.equal(true);
+    expect(rows.some(r => r.entryUUID === 'uuid-type-g')).to.equal(true);
+  });
+
+  it('filters by a value the deltas add or remove', async () => {
+    const member = 'uid=Joiner,ou=users,dc=example,dc=com';
+    await store.record(
+      record({
+        entryUUID: 'uuid-joined',
+        type: 'group',
+        deltas: { member: { added: [member] } },
+      })
+    );
+    await store.record(
+      record({
+        entryUUID: 'uuid-left',
+        type: 'group',
+        deltas: { member: { removed: [member] }, cn: { added: ['x'] } },
+      })
+    );
+    await store.record(
+      record({
+        entryUUID: 'uuid-redacted',
+        deltas: { userPassword: { changed: true } },
+      })
+    );
+    const rows = await store.page({ value: member.toLowerCase() }, wide, 100);
+    expect(rows.map(r => r.entryUUID).sort()).to.deep.equal([
+      'uuid-joined',
+      'uuid-left',
+    ]);
+  });
+
   it('filters by date range', async () => {
     const old = new Date('2000-01-01T00:00:00Z');
     await store.record(

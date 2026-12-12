@@ -75,10 +75,18 @@ interval, and dropped — the stream still has it.
   read cannot hold the connections the audit writes need.
 - **Paging**: `limit` (default 100, max 1000) and an opaque `cursor`. When a
   response carries a `cursor`, pass it back to read the next page.
-- **Filters**: `entryUuid`, `dn`, `actor`, `org`, `operation`
-  (`created`/`changed`/`moved`/`deleted`/`restored`/`purged`), and the
-  `from`/`to` date range. An unparseable date or a non-numeric cursor is
-  rejected with **400**.
+- **Filters**: `entryUuid`, `dn`, `actor`, `operation`
+  (`created`/`changed`/`moved`/`deleted`/`restored`/`purged`), `type`
+  (`account`/`group`/`organization`), and the `from`/`to` date range. An
+  unparseable date or a non-numeric cursor is rejected with **400**.
+  - `org=<dn>` matches a record by either end, its organization or where a
+    move took it, whatever the DN's spelling; `orgSubtree=true` adds the
+    organizations under it.
+  - `entry=<dn>` follows an entry across renames and moves: the server reads
+    the live entry, as the caller, and filters on its `entryUUID`. An entry
+    the caller cannot read, or that is not there, is a **404**.
+  - `value=<v>` keeps the records whose deltas add or remove `v`, compared
+    case-insensitively: an account's DN gives the groups it joined or left.
 
 ## Record model
 

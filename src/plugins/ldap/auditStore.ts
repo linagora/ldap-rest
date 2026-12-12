@@ -38,8 +38,18 @@ export interface AuditQuery {
   entryUuid?: string;
   dn?: string;
   actor?: string;
+  /**
+   * An organization, compared normalized with either end of a record: its
+   * own organization, or where a move took it
+   */
   org?: string;
+  /** With `org`, the organizations under it too */
+  orgSubtree?: boolean;
   operation?: string;
+  /** `account`, `group` or `organization` */
+  type?: string;
+  /** A value a record's deltas add or remove, compared case-insensitively */
+  value?: string;
   /** A Date already parsed and validated by the route. */
   from?: Date;
   to?: Date;
@@ -219,8 +229,32 @@ export default class AuditStore {
     eq('entry_uuid', filters.entryUuid);
     eq('dn', filters.dn);
     eq('actor', filters.actor);
-    eq('org', filters.org);
     eq('operation', filters.operation);
+    eq('entry_type', filters.type);
+    if (filters.org !== undefined) {
+      const org = [normalizeDn(filters.org)];
+      if (filters.orgSubtree)
+        where.push(
+          `(${this.underAny('org_key', org, args)} OR ` +
+            `${this.underAny('org_to_key', org, args)})`
+        );
+      else {
+        args.push(org[0]);
+        where.push(
+          `(org_key = $${args.length} OR org_to_key = $${args.length})`
+        );
+      }
+    }
+    if (filters.value !== undefined) {
+      args.push(filters.value.toLowerCase());
+      where.push(
+        `EXISTS (SELECT 1 FROM jsonb_each(deltas) d, ` +
+          `jsonb_array_elements_text(` +
+          `COALESCE(d.value->'added', '[]'::jsonb) || ` +
+          `COALESCE(d.value->'removed', '[]'::jsonb)) v ` +
+          `WHERE lower(v) = $${args.length})`
+      );
+    }
     if (filters.from !== undefined) {
       args.push(filters.from);
       where.push(`time >= $${args.length}`);

@@ -1006,13 +1006,66 @@
             "description": "actor parameter"
           },
           {
+            "name": "entry",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "DN of a live entry the caller may read: its records under every name it had, by its entryUUID.",
+              "type": "string"
+            },
+            "description": "DN of a live entry the caller may read: its records under every name it had, by its entryUUID."
+          },
+          {
             "name": "org",
             "in": "query",
             "required": false,
             "schema": {
+              "description": "An organization, matched with either end of a record (where it was, or where a move took it), DN spelling aside.",
               "type": "string"
             },
-            "description": "org parameter"
+            "description": "An organization, matched with either end of a record (where it was, or where a move took it), DN spelling aside."
+          },
+          {
+            "name": "orgSubtree",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "With org, the organizations under it too.",
+              "type": "boolean"
+            },
+            "description": "With org, the organizations under it too."
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "const": "account",
+                  "type": "string"
+                },
+                {
+                  "const": "group",
+                  "type": "string"
+                },
+                {
+                  "const": "organization",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "type parameter"
+          },
+          {
+            "name": "value",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "A value the record adds or removes, case-insensitively: an account's DN gives the groups it joined or left.",
+              "type": "string"
+            },
+            "description": "A value the record adds or removes, case-insensitively: an account's DN gives the groups it joined or left."
           },
           {
             "name": "operation",
@@ -1224,7 +1277,22 @@
             "description": "Unauthorized"
           },
           "404": {
-            "description": "Not found"
+            "description": "The entry asked for is not there, or not readable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
           },
           "500": {
             "description": "Internal server error"

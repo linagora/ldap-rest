@@ -29,9 +29,11 @@ import type { ChangeContext } from '../../lib/changeContext.js';
 import {
   BadRequestError,
   ForbiddenError,
+  NotFoundError,
   ServiceUnavailableError,
   isAuthzRefusal,
 } from '../../lib/errors.js';
+import { extractLdapCode } from '../../lib/ldapCodes.js';
 import { UnusableBackend } from '../../lib/storage/store.js';
 
 import {
@@ -57,11 +59,46 @@ const DROP_WARN_INTERVAL = 5000;
 /** How long a failed schema read waits before the binary test is retried. */
 const BINARY_RETRY_INTERVAL = 60000;
 
+export const AuditHistoryError = Type.Object({ error: Type.String() });
+
 export const AuditHistoryQuery = Type.Object({
   entryUuid: Type.Optional(Type.String()),
   dn: Type.Optional(Type.String()),
   actor: Type.Optional(Type.String()),
-  org: Type.Optional(Type.String()),
+  /** An entry by its DN, followed across renames and moves */
+  entry: Type.Optional(
+    Type.String({
+      description:
+        'DN of a live entry the caller may read: its records under every ' +
+        'name it had, by its entryUUID.',
+    })
+  ),
+  org: Type.Optional(
+    Type.String({
+      description:
+        'An organization, matched with either end of a record (where it ' +
+        'was, or where a move took it), DN spelling aside.',
+    })
+  ),
+  orgSubtree: Type.Optional(
+    Type.Boolean({
+      description: 'With org, the organizations under it too.',
+    })
+  ),
+  type: Type.Optional(
+    Type.Union([
+      Type.Literal('account'),
+      Type.Literal('group'),
+      Type.Literal('organization'),
+    ])
+  ),
+  value: Type.Optional(
+    Type.String({
+      description:
+        'A value the record adds or removes, case-insensitively: an ' +
+        "account's DN gives the groups it joined or left.",
+    })
+  ),
   operation: Type.Optional(
     Type.Union([
       Type.Literal('created'),
@@ -394,6 +431,10 @@ export default class LdapAudit extends DmPlugin {
       query: AuditHistoryQuery,
       responses: {
         200: { schema: AuditHistoryResponse, description: 'Audit records' },
+        404: {
+          schema: AuditHistoryError,
+          description: 'The entry asked for is not there, or not readable',
+        },
       },
       summary: 'Directory change history',
       tags: ['Audit'],
@@ -422,6 +463,14 @@ export default class LdapAudit extends DmPlugin {
       );
     const limit = query.limit ?? DEFAULT_LIMIT;
     const { filters, cursor } = parseHistoryQuery(query);
+    // An entry by its DN: what it is now, as the caller reads it, gives the
+    // entryUUID it kept through every rename and move
+    if (query.entry !== undefined) {
+      const uuid = await this.entryUuidOf(query.entry, req);
+      if (filters.entryUuid !== undefined && filters.entryUuid !== uuid)
+        return { entries: [] };
+      filters.entryUuid = uuid;
+    }
 
     // Scope is derived from the authorization layer, once — the branches the
     // caller may read — not from the rows: the History never enumerates its own
@@ -434,6 +483,31 @@ export default class LdapAudit extends DmPlugin {
       entries: page.map(toHistoryEntry),
       ...(hasMore && page.length ? { cursor: page[page.length - 1].id } : {}),
     };
+  }
+
+  /**
+   * The entryUUID of the live entry at `dn`, read as the caller: one they may
+   * not read is not found, as one that is not there.
+   */
+  private async entryUuidOf(dn: string, req: Request): Promise<string> {
+    let entry: Entry | undefined;
+    try {
+      const res = (await this.server.ldap.search(
+        { paged: false, scope: 'base', attributes: ['entryUUID'] },
+        dn,
+        req
+      )) as { searchEntries?: Entry[] };
+      entry = res.searchEntries?.[0];
+    } catch (err) {
+      const code = extractLdapCode(err);
+      if (code === 34) throw new BadRequestError(`Invalid DN: ${dn}`);
+      if (code !== 32 && !isAuthzRefusal(err)) throw err;
+    }
+    const uuid = entry?.entryUUID ?? entry?.entryuuid;
+    const value = Array.isArray(uuid) ? uuid[0] : uuid;
+    if (value === undefined || String(value) === '')
+      throw new NotFoundError(`Entry not found: ${dn}`);
+    return String(value);
   }
 
   /** The loaded authorization plugins that implement the History scope. */
@@ -512,6 +586,9 @@ function parseHistoryQuery(query: Static<typeof AuditHistoryQuery>): {
       dn: query.dn,
       actor: query.actor,
       org: query.org,
+      orgSubtree: query.orgSubtree,
+      type: query.type,
+      value: query.value,
       operation: query.operation,
       from: date('from', query.from),
       to: date('to', query.to),
