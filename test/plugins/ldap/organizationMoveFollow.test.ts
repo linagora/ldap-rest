@@ -263,4 +263,12 @@ describe('Organization move: the attached entries follow it', function () {
     expect(res.status).to.equal(400);
     expect(await read(dnOf(IN_SOURCE), 'twakeDepartmentLink')).to.equal(source);
   });
+
+  it('refuses to move an organization out of the tree', async () => {
+    // An organizational unit, but not one of the organizations
+    const res = await move(source, userBranch);
+    expect(res.status, JSON.stringify(res.body)).to.equal(400);
+    expect(await read(source, 'ou')).to.equal('OmfSource');
+    expect(await read(dnOf(IN_SOURCE), 'twakeDepartmentLink')).to.equal(source);
+  });
 });

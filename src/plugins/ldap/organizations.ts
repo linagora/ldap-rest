@@ -657,7 +657,7 @@ export default class LdapOrganizations extends DmPlugin {
      *   '400':
      *     description: |
      *       Invalid source or target (circular move, same location, the top
-     *       organization, the transit branch, …).
+     *       organization, the transit branch, a target out of the tree, …).
      *     content:
      *       application/json:
      *         schema: { $ref: '#/components/schemas/Error' }
@@ -1552,6 +1552,12 @@ export default class LdapOrganizations extends DmPlugin {
     if (transit && isDnInBranch(targetOrgDn, transit))
       throw new BadRequestError(
         'An organization cannot be moved into the transit branch'
+      );
+    // Out of the tree, it is no organization any more: the entries attached
+    // to it would point at an entry with no path, which none can follow
+    if (top && !isDnInBranch(targetOrgDn, top))
+      throw new BadRequestError(
+        'An organization cannot be moved out of the organization tree'
       );
 
     // Judged before either organization is read, as the server: whether they

@@ -221,8 +221,9 @@ export default class LdapDepartmentSync extends DmPlugin {
    * Only an organization of the tree is followed, told by `oldDn` alone,
    * which the rename has already emptied: an `ou` RDN under the top
    * organization. A user or a group renamed under the tree is left alone.
-   * `newDn` is not asked: an organization taken out of the tree is still
-   * named by what pointed at it, which follows it there.
+   * `newDn` is not asked. The route refuses to take an organization out of
+   * the tree; one taken out another way has no path there, so the entries
+   * attached to it are reported as left behind rather than given none.
    *
    * @param oldDn the organization's DN before the move
    * @param newDn its DN after it
