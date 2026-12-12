@@ -11,6 +11,9 @@
 - `ldap/audit`: the History filters by organization on either end and its
   subtree, by entry across renames, by type and by delta value
   ([details](docs/usage/plugins/ldap/audit.md#history-endpoint), #929).
+- `ldap/groups`: the list takes `limit` and `ids` and answers
+  `X-Result-Truncated`, as the flat lists do
+  ([details](docs/usage/plugins/ldap/groups.md#list-groups), #925).
 
 ### Fixed
 

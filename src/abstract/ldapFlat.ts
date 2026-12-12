@@ -17,7 +17,6 @@ import type {
   AttributeValue,
   LdapList,
   ModifyRequest,
-  SearchOptions,
   SearchResult,
 } from '../lib/ldapActions.js';
 import { assertModifyRequest } from '../lib/ldapActions.js';
@@ -62,6 +61,7 @@ import {
   UnprocessableEntityError,
 } from '../lib/errors.js';
 import { extractLdapCode } from '../lib/ldapCodes.js';
+import { listLimited, listedIds } from '../lib/limitedList.js';
 import type { FlatHookBus } from '../lib/hookBus.js';
 import { loadSchemaFile } from '../lib/schemaFile.js';
 import {
@@ -81,48 +81,6 @@ import {
 } from '../lib/renameCascade.js';
 
 import DmPlugin, { defineRoute } from './plugin.js';
-
-/** RFC 4511 `maxInt`: the most a search request's size limit can say. */
-const LDAP_MAX_INT = 2147483647;
-
-/**
- * Entries keyed by their main attribute, up to `limit` distinct identifiers.
- *
- * Counted after the entries without that attribute are dropped, not as the
- * directory counts them: a subtree search returns the branch's own entry
- * too, and it names nothing a client could ask for. When the search named
- * the attribute, ldapts gives such an entry an empty array rather than
- * nothing, so emptiness is read from the first value.
- *
- * @param mainAttribute attribute holding the identifier
- * @param limit how many identifiers to keep, all when absent
- * @returns the map being filled, and `add`, false once an entry past `limit`
- *          was met and left out
- */
-function entryCollector(
-  mainAttribute: string,
-  limit?: number
-): { entries: LdapList; add(batch: AttributesList[]): boolean } {
-  const entries: LdapList = {};
-  const seen = new Set<string>();
-  return {
-    entries,
-    add(batch: AttributesList[]): boolean {
-      for (const e of batch) {
-        const value = e[mainAttribute];
-        const first = Array.isArray(value) ? value[0] : value;
-        if (first === undefined || first === null || first === '') continue;
-        const id = String(first);
-        if (!seen.has(id)) {
-          if (limit !== undefined && seen.size >= limit) return false;
-          seen.add(id);
-        }
-        entries[id] = e;
-      }
-      return true;
-    },
-  };
-}
 
 /** What {@link LdapFlat.listEntries} is asked for. */
 export interface ListEntriesOptions {
@@ -345,9 +303,6 @@ export interface LdapFlatConfig {
  *     dn: uid=bob,ou=users,dc=example,dc=com
  *     referencesUpdated: 3
  */
-/** The most identifiers `GET /{pluralName}?ids=` reads in one request */
-const MAX_LISTED_IDS = 200;
-
 export const FlatListQuery = Type.Object({
   ids: Type.Optional(Type.String()),
   match: Type.Optional(Type.String()),
@@ -511,28 +466,6 @@ export default abstract class LdapFlat extends DmPlugin {
     for (const [id, entry] of Object.entries(list))
       out[id] = this.project(entry, hidden);
     return out;
-  }
-
-  /**
-   * The identifiers `ids` names, once each, empty ones dropped.
-   *
-   * @param ids the comma-separated query value
-   * @throws BadRequestError when more than {@link MAX_LISTED_IDS} are named
-   */
-  private listedIds(ids: string): string[] {
-    const unique = [
-      ...new Set(
-        ids
-          .split(',')
-          .map(id => id.trim())
-          .filter(Boolean)
-      ),
-    ];
-    if (unique.length > MAX_LISTED_IDS)
-      throw new BadRequestError(
-        `ids names ${unique.length} identifiers, at most ${MAX_LISTED_IDS} are read at once`
-      );
-    return unique;
   }
 
   /**
@@ -848,7 +781,7 @@ export default abstract class LdapFlat extends DmPlugin {
         const args: { filter?: string; attributes?: string[] } = {};
         const filters: string[] = [];
         if (query.ids !== undefined) {
-          const ids = this.listedIds(query.ids);
+          const ids = listedIds(query.ids);
           // Nothing named, nothing read: not the whole branch
           if (ids.length === 0) {
             res.json({});
@@ -1872,61 +1805,14 @@ export default abstract class LdapFlat extends DmPlugin {
     req,
     limit,
   }: ListEntriesOptions): Promise<{ entries: LdapList; truncated: boolean }> {
-    const walk: SearchOptions = {
-      // `limit + 2`: the branch's own entry, `limit` entries and the one
-      // that says there are more, so that a first page can settle it.
-      paged:
-        limit === undefined ? true : { pageSize: Math.min(limit + 2, 100) },
-      filter: filter || '(objectClass=*)',
-    };
-    if (attributes && attributes.length > 0) {
-      // Entries are keyed, and counted, by the main attribute: a list that
-      // leaves it out would drop every entry.
-      const main = this.mainAttribute.toLowerCase();
-      walk.attributes = attributes.some(a => a.toLowerCase() === main)
-        ? attributes
-        : [...attributes, this.mainAttribute];
-    }
-    // One collector for both searches: an `ldapsearchfilter` hook may have
-    // let through, before the walk was refused, entries the bounded search
-    // spends its `sizeLimit` on without returning.
-    const list = entryCollector(this.mainAttribute, limit);
-    try {
-      const pages = (await this.ldap.search(
-        walk,
-        this.base,
-        req
-      )) as AsyncGenerator<SearchResult>;
-      // A paged search fails from the walk, not from the call above. Leaving
-      // the loop early returns the generator, which releases the connection.
-      for await (const page of pages) {
-        if (!list.add(page.searchEntries))
-          return { entries: list.entries, truncated: true };
-      }
-      return { entries: list.entries, truncated: false };
-    } catch (err) {
-      if (limit === undefined || extractLdapCode(err) !== 4) throw err;
-    }
-    try {
-      const bounded = (await this.ldap.search(
-        {
-          ...walk,
-          paged: false,
-          // One over: room for the branch's own entry, which is dropped.
-          sizeLimit: Math.min(limit + 1, LDAP_MAX_INT),
-        },
-        this.base,
-        req
-      )) as SearchResult;
-      list.add(bounded.searchEntries);
-    } catch (err) {
-      // Reached only if the bound was lost on the way — an `ldapsearchopts`
-      // hook rewriting the options. ldapts then raises the refusal and drops
-      // the entries sent before it, so all that is left to answer is that
-      // some exist.
-      if (extractLdapCode(err) !== 4) throw err;
-    }
-    return { entries: list.entries, truncated: true };
+    return listLimited(this.ldap, {
+      base: this.base,
+      mainAttribute: this.mainAttribute,
+      filter,
+      attributes,
+      req,
+      limit,
+    });
   }
 
   async searchEntriesByName(

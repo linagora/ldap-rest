@@ -1468,8 +1468,17 @@
     "/api/v1/ldap/groups": {
       "get": {
         "summary": "List groups",
-        "description": "Returns every group under the configured group base. The optional\n`match` query is matched against the attributes named by\n`attribute`, as a substring — the same semantics as the flat entity\nlists. Without `attribute` it is either a raw LDAP filter (when it\ncontains `=`) or an exact value of the RDN attribute.\n",
+        "description": "Returns every group under the configured group base. The optional\n`match` query is matched against the attributes named by\n`attribute`, as a substring — the same semantics as the flat entity\nlists. Without `attribute` it is either a raw LDAP filter (when it\ncontains `=`) or an exact value of the RDN attribute.\n\n`ids` and `limit` work as on the flat lists: `ids` reads several\ngroups by RDN value, and with `limit` at most that many come back,\n`X-Result-Truncated: true` saying others were left out. Without\n`limit`, a directory whose size limit is below the number of\nmatches makes it a `422`.\n",
         "parameters": [
+          {
+            "in": "query",
+            "name": "ids",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Comma-separated RDN values (`cn`) to read, each matched exactly,\nat most 200, combined with `match` when both are given. Empty\nnames nothing: the answer is `{}`.\n",
+            "example": "admins,editors"
+          },
           {
             "in": "query",
             "name": "match",
@@ -1496,11 +1505,32 @@
             },
             "description": "Comma-separated list of attributes to return.",
             "example": "cn,description,member"
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "description": "Return at most this many groups, counted among those the caller\nmay read. When more match, the response carries\n`X-Result-Truncated: true`, as it does when the directory\nrefused to list every match.\n",
+            "example": 6
           }
         ],
         "responses": {
           "200": {
             "description": "Group list.",
+            "headers": {
+              "X-Result-Truncated": {
+                "description": "`true` when `limit` was given and the answer may not hold\nevery match. Absent otherwise.\n",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "true"
+                  ]
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -1529,7 +1559,7 @@
             }
           },
           "400": {
-            "description": "Invalid `match` query.",
+            "description": "Invalid `match` query, `limit` is not a positive integer, or\n`ids` names more than 200 groups.\n",
             "content": {
               "application/json": {
                 "schema": {
@@ -1543,6 +1573,16 @@
           },
           "404": {
             "description": "Not found"
+          },
+          "422": {
+            "description": "No `limit` was given and more groups match than the directory\nwill list in one answer (LDAP `sizeLimitExceeded`).\n",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "500": {
             "description": "Internal server error"

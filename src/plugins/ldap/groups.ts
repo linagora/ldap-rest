@@ -31,6 +31,7 @@ import {
   WriteResponse,
 } from '../../lib/expressFormatedResponses.js';
 import { extractLdapCode } from '../../lib/ldapCodes.js';
+import { listLimited, listedIds } from '../../lib/limitedList.js';
 import {
   renameWithReferences,
   sendRenameOutcome,
@@ -67,6 +68,7 @@ import {
   HttpError,
   isAuthzRefusal,
   NotFoundError,
+  UnprocessableEntityError,
 } from '../../lib/errors.js';
 import type { Schema } from '../../config/schema.js';
 import {
@@ -177,9 +179,13 @@ export type postModify = ModifyRequest;
  *     value: value
  */
 export const GroupsQuery = Type.Object({
+  ids: Type.Optional(Type.String()),
   match: Type.Optional(Type.String()),
   attribute: Type.Optional(Type.String()),
   attributes: Type.Optional(Type.String()),
+  limit: Type.Optional(
+    Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER })
+  ),
 });
 
 export const GroupParams = Type.Object({ cn: Type.String({ minLength: 1 }) });
@@ -314,7 +320,21 @@ export default class LdapGroups extends DmPlugin {
      *   `attribute`, as a substring — the same semantics as the flat entity
      *   lists. Without `attribute` it is either a raw LDAP filter (when it
      *   contains `=`) or an exact value of the RDN attribute.
+     *
+     *   `ids` and `limit` work as on the flat lists: `ids` reads several
+     *   groups by RDN value, and with `limit` at most that many come back,
+     *   `X-Result-Truncated: true` saying others were left out. Without
+     *   `limit`, a directory whose size limit is below the number of
+     *   matches makes it a `422`.
      * parameters:
+     *   - in: query
+     *     name: ids
+     *     schema: { type: string }
+     *     description: |
+     *       Comma-separated RDN values (`cn`) to read, each matched exactly,
+     *       at most 200, combined with `match` when both are given. Empty
+     *       names nothing: the answer is `{}`.
+     *     example: admins,editors
      *   - in: query
      *     name: match
      *     schema: { type: string }
@@ -334,9 +354,24 @@ export default class LdapGroups extends DmPlugin {
      *     schema: { type: string }
      *     description: Comma-separated list of attributes to return.
      *     example: cn,description,member
+     *   - in: query
+     *     name: limit
+     *     schema: { type: integer, minimum: 1 }
+     *     description: |
+     *       Return at most this many groups, counted among those the caller
+     *       may read. When more match, the response carries
+     *       `X-Result-Truncated: true`, as it does when the directory
+     *       refused to list every match.
+     *     example: 6
      * responses:
      *   '200':
      *     description: Group list.
+     *     headers:
+     *       X-Result-Truncated:
+     *         description: |
+     *           `true` when `limit` was given and the answer may not hold
+     *           every match. Absent otherwise.
+     *         schema: { type: string, enum: ['true'] }
      *     content:
      *       application/json:
      *         schema:
@@ -353,7 +388,16 @@ export default class LdapGroups extends DmPlugin {
      *             description: Content editors
      *             member: []
      *   '400':
-     *     description: Invalid `match` query.
+     *     description: |
+     *       Invalid `match` query, `limit` is not a positive integer, or
+     *       `ids` names more than 200 groups.
+     *     content:
+     *       application/json:
+     *         schema: { $ref: '#/components/schemas/Error' }
+     *   '422':
+     *     description: |
+     *       No `limit` was given and more groups match than the directory
+     *       will list in one answer (LDAP `sizeLimitExceeded`).
      *     content:
      *       application/json:
      *         schema: { $ref: '#/components/schemas/Error' }
@@ -390,9 +434,31 @@ export default class LdapGroups extends DmPlugin {
             args.filter = `(${this.cn}=${escapedMatch})`;
           }
         }
+        if (query.ids !== undefined) {
+          const ids = listedIds(query.ids);
+          // Nothing named, nothing read: not the whole branch
+          if (ids.length === 0) return ok(res, {});
+          const clauses = ids.map(id => `(${this.cn}=${escapeLdapFilter(id)})`);
+          const byId =
+            clauses.length === 1 ? clauses[0] : `(|${clauses.join('')})`;
+          args.filter = args.filter ? `(&${byId}${args.filter})` : byId;
+        }
         if (query.attributes) args.attributes = query.attributes.split(',');
-        const list = await this.listGroups({ ...args, req });
-        return ok(res, this.hideNeverReturn(list));
+        const limit = query.limit;
+        let listed: { entries: LdapList; truncated: boolean };
+        try {
+          listed = await this.listGroupsLimited({ ...args, limit, req });
+        } catch (err) {
+          // The directory's refusal to list that many, which the caller can
+          // do something about. With `limit`, the listing answers it itself.
+          if (limit !== undefined || extractLdapCode(err) !== 4) throw err;
+          throw new UnprocessableEntityError(
+            "Too many groups to list at once: the directory's size limit " +
+              'was exceeded. Narrow the search, or pass `limit`.'
+          );
+        }
+        if (listed.truncated) res.set('X-Result-Truncated', 'true');
+        return ok(res, this.hideNeverReturn(listed.entries));
       },
     });
 
@@ -1483,6 +1549,47 @@ export default class LdapGroups extends DmPlugin {
 
     entries = await this.hookBus.chain('_ldapgrouplist', entries);
     return entries;
+  }
+
+  /**
+   * List groups as the flat lists do: at most `limit`, and whether some were
+   * left out. The bound counts what the caller may read, the search's
+   * authorization filter having run first.
+   *
+   * @param options.filter LDAP filter, every group when absent
+   * @param options.attributes attributes to return, `cn` and `member` when
+   *        absent
+   * @param options.req incoming request, forwarded to the authorization hooks
+   * @param options.limit keep at most this many groups, all when absent
+   * @returns the groups, keyed by their RDN value, and whether any were left
+   *          out
+   * @throws the directory's refusal (LDAP code 4) to list them all, when no
+   *         `limit` was given
+   */
+  async listGroupsLimited({
+    filter,
+    attributes,
+    req,
+    limit,
+  }: {
+    filter?: string;
+    attributes?: string[];
+    req?: Request;
+    limit?: number;
+  }): Promise<{ entries: LdapList; truncated: boolean }> {
+    const listed = await listLimited(this.ldap, {
+      base: this.base as string,
+      mainAttribute: this.cn,
+      filter,
+      attributes: attributes || [this.cn, 'member'],
+      req,
+      limit,
+    });
+    let entries: LdapList = {};
+    for (const [cn, entry] of Object.entries(listed.entries))
+      entries[cn] = this.withoutDummyMember(entry);
+    entries = await this.hookBus.chain('_ldapgrouplist', entries);
+    return { entries, truncated: listed.truncated };
   }
 
   /**
