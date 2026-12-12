@@ -277,6 +277,13 @@ export interface Config {
    * in the directory's schema.
    */
   authz_transit_note_attribute?: string;
+  /**
+   * Where any caller who may put an entry in transit searches the
+   * organization they hand it over to, by name and path only
+   * (`GET /authz/transit-targets`). Empty, the default: a sender finds only
+   * the organizations they read. Needs `authz_transit_target_attribute`.
+   */
+  authz_transit_target_base?: string[];
   authz_unresolved_user?: string;
   authz_identity?: string;
   /**
@@ -787,6 +794,14 @@ const configArgs: ConfigTemplate = [
   ['--authz-transit-origin-attribute', 'DM_AUTHZ_TRANSIT_ORIGIN_ATTRIBUTE', ''],
   ['--authz-transit-target-attribute', 'DM_AUTHZ_TRANSIT_TARGET_ATTRIBUTE', ''],
   ['--authz-transit-note-attribute', 'DM_AUTHZ_TRANSIT_NOTE_ATTRIBUTE', ''],
+  [
+    '--authz-transit-target-base',
+    'DM_AUTHZ_TRANSIT_TARGET_BASES',
+    [],
+    'array',
+    '--authz-transit-target-bases',
+    'dns',
+  ],
   ...toConfigEntries(perBranchOptions),
 
   // Auth authzDynamic plugin

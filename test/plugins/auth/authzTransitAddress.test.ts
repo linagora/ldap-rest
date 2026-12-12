@@ -69,7 +69,12 @@ interface Ctx {
  */
 function addressSuite(
   title: string,
-  options: { target?: string; note?: string },
+  options: {
+    target?: string;
+    note?: string;
+    /** `--authz-transit-target-base`, from the top organization */
+    bases?: (top: string) => string[];
+  },
   accounts: string[],
   groups: string[],
   tests: (ctx: Ctx) => void
@@ -101,6 +106,7 @@ function addressSuite(
         DM_AUTHZ_TRANSIT_BRANCH: ctx.transit,
         DM_AUTHZ_TRANSIT_TARGET_ATTRIBUTE: options.target,
         DM_AUTHZ_TRANSIT_NOTE_ATTRIBUTE: options.note,
+        DM_AUTHZ_TRANSIT_TARGET_BASES: options.bases?.(top).join(';'),
         DM_LDAP_FLAT_SCHEMA: './static/schemas/twake/users.json',
       };
       for (const [key, value] of Object.entries(env)) {
@@ -174,6 +180,10 @@ function addressSuite(
         'testAuth',
         new TestAuthPlugin(ctx.server)
       );
+      // Before the authorization plugin: with a target base, its
+      // composition check asks for the plugin serving the search
+      const scope = new AuthzScope(ctx.server);
+      await ctx.server.registerPlugin('authzScope', scope);
       await ctx.server.registerPlugin(
         'authzLinid1',
         new AuthzLinid1(ctx.server)
@@ -187,8 +197,6 @@ function addressSuite(
         'ldapOrganizations',
         new LdapOrganizations(ctx.server)
       );
-      const scope = new AuthzScope(ctx.server);
-      await ctx.server.registerPlugin('authzScope', scope);
       scope.afterLoad();
       ctx.server.setupErrorMiddleware();
       ctx.request = supertest(ctx.server.app);
@@ -552,7 +560,19 @@ addressSuite(
         targetAttribute: TARGET,
         noteAttribute: NOTE,
         noteMaxLength: 500,
+        targetBases: [],
       });
+    });
+
+    it('answers no addressee search without a base', async () => {
+      const res = await ctx.request
+        .get('/api/v1/authz/transit-targets?q=Addr')
+        .set(as(SENDER));
+      expect(res.status).to.equal(404);
+      const scope = await ctx.request
+        .get('/api/v1/authz/scope')
+        .set(as(SENDER));
+      expect(scope.body.transitAddress.targetBases).to.deep.equal([]);
     });
 
     it('refuses to start half configured', () => {
@@ -607,10 +627,215 @@ addressSuite(
       expect(claimed.status, JSON.stringify(claimed.body)).to.equal(200);
     });
 
+    it('refuses a target base without the addressee attributes', () => {
+      const config = ctx.server.config;
+      const keep = config.authz_transit_target_base;
+      try {
+        config.authz_transit_target_base = [ctx.engineering];
+        expect(() => new AuthzLinid1(ctx.server)).to.throw(
+          /--authz-transit-target-base needs/
+        );
+      } finally {
+        config.authz_transit_target_base = keep;
+      }
+    });
+
     it('names no attribute in the scope', async () => {
       const res = await ctx.request.get('/api/v1/authz/scope').set(as(SENDER));
       expect(res.status, JSON.stringify(res.body)).to.equal(200);
       expect(res.body.transitAddress).to.equal(null);
+    });
+  }
+);
+
+const NOBODY = 'addr.nobody';
+
+interface TransitTargets {
+  organizations: { dn: string; name?: string; path?: string }[];
+  truncated: boolean;
+}
+
+addressSuite(
+  'Transit: searching the addressee of a hand-over',
+  { target: TARGET, note: NOTE, bases: top => [top] },
+  [NOBODY],
+  [],
+  ctx => {
+    const search = (caller: string, q: string): supertest.Test =>
+      ctx.request
+        .get(`/api/v1/authz/transit-targets?q=${encodeURIComponent(q)}`)
+        .set(as(caller));
+    const dns = (body: TransitTargets): string[] =>
+      body.organizations.map(org => org.dn.toLowerCase());
+
+    it('finds an organization the sender does not read', async () => {
+      // The administrator of Sales alone does not read Engineering
+      const read = await ctx.request
+        .get(
+          `/api/v1/ldap/organizations/${encodeURIComponent(ctx.engineering)}`
+        )
+        .set(as(SENDER));
+      expect(read.status).to.equal(404);
+
+      const res = await search(SENDER, 'AddrEng');
+      expect(res.status, JSON.stringify(res.body)).to.equal(200);
+      const body = res.body as TransitTargets;
+      expect(body.truncated).to.equal(false);
+      expect(body.organizations).to.deep.equal([
+        {
+          dn: ctx.engineering,
+          name: 'AddrEngineering',
+          path: 'AddrEngineering',
+        },
+      ]);
+    });
+
+    it('answers the DN, the name and the path only', async () => {
+      const res = await search(SENDER, 'Addr');
+      expect(res.status, JSON.stringify(res.body)).to.equal(200);
+      const body = res.body as TransitTargets;
+      expect(body.organizations.length).to.be.greaterThan(0);
+      for (const org of body.organizations)
+        expect(Object.keys(org)).to.satisfy((keys: string[]) =>
+          keys.every(key => ['dn', 'name', 'path'].includes(key))
+        );
+    });
+
+    it('matches the path, and leaves the transit branch out', async () => {
+      const res = await search(SENDER, 'Addr');
+      const found = dns(res.body as TransitTargets);
+      for (const dn of [ctx.sales, ctx.engineering, ctx.backend, ctx.marketing])
+        expect(found).to.include(dn.toLowerCase());
+      expect(found).not.to.include(ctx.transit.toLowerCase());
+    });
+
+    it('takes the query literally', async () => {
+      const res = await search(SENDER, '*');
+      expect(res.status, JSON.stringify(res.body)).to.equal(200);
+      expect((res.body as TransitTargets).organizations).to.deep.equal([]);
+    });
+
+    it('refuses a caller who may put no entry in transit', async () => {
+      const res = await search(NOBODY, 'AddrEng');
+      expect(res.status).to.equal(403);
+    });
+
+    it('refuses an anonymous caller', async () => {
+      const res = await ctx.request.get(
+        '/api/v1/authz/transit-targets?q=AddrEng'
+      );
+      expect(res.status).to.equal(401);
+    });
+
+    it('requires a query', async () => {
+      const res = await ctx.request
+        .get('/api/v1/authz/transit-targets')
+        .set(as(SENDER));
+      expect(res.status).to.equal(400);
+    });
+
+    it('searches under the bases only', async () => {
+      const config = ctx.server.config;
+      const keep = config.authz_transit_target_base;
+      try {
+        config.authz_transit_target_base = [ctx.engineering];
+        const marketing = await search(SENDER, 'AddrMarketing');
+        expect(marketing.status).to.equal(200);
+        expect((marketing.body as TransitTargets).organizations).to.deep.equal(
+          []
+        );
+        const backend = await search(SENDER, 'AddrBackend');
+        expect(dns(backend.body as TransitTargets)).to.deep.equal([
+          ctx.backend.toLowerCase(),
+        ]);
+      } finally {
+        config.authz_transit_target_base = keep;
+      }
+    });
+
+    it('says when more organizations matched than it answers', async () => {
+      const config = ctx.server.config;
+      const keep = config.ldap_organization_max_subnodes;
+      try {
+        config.ldap_organization_max_subnodes = 1;
+        const res = await search(SENDER, 'Addr');
+        const body = res.body as TransitTargets;
+        expect(body.organizations).to.have.length(1);
+        expect(body.truncated).to.equal(true);
+      } finally {
+        config.ldap_organization_max_subnodes = keep;
+      }
+    });
+
+    it('names the bases in the scope', async () => {
+      const res = await ctx.request.get('/api/v1/authz/scope').set(as(SENDER));
+      expect(res.status, JSON.stringify(res.body)).to.equal(200);
+      expect(res.body.transitAddress.targetBases).to.deep.equal([
+        process.env.DM_LDAP_TOP_ORGANIZATION,
+      ]);
+    });
+
+    it('refuses to start with a base and no plugin serving the search', () => {
+      const plugins = ctx.server.loadedPlugins;
+      const authz = plugins.authzLinid1 as AuthzLinid1;
+      expect(() => authz.assertComposition()).to.not.throw();
+      const scope = plugins.authzScope;
+      delete plugins.authzScope;
+      try {
+        expect(() => authz.assertComposition()).to.throw(
+          /needs core\/auth\/authzScope/
+        );
+      } finally {
+        plugins.authzScope = scope;
+      }
+    });
+
+    it('says the answer is partial when the directory refuses to list it all', async () => {
+      const ldap = ctx.server.ldap;
+      const original = ldap.search.bind(ldap);
+      // The directory's own size limit: an unbounded search is refused
+      // with sizeLimitExceeded, a bounded one answers what fits
+      ldap.search = (async (...args: Parameters<typeof ldap.search>) => {
+        const [options] = args;
+        if (
+          options.paged &&
+          String(options.filter ?? '').includes('Addr') &&
+          options.scope === 'sub'
+        )
+          throw Object.assign(new Error('Size Limit Exceeded'), { code: 4 });
+        return original(...args);
+      }) as typeof ldap.search;
+      try {
+        const res = await search(SENDER, 'Addr');
+        expect(res.status, JSON.stringify(res.body)).to.equal(200);
+        const body = res.body as TransitTargets;
+        expect(body.truncated).to.equal(true);
+        expect(body.organizations.length).to.be.greaterThan(0);
+        expect(dns(body)).not.to.include(ctx.transit.toLowerCase());
+      } finally {
+        ldap.search = original;
+      }
+    });
+
+    it('refuses to start with a base outside the organizations', () => {
+      const config = ctx.server.config;
+      const keep = config.authz_transit_target_base;
+      try {
+        config.authz_transit_target_base = [ctx.userBranch];
+        expect(() => new AuthzLinid1(ctx.server)).to.throw(
+          /must be an organization under/
+        );
+        config.authz_transit_target_base = [ctx.transit];
+        expect(() => new AuthzLinid1(ctx.server)).to.throw(
+          /outside the transit branch/
+        );
+        config.authz_transit_target_base = ['not a dn'];
+        expect(() => new AuthzLinid1(ctx.server)).to.throw(
+          /must be an organization under/
+        );
+      } finally {
+        config.authz_transit_target_base = keep;
+      }
     });
   }
 );

@@ -267,6 +267,7 @@ interface Config {
     authz_transit_note_attribute?: string;
     authz_transit_origin_attribute?: string;
     authz_transit_target_attribute?: string;
+    authz_transit_target_base?: string[];
     // (undocumented)
     authz_unresolved_user?: string;
     // (undocumented)
