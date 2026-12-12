@@ -1,38 +1,32 @@
 # Changelog
 
-## Unreleased
+## v2.11.0 (2026-12-12)
 
 ### Added
 
-- `authzLinid1`, `authzPerBranch`, `authzScope`: find the organization a
-  hand-over is addressed to, off by default
+- `authzScope`: find the organization a hand-over is addressed to
   ([details](docs/usage/plugins/auth/authz-linid1.md#finding-the-addressee),
   #906).
-- `ldap/passwordPolicy`: `password-status` gives `assignedPolicy` (#913); the
-  listings give each account's organization link (#911).
-- `twake/lifecycleSchedule`: `upcoming` gives each account's organization link
-  (#909).
-- Flat entities: an account can be created in a given state, also by bulk
-  import
+- Accounts can be created in a given state
   ([details](docs/usage/plugins/ldap/account-lifecycle.md#creating-an-account-in-a-given-state),
   #916).
-- Flat entities: `?ids=a,b,c` reads several entries in one request
+- Flat lists: `?ids=` reads several entries at once
   ([details](docs/usage/plugins/ldap/flat-generic.md#reading-several-entries-by-identifier),
   #917).
+- `passwordPolicy`, `lifecycleSchedule`: listings give each account's
+  organization (#909, #911); `password-status` gives `assignedPolicy` (#913).
 
 ### Changed
 
-- `ldap/passwordPolicy`: the listings are paged and return at most `limit`
-  accounts (100 by default) ([upgrade note](docs/usage/upgrading.md#from-2100),
-  #912).
+- `passwordPolicy`: listings are bounded by `limit`
+  ([upgrade note](docs/usage/upgrading.md#from-2100), #912).
 
 ### Fixed
 
-- `authzLinid1`: `scope` reports helpdesk on a sub-organization of one the
-  caller is helpdesk of (#905).
-- `ldap/passwordPolicy`: `locked-accounts` lists only current lockouts (#910).
-- `twake/lifecycleSchedule`: `upcoming` lists a disable date only for an
-  enabled account (#909).
+- `authzLinid1`: `scope` reports an inherited helpdesk role (#905).
+- `passwordPolicy`: `locked-accounts` lists current lockouts only (#910).
+- `lifecycleSchedule`: `upcoming` skips disables of non-enabled accounts
+  (#909).
 
 ## v2.10.0 (2026-12-12)
 
