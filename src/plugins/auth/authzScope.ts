@@ -46,6 +46,7 @@ import {
   keptTransitAddress,
 } from '../../lib/authz/transit.js';
 import { roleAttribute, type Schema } from '../../config/schema.js';
+import { hasOrganizationClass } from '../ldap/ldap.options.js';
 
 /** A group whose members the caller may manage through a delegation. */
 interface DelegatedGroup {
@@ -442,7 +443,9 @@ export default class AuthzScope extends DmPlugin {
      *
      *   - `base`: every organization of that subtree naming a role holder
      *     (the top organization when nothing is given), and the groups
-     *     delegating to one of its organizations;
+     *     delegating to one of its organizations or to one above it. A
+     *     subtree the caller does not read, or that does not exist, answers
+     *     nothing: `base` filters, it does not tell which DNs exist;
      *   - `entry`: the organizations from the one an entry belongs to (the
      *     entry itself for an organization, the one its organization link
      *     names otherwise) up to the top, as far as the caller reads them.
@@ -522,8 +525,8 @@ export default class AuthzScope extends DmPlugin {
      *         schema: { $ref: '#/components/schemas/Error' }
      *   '404':
      *     description: |
-     *       No authorization plugin names role holders, or the base or the
-     *       entry is not found.
+     *       No authorization plugin names role holders, or the entry is not
+     *       found or not read by the caller.
      *     content:
      *       application/json:
      *         schema: { $ref: '#/components/schemas/Error' }
@@ -897,7 +900,11 @@ export default class AuthzScope extends DmPlugin {
     };
   }
 
-  /** The classes an organization carries, as the authorization plugin reads them. */
+  /**
+   * The classes an organization carries, `top` aside: the plugin's
+   * `--ldap-organization-class`, as `hasOrganizationClass` reads it, and
+   * `organizationalUnit` when none is configured.
+   */
   private static organizationClasses(authz: AuthzLike): string[] {
     const classes = (authz.config.ldap_organization_class ?? [])
       .map(name => String(name))
@@ -939,7 +946,8 @@ export default class AuthzScope extends DmPlugin {
    *
    * @param req the request
    * @param query `base`, `entry` or `account`, and `limit`
-   * @throws BadRequestError when more than one mode is given
+   * @throws BadRequestError when more than one mode is given, or for a
+   *   malformed `base` or `entry`
    * @throws NotFoundError when no authorization plugin names role holders
    * @throws ForbiddenError when the caller holds no branch
    */
@@ -1049,8 +1057,14 @@ export default class AuthzScope extends DmPlugin {
     // a delegated one
     const relevant =
       account === undefined
-        ? (delegations: string[]): boolean =>
-            delegations.some(delegation => AuthzScope.within(delegation, base))
+        ? // Delegating within the subtree, or above it: a delegation on an
+          // enclosing organization covers the members of the subtree too
+          (delegations: string[]): boolean =>
+            delegations.some(
+              delegation =>
+                AuthzScope.within(delegation, base) ||
+                AuthzScope.within(base, delegation)
+            )
         : (delegations: string[]): boolean =>
             named.some(dn =>
               delegations.some(delegation => AuthzScope.within(dn, delegation))
@@ -1152,18 +1166,24 @@ export default class AuthzScope extends DmPlugin {
       ...attributes,
     ]);
     if (!own) throw new NotFoundError(`${dn} not found`);
-    const wanted = classes.map(name => name.toLowerCase());
     const isOrganization =
       AuthzScope.within(dn, tree) &&
-      AuthzScope.values(own.objectClass).some(name =>
-        wanted.includes(name.toLowerCase())
-      );
+      hasOrganizationClass(own.objectClass, {
+        ldap_organization_class: classes,
+      });
     const start = isOrganization
       ? String(own.dn)
       : linkAttr
         ? organizationLink(own[linkAttr])
         : undefined;
-    if (!start) return { dns: [], organizations: [], enclosing: false };
+    const none = { dns: [], organizations: [], enclosing: false };
+    if (!start) return none;
+    // A malformed link names no organization: the entry belongs to none
+    try {
+      normalizeDn(start);
+    } catch {
+      return none;
+    }
 
     const dns: string[] = [];
     for (let current = start; ;) {
@@ -1254,13 +1274,7 @@ export default class AuthzScope extends DmPlugin {
       this.server.loadedPlugins['ldapGroups'] as { base?: string } | undefined
     )?.base;
     if (!attr || !base) return { groups: [], truncated: false };
-    let walked: { entries: AttributesList[]; partial: boolean };
-    try {
-      walked = await this.walkDelegations(base, `(${attr}=*)`, [attr], req);
-    } catch (err) {
-      if (err instanceof NotFoundError) return { groups: [], truncated: false };
-      throw err;
-    }
+    const walked = await this.walkDelegations(base, `(${attr}=*)`, [attr], req);
     const groups = walked.entries
       .map(entry => ({
         dn: String(entry.dn),
@@ -1280,7 +1294,8 @@ export default class AuthzScope extends DmPlugin {
    * page at a time. A directory whose size limit ends the walk leaves what
    * was read, said to be partial.
    *
-   * @throws NotFoundError when the base does not exist
+   * @returns nothing for a base that does not exist: hidden and missing
+   *   read alike, so the answer tells no one which DNs exist
    * @throws BadRequestError when it is not a DN
    */
   private async walkDelegations(
@@ -1307,7 +1322,7 @@ export default class AuthzScope extends DmPlugin {
       return { entries, partial: false };
     } catch (err) {
       const code = extractLdapCode(err);
-      if (code === 32) throw new NotFoundError(`${base} not found`);
+      if (code === 32) return { entries: [], partial: false };
       if (code === 34) throw new BadRequestError(`${base} is not a valid DN`);
       if (code !== 4) throw err;
     }

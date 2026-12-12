@@ -230,10 +230,12 @@ Give at most one of:
 
 | Parameter | Organizations                                                                    | Groups                                                    |
 | --------- | -------------------------------------------------------------------------------- | --------------------------------------------------------- |
-| `base`    | those of the subtree naming a role holder (the top organization when none given) | delegating to an organization of the subtree              |
+| `base`    | those of the subtree naming a role holder (the top organization when none given) | delegating to an organization of the subtree, or above it |
 | `entry`   | from the entry's own (itself, or its organization link) up to the top            | delegating to an organization of that chain               |
 | `account` | those naming the account                                                         | delegating to one of them, or to an organization above it |
 
+- `base` filters: a subtree the caller does not read, or that does not exist,
+  answers empty lists alike, so the answer does not tell which DNs exist.
 - The role lists give the attribute values as stored (DNs). A client reads
   the accounts' names itself, with
   [`ids=`](../ldap/flat-generic.md#reading-several-entries-by-identifier).
@@ -249,8 +251,8 @@ Give at most one of:
   limit ended the read.
 
 The route answers `404` when no loaded authorization plugin names role holders
-(only `authzLinid1` does), when the base is not found, or when the entry is
-not found or not read by the caller; `400` for more than one mode or a
+(only `authzLinid1` does), or when the entry is not found or not read by the
+caller; `400` for more than one mode or a
 malformed DN.
 
 ## Errors

@@ -270,6 +270,25 @@ describe('Authorization delegations endpoint', function () {
       expect(res.body.groups).to.deep.equal([]);
     });
 
+    it('should answer a missing subtree as one the caller does not read', async () => {
+      const res = await delegations(ADMIN_A, { base: `ou=Missing,${top}` });
+      expect(res.status, JSON.stringify(res.body)).to.equal(200);
+      expect(res.body.organizations).to.deep.equal([]);
+      expect(res.body.groups).to.deep.equal([]);
+    });
+
+    it('should list the groups delegating above the subtree', async () => {
+      // GROUP_A delegates orgA, which encloses subA
+      const res = await delegations(ADMIN_A, { base: subA });
+      expect(res.status, JSON.stringify(res.body)).to.equal(200);
+      expect(dns(res.body.organizations as Organization[])).to.deep.equal([
+        subA,
+      ]);
+      expect(groupDns(res.body.groups as { dn: string }[])).to.deep.equal([
+        `cn=${GROUP_A},${groupBranch}`,
+      ]);
+    });
+
     it('should list only the groups delegating within the subtree', async () => {
       const res = await delegations(ROOT, { base: orgB });
       expect(res.status, JSON.stringify(res.body)).to.equal(200);
