@@ -97,7 +97,14 @@ export const AccountServicesRegistry =
 const messageOf = (err: unknown): string =>
   err instanceof Error ? err.message : String(err);
 
-/** The caller's refusals, answered as such rather than as a service's state */
+/**
+ * The caller's refusals, answered as such rather than as a service's state:
+ * those of the directory write a provider makes with the caller's request
+ * (a value refused, a write refused, the entry gone). Providers report what
+ * a service answered as plain errors; a 404 is still only passed on once
+ * the account is found gone, so that a service not knowing the user never
+ * reads as "no such account".
+ */
 const CALLER_ERRORS = [400, 401, 403, 404];
 
 export default class AccountServices
@@ -187,8 +194,14 @@ export default class AccountServices
       responses: { 200: AccountServicesList },
       handler: async ({ req, res, params }) => {
         const account = await this.findAccount(params.id, req);
-        const concerned = this.loaded.filter(p => p.concerns(account));
-        res.json(await Promise.all(concerned.map(p => this.check(p, account))));
+        const statuses = await Promise.all(
+          this.loaded.map(async p => {
+            const concerned = this.concerns(p, account);
+            if (concerned === false) return undefined;
+            return concerned === true ? this.check(p, account) : concerned;
+          })
+        );
+        res.json(statuses.filter(s => s !== undefined));
       },
     });
 
@@ -197,8 +210,10 @@ export default class AccountServices
      * summary: Set up one of an account's Twake services again
      * description: |
      *   Does again what the account's creation does for this service, then
-     *   answers its new state, as the list does. A service that fails reads
-     *   `error` with its message. The caller needs to write the account.
+     *   answers its new state, as the list does. For `workplace`, it makes
+     *   sure of the instance: one already `ready` is left as it is, not
+     *   provisioned again. A service that fails reads `error` with its
+     *   message. The caller needs to write the account.
      * tags:
      *   - Twake
      * responses:
@@ -226,8 +241,13 @@ export default class AccountServices
         const provider = this.providers.get(params.service);
         if (!provider)
           throw new NotFoundError(`No ${params.service} integration loaded`);
-        if (!provider.concerns(account))
+        const concerned = this.concerns(provider, account);
+        if (concerned === false)
           throw new BadRequestError(`${params.id} gets no ${params.service}`);
+        if (concerned !== true) {
+          res.json(concerned);
+          return;
+        }
         // A write that changes nothing: a caller who may read the account
         // but not write it is refused before any service hears of it
         await this.server.ldap.authorize('ldapmodifyrequest', [
@@ -241,7 +261,8 @@ export default class AccountServices
         } catch (err) {
           if (
             err instanceof HttpError &&
-            CALLER_ERRORS.includes(err.statusCode)
+            CALLER_ERRORS.includes(err.statusCode) &&
+            (err.statusCode !== 404 || !(await this.read(account.dn)))
           )
             throw err;
           this.logger.error({
@@ -258,11 +279,46 @@ export default class AccountServices
           });
           return;
         }
-        // The setup wrote the entry: the check reads it as it is now
-        const after = (await this.read(account.dn)) ?? account;
-        res.json(await this.check(provider, after));
+        // The setup wrote the entry: the check reads it as it is now, and
+        // the entry before the setup would answer a state that may be gone
+        const after = await this.read(account.dn);
+        res.json(
+          after
+            ? await this.check(provider, after)
+            : {
+                service: provider.service,
+                state: 'error',
+                message: `${account.dn} could not be read after the setup`,
+              }
+        );
       },
     });
+  }
+
+  /**
+   * Whether the provider concerns the account, or an `error` status when it
+   * cannot tell, so that one provider never fails the whole list
+   */
+  private concerns(
+    provider: AccountServiceProvider,
+    account: ServiceAccount
+  ): boolean | AccountServiceStatusType {
+    try {
+      return provider.concerns(account);
+    } catch (err) {
+      this.logger.warn({
+        plugin: this.name,
+        event: 'concerns',
+        service: provider.service,
+        dn: account.dn,
+        error: messageOf(err),
+      });
+      return {
+        service: provider.service,
+        state: 'error',
+        message: messageOf(err),
+      };
+    }
   }
 
   /**

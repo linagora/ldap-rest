@@ -6269,7 +6269,7 @@
     "/api/v1/users/{id}/services/{service}/setup": {
       "post": {
         "summary": "Set up one of an account's Twake services again",
-        "description": "Does again what the account's creation does for this service, then\nanswers its new state, as the list does. A service that fails reads\n`error` with its message. The caller needs to write the account.\n",
+        "description": "Does again what the account's creation does for this service, then\nanswers its new state, as the list does. For `workplace`, it makes\nsure of the instance: one already `ready` is left as it is, not\nprovisioned again. A service that fails reads `error` with its\nmessage. The caller needs to write the account.\n",
         "parameters": [
           {
             "name": "id",

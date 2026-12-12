@@ -5,12 +5,14 @@ import supertest from 'supertest';
 import DmPlugin, { type Role } from '../../../src/abstract/plugin';
 import { DM } from '../../../src/bin';
 import type { Hooks } from '../../../src/hooks';
-import { AuthzRefusedError } from '../../../src/lib/errors';
+import { AuthzRefusedError, NotFoundError } from '../../../src/lib/errors';
 import type { SearchResult } from '../../../src/lib/ldapActions';
 import ConfigApi from '../../../src/plugins/configApi';
 import LdapGroups from '../../../src/plugins/ldap/groups';
 import OnLdapChange from '../../../src/plugins/ldap/onChange';
-import AccountServices from '../../../src/plugins/twake/accountServices';
+import AccountServices, {
+  type AccountServiceProvider,
+} from '../../../src/plugins/twake/accountServices';
 import Calendar from '../../../src/plugins/twake/calendar';
 import TwakeInstances from '../../../src/plugins/twake/instances';
 import James from '../../../src/plugins/twake/james';
@@ -90,6 +92,101 @@ describe('Account services', function () {
           .expect(404);
       } finally {
         await dm.ldap.delete(dnOf('svc-nobody')).catch(() => undefined);
+      }
+    });
+  });
+
+  describe('with providers that fail', () => {
+    let dm: DM;
+    const mail: AccountServiceProvider = {
+      service: 'mail',
+      concerns: () => true,
+      check: () => Promise.resolve({ state: 'ready' }),
+      setup: () => Promise.resolve(),
+    };
+    const calendar: AccountServiceProvider = {
+      service: 'calendar',
+      concerns: () => {
+        throw new Error('calendar cannot tell');
+      },
+      check: () => Promise.resolve({ state: 'ready' }),
+      setup: () => Promise.resolve(),
+    };
+
+    before(async () => {
+      dm = new DM();
+      await dm.ready;
+      const services = new AccountServices(dm);
+      await dm.registerPlugin('core/twake/accountServices', services);
+      services.register(mail);
+      services.register(calendar);
+    });
+
+    beforeEach(() => dm.ldap.add(dnOf('svc-fail'), account('svc-fail')));
+    afterEach(() => dm.ldap.delete(dnOf('svc-fail')).catch(() => undefined));
+
+    it('reads a provider that cannot tell whether it concerns the account as an error', async () => {
+      const res = await supertest(dm.app)
+        .get('/api/v1/users/svc-fail/services')
+        .expect(200);
+      expect(res.body).to.deep.equal([
+        { service: 'mail', state: 'ready' },
+        {
+          service: 'calendar',
+          state: 'error',
+          message: 'calendar cannot tell',
+        },
+      ]);
+      const setup = await supertest(dm.app)
+        .post('/api/v1/users/svc-fail/services/calendar/setup')
+        .expect(200);
+      expect(setup.body).to.deep.equal({
+        service: 'calendar',
+        state: 'error',
+        message: 'calendar cannot tell',
+      });
+    });
+
+    it('reads an entry gone after the setup as an error, not as it was', async () => {
+      mail.setup = async ({ dn }): Promise<void> => {
+        await dm.ldap.delete(dn);
+      };
+      try {
+        const res = await supertest(dm.app)
+          .post('/api/v1/users/svc-fail/services/mail/setup')
+          .expect(200);
+        expect(res.body).to.deep.equal({
+          service: 'mail',
+          state: 'error',
+          message: `${dnOf('svc-fail')} could not be read after the setup`,
+        });
+      } finally {
+        mail.setup = (): Promise<void> => Promise.resolve();
+      }
+    });
+
+    it('answers a service that does not know the user as an error, not as a 404', async () => {
+      mail.setup = (): Promise<void> =>
+        Promise.reject(new NotFoundError('No such user in James'));
+      try {
+        const res = await supertest(dm.app)
+          .post('/api/v1/users/svc-fail/services/mail/setup')
+          .expect(200);
+        expect(res.body).to.deep.equal({
+          service: 'mail',
+          state: 'error',
+          message: 'No such user in James',
+        });
+        // The account itself gone: the 404 is the caller's
+        mail.setup = async ({ dn }): Promise<void> => {
+          await dm.ldap.delete(dn);
+          throw new NotFoundError(`No entry at ${dn}`);
+        };
+        await supertest(dm.app)
+          .post('/api/v1/users/svc-fail/services/mail/setup')
+          .expect(404);
+      } finally {
+        mail.setup = (): Promise<void> => Promise.resolve();
       }
     });
   });
