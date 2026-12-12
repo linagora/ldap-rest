@@ -1344,8 +1344,11 @@ export default class AuthzLinid1 extends AuthzBase {
     // parent would otherwise demote them there. Give every branch the floor
     // of the branches that enclose it: an enclosing write/delete grant flows
     // down, so the caller keeps on the narrower branch at least what they
-    // hold above it, and its role rises to match. Enclosing read-only grants
-    // add nothing, so a reader of a parent stays a reader of the child.
+    // hold above it. Its role is the strongest of the roles held on it and on
+    // every enclosing branch, even when no permission flag changes: a
+    // helpdesk of the parent named reader of a child keeps its helpdesk write
+    // there (authorizeModifyWrite), so the child reports `helpdesk` (#905).
+    // A reader of a parent stays a reader of the child.
     for (const [dn, permissions] of branches) {
       // Only a reader or helpdesk branch can be widened: an administrator
       // branch already holds every right, so nothing above raises it.
@@ -1353,11 +1356,6 @@ export default class AuthzLinid1 extends AuthzBase {
       if (role !== 'reader' && role !== 'helpdesk') continue;
       for (const [enclosing, enclosingPermissions] of branches) {
         if (enclosing === dn || !this.within(dn, enclosing)) continue;
-        const widened =
-          (enclosingPermissions.read && !permissions.read) ||
-          (enclosingPermissions.write && !permissions.write) ||
-          (enclosingPermissions.delete && !permissions.delete);
-        if (!widened) continue;
         permissions.read ||= enclosingPermissions.read;
         permissions.write ||= enclosingPermissions.write;
         permissions.delete ||= enclosingPermissions.delete;
