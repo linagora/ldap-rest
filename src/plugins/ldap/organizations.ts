@@ -635,8 +635,9 @@ export default class LdapOrganizations extends DmPlugin {
      *     description: |
      *       Organization moved, but some entries naming it could not be
      *       updated: `referencesFailed` counts them per attribute (`*` for
-     *       a lookup that failed). The move is not rolled back; re-issue the
-     *       same request to finish the update.
+     *       a lookup that failed, which the server log names). The move is
+     *       not rolled back; re-issuing the same request runs the update
+     *       again, lookups included.
      *     content:
      *       application/json:
      *         schema:

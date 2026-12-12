@@ -192,7 +192,9 @@ export default class LdapDepartmentSync extends DmPlugin {
 
   /**
    * Rename an organization and follow it, rather than leaving it to the
-   * `ldaprenamedone` hook, which runs once the rename has answered.
+   * `ldaprenamedone` hook, which runs once the rename has answered. The
+   * caller has checked that `oldDn` is an organization of the tree: unlike
+   * the hook, this does not ask.
    *
    * @param oldDn the organization's DN
    * @param newDn its DN after the move
@@ -220,7 +222,8 @@ export default class LdapDepartmentSync extends DmPlugin {
   /**
    * Bring what names a moved organization, or an entry below it, to its new
    * DN: the tree's paths, the links and paths of the entries attached to it,
-   * then every other pointer. Run again, it finishes what is left.
+   * then every other pointer. Run again, it finishes what is left. `oldDn`
+   * must have been an organization of the tree: this does not check it.
    *
    * @param oldDn the organization's DN before the move
    * @param newDn its DN after it

@@ -2694,7 +2694,7 @@
             }
           },
           "207": {
-            "description": "Organization moved, but some entries naming it could not be\nupdated: `referencesFailed` counts them per attribute (`*` for\na lookup that failed). The move is not rolled back; re-issue the\nsame request to finish the update.\n",
+            "description": "Organization moved, but some entries naming it could not be\nupdated: `referencesFailed` counts them per attribute (`*` for\na lookup that failed, which the server log names). The move is\nnot rolled back; re-issuing the same request runs the update\nagain, lookups included.\n",
             "content": {
               "application/json": {
                 "schema": {
