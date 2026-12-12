@@ -15,16 +15,14 @@ import { ConflictError, NotFoundError } from './errors.js';
 import { multiStatus } from './expressFormatedResponses.js';
 import { normalizeDn } from './utils.js';
 
-/**
- * A reference to the renamed entry, as the rewriter finds it: handed back to
- * it untouched, so opaque here
- */
+/** A reference to the renamed entry, as the rewriter finds it */
 export type Reference = unknown;
 
 /**
  * What a rename needs from the plugin that knows what references what
  * (`ldapEnterpriseRules`), declared by its shape: a server without it still
- * renames, without a cascade. The references are opaque here.
+ * renames, without a cascade. The references it finds are handed back to it
+ * untouched: opaque here.
  */
 export interface ReferenceRewriter extends DmPlugin {
   /** Every reference the directory holds to an entry, before it is renamed */

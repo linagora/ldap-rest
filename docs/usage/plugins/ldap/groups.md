@@ -251,11 +251,8 @@ and every pointer a loaded schema declares towards the groups branch (with
 `ldapEnterpriseRules` loaded). The rewrite is finished when the call returns,
 as for the [rename of a flat entity](flat-generic.md#rename-entry).
 
-When a reference cannot be rewritten, the answer is `207` with
-`"success": false` and `referencesFailed` (`[{ "attribute", "count" }]`); the
-rename is not rolled back. Sending the same request again finishes the
-rewrite: a group already carrying the new name only has its references
-rewritten.
+A reference left unwritten gives a `207`, and the same request finishes the
+rewrite ([details](flat-generic.md#rename-entry)).
 
 ### Move Group
 

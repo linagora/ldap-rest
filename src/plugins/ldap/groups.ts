@@ -769,16 +769,15 @@ export default class LdapGroups extends DmPlugin {
         const newDn = /,/.test(newName)
           ? this.routeGroupDn(newName)
           : this.toGroupDn(newName);
-        // A group already renamed where it stands is a retry, finishing the
-        // rewrite: it is the new DN that must be a group then. Said only
-        // once judged.
+        await this.ldap.authorize('ldaprenamerequest', [dn, newDn, req]);
+        // Judged: the entry renamed must be a group. A group already
+        // renamed where it stands is a retry finishing the rewrite, and it is
+        // the new DN that must be a group then.
         const renamed =
           normalizeDn(getParentDn(dn)) === normalizeDn(getParentDn(newDn)) &&
           !(await this.groupExists(dn)) &&
           (await this.groupExists(newDn));
-        await this.judgedGroup(renamed ? newDn : dn, () =>
-          this.ldap.authorize('ldaprenamerequest', [dn, newDn, req])
-        );
+        await this.judgedGroup(renamed ? newDn : dn, () => Promise.resolve());
         const outcome = await renameWithReferences({
           dn,
           newDn,
