@@ -1975,6 +1975,7 @@
     "/api/v1/ldap/groups/{cn}/rename": {
       "post": {
         "summary": "Rename group (change CN)",
+        "description": "Changes the group's CN, and so its DN, and rewrites the references\nother entries hold to the old DN: the groups holding it as a member\nor an owner, and every pointer a loaded schema declares towards the\ngroups branch, as the rename of an account does. The rewrite is\nfinished when the call returns.\n\nRe-issuing the same rename is a repair, not an error: when the group\nalready carries the new CN, the reference rewrite runs alone. That is\nhow a `207` is finished off.\n",
         "parameters": [
           {
             "name": "cn",
@@ -1989,34 +1990,62 @@
         ],
         "responses": {
           "200": {
-            "description": "Group renamed.",
+            "description": "Group renamed and every reference rewritten.",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "required": [
-                    "success"
-                  ],
-                  "properties": {
-                    "success": {
-                      "type": "boolean"
-                    }
-                  }
+                  "$ref": "#/components/schemas/FlatRenameResult"
                 },
                 "example": {
-                  "success": true
+                  "success": true,
+                  "dn": "cn=site-admins,ou=groups,dc=example,dc=com",
+                  "referencesUpdated": 2
+                }
+              }
+            }
+          },
+          "207": {
+            "description": "Group renamed, but at least one reference could not be\nrewritten. The rename is not rolled back; re-issue the same\nrequest to finish the rewrite.\n",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FlatRenameResult"
                 }
               }
             }
           },
           "400": {
-            "description": "Bad request"
+            "description": "Missing or invalid `newId`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "401": {
             "description": "Unauthorized"
           },
           "404": {
-            "description": "Not found"
+            "description": "Group not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The CN is already taken.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "500": {
             "description": "Internal server error"
@@ -2031,18 +2060,19 @@
             "application/json": {
               "schema": {
                 "type": "object",
-                "required": [
-                  "newCn"
-                ],
                 "properties": {
-                  "newCn": {
+                  "newId": {
                     "type": "string",
                     "description": "New CN value (RDN attribute)."
+                  },
+                  "newCn": {
+                    "type": "string",
+                    "description": "Former name of `newId`, still accepted."
                   }
                 }
               },
               "example": {
-                "newCn": "site-admins"
+                "newId": "site-admins"
               }
             }
           }
@@ -11332,6 +11362,11 @@
       "FlatRenameResult": {
         "type": "object",
         "description": "Outcome of a rename: the entry's new DN, and how many references to\nthe old one were rewritten.\n",
+        "required": [
+          "success",
+          "dn",
+          "referencesUpdated"
+        ],
         "properties": {
           "success": {
             "type": "boolean",

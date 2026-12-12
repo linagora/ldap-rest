@@ -24,7 +24,6 @@ import { assertModifyRequest } from '../lib/ldapActions.js';
 import {
   created,
   jsonBody,
-  multiStatus,
   tryMethod,
   WriteResponse,
 } from '../lib/expressFormatedResponses.js';
@@ -37,7 +36,6 @@ import {
   getParentDn,
   isDirectChildOf,
   isDummyMemberDn,
-  normalizeDn,
   assertedRdnValue,
   namesByDn,
   substringSearchFilter,
@@ -76,6 +74,11 @@ import {
   SECRET_ATTRIBUTES,
   maskSecretAttributes,
 } from '../lib/secretAttributes.js';
+import {
+  renameWithReferences,
+  sendRenameOutcome,
+  type ReferenceRewriter,
+} from '../lib/renameCascade.js';
 
 import DmPlugin, { defineRoute } from './plugin.js';
 
@@ -131,33 +134,6 @@ export interface ListEntriesOptions {
   req?: Request;
   /** keep at most this many entries, all when absent */
   limit?: number;
-}
-
-/**
- * What a rename needs from the plugin that knows what references what.
- *
- * Declared here by its shape rather than imported from
- * `plugins/ldap/enterpriseRules`: nothing under `abstract/` depends on a
- * plugin, and a server that does not load the rules must still be able to
- * rename — it just renames without a cascade, which is what
- * {@link DmPlugin.requirePlugin} answers.
- *
- * The references themselves are opaque: they are found on one side and handed
- * back on the other, and this class has no business reading them.
- */
-interface ReferenceRewriter extends DmPlugin {
-  /** Every reference the directory holds to an entry, before it is renamed */
-  findReferences(dn: string): Promise<unknown[]>;
-  /** Point them all at the new DN, collecting what could not be written */
-  rewriteReferences(
-    references: unknown[],
-    oldDn: string,
-    newDn: string,
-    req?: Request
-  ): Promise<{
-    updated: number;
-    failed: { attribute: string; count: number }[];
-  }>;
 }
 
 export interface LdapFlatConfig {
@@ -343,6 +319,7 @@ export interface LdapFlatConfig {
  *   description: |
  *     Outcome of a rename: the entry's new DN, and how many references to
  *     the old one were rewritten.
+ *   required: [success, dn, referencesUpdated]
  *   properties:
  *     success:
  *       type: boolean
@@ -1434,58 +1411,17 @@ export default abstract class LdapFlat extends DmPlugin {
     // Before looking for either entry: whether they are there is not for a
     // caller who may not rename here
     await this.ldap.authorize('ldaprenamerequest', [dn, newDn, req]);
-    const sameName = normalizeDn(dn) === normalizeDn(newDn);
-    const source = await this.entryExists(dn);
-    const target = sameName ? source : await this.entryExists(newDn);
-
-    const rules = this.requirePlugin<ReferenceRewriter>('ldapEnterpriseRules');
-    let references: unknown[] = [];
-
-    if (sameName) {
-      // Re-issuing a rename that already happened. Nothing to rename, and
-      // nothing to rewrite either: the references were rewritten to this very
-      // DN. Answering 200 is what makes a retry safe.
-      if (!source) throw new NotFoundError(`${this.singularName} not found`);
-    } else if (source) {
-      if (target) {
-        throw new ConflictError(
-          `${this.singularName} "${newId}" already exists`
-        );
-      }
-      // Asked while the old DN is still live: afterwards nothing answers for
-      // it, and the entries left pointing at it could only be found by walking
-      // the whole directory.
-      references = (await rules?.findReferences(dn)) || [];
-      // The commit point. Everything above can still refuse; nothing below
-      // can put this back, and a failure here leaves the directory untouched,
-      // so the directory's own status is what the caller gets.
-      await this.renameEntry(dn, newDn, req);
-    } else if (target) {
-      // The old DN is gone and the new one is there: the rename happened and
-      // the rewrite did not finish — a 207, or a crash between the two. Same
-      // request, and it becomes the repair.
-      references = (await rules?.findReferences(dn)) || [];
-    } else {
-      throw new NotFoundError(`${this.singularName} not found`);
-    }
-
-    const report =
-      rules && references.length > 0
-        ? await rules.rewriteReferences(references, dn, newDn, req)
-        : { updated: 0, failed: [] as { attribute: string; count: number }[] };
-
-    const answer = {
-      success: report.failed.length === 0,
-      dn: newDn,
-      referencesUpdated: report.updated,
-    };
-    if (report.failed.length === 0) {
-      res.json(answer);
-      return;
-    }
-    // The rename is a fact; hiding it behind an error would describe a
-    // directory that does not exist.
-    multiStatus(res, { ...answer, referencesFailed: report.failed });
+    const outcome = await renameWithReferences({
+      dn,
+      newDn,
+      label: this.singularName,
+      newName: newId,
+      rules: this.requirePlugin<ReferenceRewriter>('ldapEnterpriseRules'),
+      exists: entry => this.entryExists(entry),
+      rename: () => this.renameEntry(dn, newDn, req),
+      req,
+    });
+    sendRenameOutcome(res, outcome);
   }
 
   /**

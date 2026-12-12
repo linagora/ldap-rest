@@ -1,0 +1,126 @@
+/**
+ * @module lib/renameCascade
+ *
+ * A rename that rewrites the references to the renamed entry: the contract
+ * the flat entities and the groups share. The references are found while the
+ * old DN is still there, the entry is renamed, and every reference is pointed
+ * at the new DN. Re-issuing the same rename once the entry carries its new
+ * name runs the rewrite alone: that is how a partial one is finished.
+ */
+import type { Request, Response } from 'express';
+
+import type DmPlugin from '../abstract/plugin.js';
+
+import { ConflictError, NotFoundError } from './errors.js';
+import { multiStatus } from './expressFormatedResponses.js';
+import { normalizeDn } from './utils.js';
+
+/** A reference to the renamed entry, as the rewriter finds it */
+export type Reference = unknown;
+
+/**
+ * What a rename needs from the plugin that knows what references what
+ * (`ldapEnterpriseRules`), declared by its shape: a server without it still
+ * renames, without a cascade. The references it finds are handed back to it
+ * untouched: opaque here.
+ */
+export interface ReferenceRewriter extends DmPlugin {
+  /** Every reference the directory holds to an entry, before it is renamed */
+  findReferences(dn: string): Promise<Reference[]>;
+  /** Point them all at the new DN, collecting what could not be written */
+  rewriteReferences(
+    references: Reference[],
+    oldDn: string,
+    newDn: string,
+    req?: Request
+  ): Promise<RewriteReport>;
+}
+
+export interface RewriteReport {
+  updated: number;
+  failed: { attribute: string; count: number }[];
+}
+
+/** The answer of a rename: `failed` empty means a 200, otherwise a 207. */
+export interface RenameOutcome {
+  dn: string;
+  updated: number;
+  failed: { attribute: string; count: number }[];
+}
+
+export interface RenameCascade {
+  dn: string;
+  newDn: string;
+  /** What the entry is called in the errors, e.g. `user`, `group` */
+  label: string;
+  /** The new identifier, as the client gave it, for the conflict's message */
+  newName: string;
+  /** The rewriter, `null` when none is loaded */
+  rules: ReferenceRewriter | null;
+  /**
+   * Whether the directory holds a DN, read as the server: a read as the
+   * caller would hide, or refuse, an entry the rename was already judged on
+   */
+  exists(dn: string): Promise<boolean>;
+  /** The rename itself, already authorized */
+  rename(): Promise<unknown>;
+  req?: Request;
+}
+
+/**
+ * Rename an entry and rewrite the references to it.
+ *
+ * @throws NotFoundError when neither the entry nor its new name is there
+ * @throws ConflictError when the new name is already taken
+ */
+export async function renameWithReferences(
+  cascade: RenameCascade
+): Promise<RenameOutcome> {
+  const { dn, newDn, label, rules, req } = cascade;
+  const sameName = normalizeDn(dn) === normalizeDn(newDn);
+  const source = await cascade.exists(dn);
+  const target = sameName ? source : await cascade.exists(newDn);
+  let references: Reference[] = [];
+
+  if (sameName) {
+    // Re-issuing a rename that already happened, onto the very DN the
+    // references were rewritten to: nothing to do, and a 200 makes a retry
+    // safe
+    if (!source) throw new NotFoundError(`${label} not found`);
+  } else if (source) {
+    if (target)
+      throw new ConflictError(`${label} "${cascade.newName}" already exists`);
+    // Asked while the old DN is still live: afterwards nothing answers for
+    // it
+    references = (await rules?.findReferences(dn)) || [];
+    // The commit point: a failure here leaves the directory untouched
+    await cascade.rename();
+  } else if (target) {
+    // The rename happened and the rewrite did not finish: the same request
+    // is the repair
+    references = (await rules?.findReferences(dn)) || [];
+  } else {
+    throw new NotFoundError(`${label} not found`);
+  }
+
+  const report =
+    rules && references.length > 0
+      ? await rules.rewriteReferences(references, dn, newDn, req)
+      : { updated: 0, failed: [] };
+  return { dn: newDn, updated: report.updated, failed: report.failed };
+}
+
+/**
+ * Answer a rename: 200 when every reference was rewritten, 207 naming what
+ * was not. The rename is a fact either way: an error would describe a
+ * directory that does not exist.
+ */
+export function sendRenameOutcome(res: Response, outcome: RenameOutcome): void {
+  const answer = {
+    success: outcome.failed.length === 0,
+    dn: outcome.dn,
+    referencesUpdated: outcome.updated,
+  };
+  if (outcome.failed.length === 0) res.json(answer);
+  else multiStatus(res, { ...answer, referencesFailed: outcome.failed });
+}

@@ -9,6 +9,15 @@
   ([details](docs/usage/plugins/auth/authz-scope.md#who-holds-a-role-on-the-organizations),
   #920).
 
+### Fixed
+
+- Renaming an account or a group where it stands is judged on its
+  organization link, as a modify is: under `authzLinid1` it was refused to
+  every caller (#922).
+- `ldap/groups`: a rename rewrites the groups holding the group, and answers
+  as an account's rename, `newId` taking over from `newCn`
+  ([details](docs/usage/plugins/ldap/groups.md#rename-group), #923).
+
 ### Security
 
 - `authzLinid1`: moving an entry out of an organization, or relinking it,

@@ -4,6 +4,18 @@ What to check before deploying, newest first. Only releases that need a
 decision or a configuration change appear here; see the
 [CHANGELOG](../../CHANGELOG.md) for everything else.
 
+## From 2.11.0
+
+### The group rename answers like an account's
+
+**Who is affected:** a client of `POST /api/v1/ldap/groups/{cn}/rename`.
+
+The answer carries `dn` and `referencesUpdated` beside `success`, and is a
+`207` with `"success": false` when some reference to the group could not be
+rewritten: the group is renamed, and sending the same request again finishes
+the rewrite. The body takes `newId`; `newCn` is still accepted. See
+[groups](plugins/ldap/groups.md#rename-group).
+
 ## From 2.10.0
 
 ### Password-policy listings are bounded and list current locks only
