@@ -319,6 +319,7 @@ export interface LdapFlatConfig {
  *   description: |
  *     Outcome of a rename: the entry's new DN, and how many references to
  *     the old one were rewritten.
+ *   required: [success, dn, referencesUpdated]
  *   properties:
  *     success:
  *       type: boolean

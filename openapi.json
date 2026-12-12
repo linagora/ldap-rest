@@ -11362,6 +11362,11 @@
       "FlatRenameResult": {
         "type": "object",
         "description": "Outcome of a rename: the entry's new DN, and how many references to\nthe old one were rewritten.\n",
+        "required": [
+          "success",
+          "dn",
+          "referencesUpdated"
+        ],
         "properties": {
           "success": {
             "type": "boolean",
