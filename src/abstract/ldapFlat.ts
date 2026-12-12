@@ -368,7 +368,11 @@ export interface LdapFlatConfig {
  *     dn: uid=bob,ou=users,dc=example,dc=com
  *     referencesUpdated: 3
  */
+/** The most identifiers `GET /{pluralName}?ids=` reads in one request */
+const MAX_LISTED_IDS = 200;
+
 export const FlatListQuery = Type.Object({
+  ids: Type.Optional(Type.String()),
   match: Type.Optional(Type.String()),
   attribute: Type.Optional(Type.String()),
   attributes: Type.Optional(Type.String()),
@@ -530,6 +534,28 @@ export default abstract class LdapFlat extends DmPlugin {
     for (const [id, entry] of Object.entries(list))
       out[id] = this.project(entry, hidden);
     return out;
+  }
+
+  /**
+   * The identifiers `ids` names, once each, empty ones dropped.
+   *
+   * @param ids the comma-separated query value
+   * @throws BadRequestError when more than {@link MAX_LISTED_IDS} are named
+   */
+  private listedIds(ids: string): string[] {
+    const unique = [
+      ...new Set(
+        ids
+          .split(',')
+          .map(id => id.trim())
+          .filter(Boolean)
+      ),
+    ];
+    if (unique.length > MAX_LISTED_IDS)
+      throw new BadRequestError(
+        `ids names ${unique.length} identifiers, at most ${MAX_LISTED_IDS} are read at once`
+      );
+    return unique;
   }
 
   /**
@@ -726,6 +752,12 @@ export default abstract class LdapFlat extends DmPlugin {
      *   with `|`. The `attributes`
      *   parameter limits which LDAP attributes are returned.
      *
+     *   `ids` reads several entries by identifier in one request: the
+     *   entries whose `mainAttribute` is exactly one of the comma-separated
+     *   values, at most 200, combined with `match` when both are given. An
+     *   identifier no entry holds, or one the caller may not read, is
+     *   absent from the answer.
+     *
      *   Without `limit`, the answer holds every match or fails: a directory
      *   whose size limit is below the number of matches makes it a `422`.
      *   With `limit`, at most that many entries come back, and the
@@ -741,6 +773,15 @@ export default abstract class LdapFlat extends DmPlugin {
      *       Plural name of the flat resource (e.g. `users`, `mailgroups`).
      *       Each concrete plugin sets its own value.
      *     example: users
+     *   - in: query
+     *     name: ids
+     *     required: false
+     *     schema: { type: string }
+     *     description: |
+     *       Comma-separated identifiers (`mainAttribute` values) to read,
+     *       each matched exactly, at most 200; an identifier holding a comma
+     *       cannot be named here. Empty names nothing: the answer is `{}`.
+     *     example: alice,bob,carol
      *   - in: query
      *     name: match
      *     required: false
@@ -805,8 +846,9 @@ export default abstract class LdapFlat extends DmPlugin {
      *             mail: bob@example.com
      *   '400':
      *     description: |
-     *       Invalid LDAP attribute name in `attribute` parameter, or `limit`
-     *       is not a positive integer.
+     *       Invalid LDAP attribute name in `attribute` parameter, `limit`
+     *       is not a positive integer, or `ids` names more than 200
+     *       identifiers.
      *     content:
      *       application/json:
      *         schema: { $ref: '#/components/schemas/Error' }
@@ -827,9 +869,27 @@ export default abstract class LdapFlat extends DmPlugin {
       query: FlatListQuery,
       handler: async ({ req, res, query }) => {
         const args: { filter?: string; attributes?: string[] } = {};
-        if (query.match && query.attribute) {
-          args.filter = substringSearchFilter(query.match, query.attribute);
+        const filters: string[] = [];
+        if (query.ids !== undefined) {
+          const ids = this.listedIds(query.ids);
+          // Nothing named, nothing read: not the whole branch
+          if (ids.length === 0) {
+            res.json({});
+            return;
+          }
+          const clauses = ids.map(
+            id => `(${this.mainAttribute}=${escapeLdapFilter(id)})`
+          );
+          filters.push(
+            clauses.length === 1 ? clauses[0] : `(|${clauses.join('')})`
+          );
         }
+        if (query.match && query.attribute) {
+          filters.push(substringSearchFilter(query.match, query.attribute));
+        }
+        if (filters.length > 0)
+          args.filter =
+            filters.length === 1 ? filters[0] : `(&${filters.join('')})`;
         if (query.attributes) args.attributes = query.attributes.split(',');
         const limit = query.limit;
 

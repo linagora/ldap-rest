@@ -369,7 +369,7 @@ For each schema, the plugin generates REST API endpoints:
 ### List Entries
 
 ```bash
-GET /api/v1/ldap/{pluralName}?match={value}&attribute={attrs}&attributes={attrs}&limit={n}
+GET /api/v1/ldap/{pluralName}?ids={ids}&match={value}&attribute={attrs}&attributes={attrs}&limit={n}
 ```
 
 **Example:**
@@ -390,6 +390,24 @@ curl 'http://localhost:8081/api/v1/ldap/users?match=smith&attribute=uid&attribut
   }
 }
 ```
+
+#### Reading several entries by identifier
+
+`ids` reads, in one request, the entries whose main attribute is exactly one
+of the comma-separated identifiers, for a client holding a list of them (a
+group's members, say) and wanting their display attributes:
+
+```bash
+curl 'http://localhost:8081/api/v1/ldap/users?ids=alice,bob,carol&attributes=uid,displayName'
+```
+
+Each identifier is matched exactly, filter metacharacters included; an
+identifier holding a comma cannot be named this way. Blanks and repeats are
+dropped, and at most 200 identifiers are read at once (`400` beyond). An
+identifier no entry holds, or one an authorization plugin keeps from the
+caller, is absent from the answer, as from any listing. An empty `ids` reads
+nothing and answers `{}`. `ids` combines with `match` and `attribute` (an
+entry must satisfy both), `attributes` and `limit`.
 
 #### Long lists
 

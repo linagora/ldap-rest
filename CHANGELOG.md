@@ -21,6 +21,10 @@
   prepared ahead of its start is never usable
   ([details](docs/usage/plugins/ldap/account-lifecycle.md#creating-an-account-in-a-given-state),
   #916).
+- Flat entities: `GET /api/v1/ldap/{pluralName}?ids=a,b,c` reads up to 200
+  entries by identifier in one request
+  ([details](docs/usage/plugins/ldap/flat-generic.md#reading-several-entries-by-identifier),
+  #917).
 
 ### Changed
 
