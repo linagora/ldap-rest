@@ -55,6 +55,10 @@ import {
 import type RabbitMq from '../rabbitmq.js';
 
 import {
+  AccountServicesRegistry,
+  type AccountServiceProvider,
+} from './accountServices.js';
+import {
   isTombstone,
   lifecycleAttributes,
   type LifecycleAttributes,
@@ -121,7 +125,10 @@ export default class TwakeInstances extends DmPlugin {
   name = 'twakeInstances';
   roles: Role[] = ['consistency', 'api'] as const;
 
-  dependencies = { rabbitmq: 'core/rabbitmq' };
+  dependencies = {
+    rabbitmq: 'core/rabbitmq',
+    accountServices: 'core/twake/accountServices',
+  };
 
   private readonly settings: TwakeInstancesOptions;
   protected readonly patterns: RegExp[];
@@ -218,6 +225,33 @@ export default class TwakeInstances extends DmPlugin {
       );
     }
   }
+
+  init(): void {
+    this.service(AccountServicesRegistry)?.register(this.workplaceService);
+  }
+
+  /**
+   * An account's instance, as the directory records its progress: the
+   * reserved or final address, then the mark once announced. See
+   * docs/usage/plugins/integrations/account-services.md
+   */
+  private readonly workplaceService: AccountServiceProvider = {
+    service: 'workplace',
+    concerns: ({ dn, entry }) => this.account(dn, entry) !== undefined,
+    check: ({ entry }) => {
+      const fqdn = first(this.value(entry, this.fqdnAttribute));
+      if (!fqdn) return Promise.resolve({ state: 'missing' });
+      if (first(this.value(entry, this.sentAttribute)))
+        return Promise.resolve({ state: 'ready', url: `https://${fqdn}` });
+      return Promise.resolve({
+        state: 'pending',
+        message: `${fqdn} is being built, or waits for its organization`,
+      });
+    },
+    setup: async ({ dn }, req) => {
+      await this.ensureInstance(dn, req);
+    },
+  };
 
   hooks: Hooks = {
     // The address and the mark are this plugin's to write: one supplied by

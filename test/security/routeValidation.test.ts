@@ -18,6 +18,7 @@ import LdapOrganizations from '../../src/plugins/ldap/organizations';
 import OnLdapChange from '../../src/plugins/ldap/onChange';
 import LdapPasswordPolicy from '../../src/plugins/ldap/passwordPolicy';
 import LdapRaw from '../../src/plugins/ldap/raw';
+import AccountServices from '../../src/plugins/twake/accountServices';
 import AppAccountsConsistency from '../../src/plugins/twake/appAccountsConsistency';
 import AppAccountsApi from '../../src/plugins/twake/appAccountsApi';
 import TwakeInstances from '../../src/plugins/twake/instances';
@@ -156,6 +157,7 @@ describe('Every route refuses the input it cannot take', function () {
       ['appAccountsConsistency', AppAccountsConsistency],
       ['appAccountsApi', AppAccountsApi],
       ['twakeTombstone', TwakeTombstone],
+      ['accountServices', AccountServices],
       ['twakeInstances', TwakeInstances],
     ] as [string, new (s: DM) => LdapFlatGeneric][])
       await server.registerPlugin(name, new Plugin(server));

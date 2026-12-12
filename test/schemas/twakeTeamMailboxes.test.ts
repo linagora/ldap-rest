@@ -9,6 +9,7 @@ import LdapFlatGeneric from '../../src/plugins/ldap/flatGeneric';
 import LdapEnterpriseRules from '../../src/plugins/ldap/enterpriseRules';
 import LdapGroups from '../../src/plugins/ldap/groups';
 import OnLdapChange from '../../src/plugins/ldap/onChange';
+import AccountServices from '../../src/plugins/twake/accountServices';
 import James from '../../src/plugins/twake/james';
 import type { SearchResult } from '../../src/lib/ldapActions';
 import { skipIfMissingEnvVars, LDAP_ENV_VARS } from '../helpers/env';
@@ -75,6 +76,7 @@ describe('Twake team mailbox schema', () => {
     await dm.registerPlugin('ldapGroups', new LdapGroups(dm));
     await dm.registerPlugin('ldapFlatGeneric', new LdapFlatGeneric(dm));
     await dm.registerPlugin('ldapEnterpriseRules', new LdapEnterpriseRules(dm));
+    await dm.registerPlugin('accountServices', new AccountServices(dm));
     await dm.registerPlugin('james', new James(dm));
     dm.setupErrorMiddleware();
     request = supertest(dm.app);

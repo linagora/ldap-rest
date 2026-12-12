@@ -106,6 +106,13 @@ found, and its user is logged as not registered. Calendar releases before
 users; the plugin then picks the user from it, which works but costs a full
 listing per change.
 
+### Account services
+
+`GET /api/v1/users/:id/services` tells whether an account is a registered
+user, and `POST /api/v1/users/:id/services/calendar/setup` registers it
+(`POST /registeredUsers`): see
+[account services](account-services.md#calendar--coretwakecalendar).
+
 ### Resource identity
 
 A resource is known to Calendar by an `id`, which is the value of its LDAP

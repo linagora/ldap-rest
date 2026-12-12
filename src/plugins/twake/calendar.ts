@@ -5,6 +5,11 @@ import type { ChangesToNotify } from '../ldap/onChange.js';
 import { Hooks, MaybePromise } from '../../hooks.js';
 import { isDnInBranch, rdnValue } from '../../lib/utils.js';
 
+import {
+  AccountServicesRegistry,
+  type AccountServiceProvider,
+  type AccountServiceState,
+} from './accountServices.js';
 import { calendarOptions, calendarOptionsOf } from './calendar.options.js';
 
 /** A Twake Calendar registered user, as the WebAdmin API returns it */
@@ -21,6 +26,17 @@ function isRegisteredUser(value: unknown): value is RegisteredUser {
     value !== null &&
     typeof (value as { id?: unknown }).id === 'string'
   );
+}
+
+/** The first value of an attribute, whatever case the entry spells it in */
+function valueOf(entry: AttributesList, name: string): string | undefined {
+  const lower = name.toLowerCase();
+  const key = Object.keys(entry).find(k => k.toLowerCase() === lower);
+  const value = key === undefined ? undefined : entry[key];
+  const one = Array.isArray(value) ? value[0] : value;
+  return one === undefined || one === null
+    ? undefined
+    : String(one) || undefined;
 }
 
 /**
@@ -58,6 +74,7 @@ export default class Calendar extends TwakePlugin {
 
   dependencies = {
     onLdapChange: 'core/ldap/onChange',
+    accountServices: 'core/twake/accountServices',
   };
 
   // Calendar-specific configuration attributes
@@ -103,6 +120,77 @@ export default class Calendar extends TwakePlugin {
     // LDAP attributes holding the user's first and last name (for registered users)
     this.firstnameAttr = settings.calendar_firstname_attribute;
     this.lastnameAttr = settings.calendar_lastname_attribute;
+  }
+
+  init(): void {
+    this.service(AccountServicesRegistry)?.register(this.calendarService);
+  }
+
+  /**
+   * An account's registration in Calendar, see
+   * docs/usage/plugins/integrations/account-services.md
+   */
+  private readonly calendarService: AccountServiceProvider = {
+    service: 'calendar',
+    concerns: ({ entry }) => Boolean(valueOf(entry, this.mailAttr)),
+    check: ({ entry }, signal) =>
+      this.registrationState(valueOf(entry, this.mailAttr)!, signal),
+    setup: ({ dn, entry }) => this.register(dn, entry),
+  };
+
+  /** Whether Calendar holds a registered user for this address */
+  private async registrationState(
+    mail: string,
+    signal: AbortSignal
+  ): Promise<AccountServiceState> {
+    const url = new URL(`${this.webadminUrl}/registeredUsers`);
+    url.searchParams.set('email', mail);
+    const res = await this.requestLimit(() =>
+      this.fetch(url.toString(), { headers: this.createHeaders(), signal })
+    );
+    if (res.status === 404) return { state: 'missing' };
+    if (!res.ok)
+      return {
+        state: 'error',
+        message: `Calendar answered ${res.status} ${res.statusText}`,
+      };
+    const body = (await res.json()) as unknown;
+    // Releases before 1.0.0.1 ignore `email` and answer every user
+    const found = Array.isArray(body)
+      ? body.some(
+          u =>
+            isRegisteredUser(u) && u.email?.toLowerCase() === mail.toLowerCase()
+        )
+      : isRegisteredUser(body);
+    return { state: found ? 'ready' : 'missing' };
+  }
+
+  /**
+   * Register the account in Calendar, which the account's creation leaves
+   * to Calendar itself (its LDAP import, for instance)
+   */
+  private async register(dn: string, entry: AttributesList): Promise<void> {
+    const email = valueOf(entry, this.mailAttr)!;
+    const firstname = valueOf(entry, this.firstnameAttr);
+    const lastname = valueOf(entry, this.lastnameAttr);
+    // Calendar refuses a user without both
+    if (!firstname || !lastname)
+      throw new Error(
+        `${dn} needs a ${this.firstnameAttr} and a ${this.lastnameAttr} to be registered in Calendar`
+      );
+    const res = await this.requestLimit(() =>
+      this.fetch(`${this.webadminUrl}/registeredUsers`, {
+        method: 'POST',
+        headers: this.createHeaders('application/json'),
+        body: JSON.stringify({ email, firstname, lastname }),
+      })
+    );
+    // 409: registered already
+    if (res.ok || res.status === 409) return;
+    const text = (await res.text().catch(() => '')).slice(0, 500);
+    throw new Error(
+      `Calendar refused the registration: HTTP ${res.status}${text ? ` ${text}` : ''}`
+    );
   }
 
   hooks: Hooks & CalendarResourceHooks = {

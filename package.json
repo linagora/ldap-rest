@@ -324,6 +324,14 @@
       "import": "./dist/plugins/storage/valkey.js",
       "types": "./dist/src/plugins/storage/valkey.d.ts"
     },
+    "./plugin-twake-accountservices.options": {
+      "import": "./dist/plugins/twake/accountServices.options.js",
+      "types": "./dist/src/plugins/twake/accountServices.options.d.ts"
+    },
+    "./plugin-twake-accountservices": {
+      "import": "./dist/plugins/twake/accountServices.js",
+      "types": "./dist/src/plugins/twake/accountServices.d.ts"
+    },
     "./plugin-twake-appaccounts.options": {
       "import": "./dist/plugins/twake/appAccounts.options.js",
       "types": "./dist/src/plugins/twake/appAccounts.options.d.ts"

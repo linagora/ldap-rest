@@ -28,6 +28,11 @@ import {
 } from '../../lib/utils.js';
 
 import {
+  AccountServicesRegistry,
+  type AccountServiceProvider,
+  type AccountServiceState,
+} from './accountServices.js';
+import {
   jamesOptions,
   jamesOptionsOf,
   type JamesOptions,
@@ -224,6 +229,7 @@ export default class James extends TwakePlugin {
   dependencies = {
     onLdapChange: 'core/ldap/onChange',
     ldapGroups: 'core/ldap/groups',
+    accountServices: 'core/twake/accountServices',
   };
 
   health(): Promise<HealthStatus> {
@@ -259,6 +265,105 @@ export default class James extends TwakePlugin {
 
   private get settings(): JamesOptions {
     return this.options(jamesOptions);
+  }
+
+  init(): void {
+    this.service(AccountServicesRegistry)?.register(this.mailService);
+  }
+
+  /** An account's mailbox, see docs/usage/plugins/integrations/account-services.md */
+  private readonly mailService: AccountServiceProvider = {
+    service: 'mail',
+    concerns: ({ entry }) =>
+      Boolean(valuesOf(entry, this.mailAttr)?.[0]) &&
+      !isGroup(valuesOf(entry, 'objectClass')),
+    check: ({ entry }, signal) => this.mailState(entry, signal),
+    setup: ({ dn, entry }) =>
+      this.provisionAccount(dn, this.underConfiguredNames(entry), true),
+  };
+
+  /**
+   * What James holds of an account's mailbox, against the directory: the
+   * user, the quota and the aliases its creation gives it.
+   */
+  private async mailState(
+    entry: AttributesList,
+    signal: AbortSignal
+  ): Promise<AccountServiceState> {
+    const mail = valuesOf(entry, this.mailAttr)![0];
+    const get = (url: string, method = 'GET'): Promise<globalThis.Response> =>
+      this.requestLimit(() =>
+        this.fetch(url, { method, headers: this.createHeaders(), signal })
+      );
+    const failed = (
+      what: string,
+      res: globalThis.Response
+    ): AccountServiceState => ({
+      state: 'error',
+      message: `James answered ${res.status} ${res.statusText} for ${what}`,
+    });
+    // HEAD is the only way WebAdmin tests a user's existence: it routes no
+    // GET /users/<user>, whose 404 would read every mailbox as pending
+    const user = await get(this.webadminPath('users', mail), 'HEAD');
+    // James reads its users from the directory, behind the write
+    if (user.status === 404)
+      return { state: 'pending', message: `James does not see ${mail} yet` };
+    if (!user.ok) return failed(`the user ${mail}`, user);
+    const wrong: string[] = [];
+    const quota = this.quotaAttr
+      ? Number(valuesOf(entry, this.quotaAttr)?.[0])
+      : NaN;
+    if (quota > 0) {
+      const res = await get(this.webadminPath('quota', 'users', mail, 'size'));
+      if (!res.ok) return failed(`the quota of ${mail}`, res);
+      // 204: no quota of its own
+      const held = res.status === 204 ? undefined : Number(await res.text());
+      if (held !== quota)
+        wrong.push(`the quota is ${held ?? 'unset'} instead of ${quota}`);
+    }
+    const aliases = this.getAliases(valuesOf(entry, this.aliasAttr));
+    if (aliases.length) {
+      const res = await get(this.webadminPath('address', 'aliases', mail));
+      if (!res.ok && res.status !== 404)
+        return failed(`the aliases of ${mail}`, res);
+      const sources = new Set(
+        res.ok
+          ? ((await res.json()) as { source: string }[]).map(a =>
+              String(a.source).toLowerCase()
+            )
+          : []
+      );
+      const missing = aliases.filter(a => !sources.has(a.toLowerCase()));
+      if (missing.length)
+        wrong.push(`${missing.join(', ')} missing from the aliases`);
+    }
+    return wrong.length
+      ? { state: 'error', message: `In James, ${wrong.join('; ')}` }
+      : { state: 'ready' };
+  }
+
+  /**
+   * The entry with the attributes provisionAccount reads under the names
+   * the configuration gives them: a search answers them as the directory
+   * spells them.
+   */
+  private underConfiguredNames(entry: AttributesList): AttributesList {
+    const named: AttributesList = { ...entry };
+    for (const name of [
+      this.mailAttr,
+      this.quotaAttr,
+      this.aliasAttr,
+      this.forwardAttr,
+      this.displayNameAttr,
+      'objectClass',
+      'cn',
+      'givenName',
+      'sn',
+    ]) {
+      const values = name ? valuesOf(entry, name) : undefined;
+      if (values) named[name] = values;
+    }
+    return named;
   }
 
   /**
@@ -1140,10 +1245,15 @@ export default class James extends TwakePlugin {
    * Give James what an account holds: quota, aliases and identity, after
    * dropping the forwards left on its addresses. Runs when an entry is
    * added with a mail, or gains one.
+   *
+   * A `replay`, on an account James has served already, waits for no user
+   * to appear, keeps the forwards and the signatures: they may be the
+   * user's own by then.
    */
   private async provisionAccount(
     dn: string,
-    attributes: AttributesList
+    attributes: AttributesList,
+    replay = false
   ): Promise<void> {
     const mail = attributes[this.mailAttr];
     const quota = attributes[this.quotaAttr];
@@ -1154,7 +1264,7 @@ export default class James extends TwakePlugin {
     const mailStr = Array.isArray(mail) ? String(mail[0]) : String(mail);
 
     // Wait for James to create the user (configurable delay)
-    if (this.initDelay > 0) {
+    if (!replay && this.initDelay > 0) {
       await new Promise(resolve => setTimeout(resolve, this.initDelay));
     }
 
@@ -1175,14 +1285,15 @@ export default class James extends TwakePlugin {
     }
 
     const aliasList = this.getAliases(aliases);
-    await Promise.all([
-      this.dropStaleForwards(
-        dn,
-        mailStr,
-        this.ownForwards(attributes[this.forwardAttr])
-      ),
-      ...aliasList.map(alias => this.dropStaleForwards(dn, alias, [])),
-    ]);
+    if (!replay)
+      await Promise.all([
+        this.dropStaleForwards(
+          dn,
+          mailStr,
+          this.ownForwards(attributes[this.forwardAttr])
+        ),
+        ...aliasList.map(alias => this.dropStaleForwards(dn, alias, [])),
+      ]);
 
     // Create aliases if present (parallelize API calls)
     if (aliasList.length > 0) {
@@ -1204,7 +1315,12 @@ export default class James extends TwakePlugin {
     // Initialize James identity
     const displayName = this.getDisplayNameFromAttributes(attributes);
     if (displayName) {
-      await this.updateJamesIdentity(dn, mailStr, displayName);
+      await this.updateJamesIdentity(
+        dn,
+        mailStr,
+        displayName,
+        replay ? await this.defaultSignatures(mailStr) : {}
+      );
     }
   }
 

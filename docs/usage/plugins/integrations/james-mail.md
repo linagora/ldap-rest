@@ -439,6 +439,13 @@ curl http://localhost:8081/api/v1/users/jdoe/quota-usage \
   -H "Authorization: Bearer admin-token"
 ```
 
+### Account services
+
+The plugin gives `GET /api/v1/users/:id/services` the state of an account's
+mailbox, and `POST /api/v1/users/:id/services/mail/setup` gives James its
+quota, aliases and identity again: see
+[account services](account-services.md#mail--coretwakejames).
+
 ## Public Methods
 
 Public methods available on the James plugin instance. Useful for building GDPR workflows, custom integrations, or calling from other plugins.

@@ -30,6 +30,7 @@ import LdapFlatGeneric from '../../../src/plugins/ldap/flatGeneric';
 import LdapGroups from '../../../src/plugins/ldap/groups';
 import LdapOrganizations from '../../../src/plugins/ldap/organizations';
 import ExternalUsersInGroups from '../../../src/plugins/ldap/externalUsersInGroups';
+import AccountServices from '../../../src/plugins/twake/accountServices';
 import TwakeTombstone from '../../../src/plugins/twake/tombstone';
 import James from '../../../src/plugins/twake/james';
 import MigrationProxy from '../../../src/plugins/twake/migrationProxy';
@@ -361,6 +362,10 @@ describe('Authorization before the checks that read the directory', function () 
       await server.registerPlugin('testAuth', new TestAuthPlugin(server));
       await server.registerPlugin('onLdapChange', new OnLdapChange(server));
       await server.registerPlugin('ldapGroups', new LdapGroups(server));
+      await server.registerPlugin(
+        'accountServices',
+        new AccountServices(server)
+      );
       await server.registerPlugin('james', new James(server));
       server.config.migration_proxy_url = webadmin;
       server.config.migration_proxy_branch = [base];

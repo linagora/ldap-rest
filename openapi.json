@@ -6320,6 +6320,239 @@
         ]
       }
     },
+    "/api/v1/users/{id}/services": {
+      "get": {
+        "summary": "Read the state of an account's Twake services",
+        "description": "One status per service of an integration loaded, among `mail`,\n`calendar` and `workplace`, that the account is meant to have.\n`state` is `ready`, `pending` (being set up), `missing` (not set up)\nor `error`, with `message` saying why; `url` is the address of the\naccount's instance, once ready. Each service is checked on its own\nand within `--twake-account-services-timeout`: one that does not\nanswer in time reads `error`, the others are still answered. The\ncaller needs to read the account.\n",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "description": "id parameter"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The services' states.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "service",
+                      "state"
+                    ],
+                    "properties": {
+                      "service": {
+                        "anyOf": [
+                          {
+                            "const": "mail",
+                            "type": "string"
+                          },
+                          {
+                            "const": "calendar",
+                            "type": "string"
+                          },
+                          {
+                            "const": "workplace",
+                            "type": "string"
+                          }
+                        ]
+                      },
+                      "state": {
+                        "anyOf": [
+                          {
+                            "const": "ready",
+                            "type": "string"
+                          },
+                          {
+                            "const": "pending",
+                            "type": "string"
+                          },
+                          {
+                            "const": "missing",
+                            "type": "string"
+                          },
+                          {
+                            "const": "error",
+                            "type": "string"
+                          }
+                        ]
+                      },
+                      "message": {
+                        "type": "string"
+                      },
+                      "url": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                },
+                "example": [
+                  {
+                    "service": "mail",
+                    "state": "ready"
+                  },
+                  {
+                    "service": "calendar",
+                    "state": "missing"
+                  },
+                  {
+                    "service": "workplace",
+                    "state": "ready",
+                    "url": "https://alice.example.org"
+                  }
+                ]
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "404": {
+            "description": "No such account the caller can read."
+          },
+          "500": {
+            "description": "Internal server error"
+          }
+        },
+        "tags": [
+          "Twake"
+        ]
+      }
+    },
+    "/api/v1/users/{id}/services/{service}/setup": {
+      "post": {
+        "summary": "Set up one of an account's Twake services again",
+        "description": "Does again what the account's creation does for this service, then\nanswers its new state, as the list does. For `workplace`, it makes\nsure of the instance: one already `ready` is left as it is, not\nprovisioned again. A service that fails reads `error` with its\nmessage. The caller needs to write the account.\n",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "description": "id parameter"
+          },
+          {
+            "name": "service",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "anyOf": [
+                {
+                  "const": "mail",
+                  "type": "string"
+                },
+                {
+                  "const": "calendar",
+                  "type": "string"
+                },
+                {
+                  "const": "workplace",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "service parameter"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The service's state after the setup.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "service",
+                    "state"
+                  ],
+                  "properties": {
+                    "service": {
+                      "anyOf": [
+                        {
+                          "const": "mail",
+                          "type": "string"
+                        },
+                        {
+                          "const": "calendar",
+                          "type": "string"
+                        },
+                        {
+                          "const": "workplace",
+                          "type": "string"
+                        }
+                      ]
+                    },
+                    "state": {
+                      "anyOf": [
+                        {
+                          "const": "ready",
+                          "type": "string"
+                        },
+                        {
+                          "const": "pending",
+                          "type": "string"
+                        },
+                        {
+                          "const": "missing",
+                          "type": "string"
+                        },
+                        {
+                          "const": "error",
+                          "type": "string"
+                        }
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "url": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "example": {
+                  "service": "workplace",
+                  "state": "pending"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The account is not meant to have this service."
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "The caller may read the account but not write it."
+          },
+          "404": {
+            "description": "No such account the caller can read, or no integration loaded\nfor this service.\n"
+          },
+          "500": {
+            "description": "Internal server error"
+          }
+        },
+        "tags": [
+          "Twake"
+        ]
+      }
+    },
     "/api/v1/users/{user}/app-accounts": {
       "get": {
         "summary": "List app accounts for a user",

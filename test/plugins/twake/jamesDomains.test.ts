@@ -3,6 +3,7 @@ import nock from 'nock';
 
 import type { SearchResult } from '../../../src/lib/ldapActions';
 import { DM } from '../../../src/bin';
+import AccountServices from '../../../src/plugins/twake/accountServices';
 import James from '../../../src/plugins/twake/james';
 import OnLdapChange from '../../../src/plugins/ldap/onChange';
 import LdapGroups from '../../../src/plugins/ldap/groups';
@@ -58,6 +59,7 @@ const jamesServer = async (
   await dm.registerPlugin('ldapGroups', new LdapGroups(dm));
   await before(dm);
   const james = new James(dm);
+  await dm.registerPlugin('accountServices', new AccountServices(dm));
   await dm.registerPlugin('james', james);
   dm.hookBus.subscribe('onLdapEntryChange', (dn, _before, after) => {
     changed.push(dn.toLowerCase());

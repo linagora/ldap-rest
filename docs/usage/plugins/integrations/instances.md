@@ -83,6 +83,11 @@ alone may be a reservation. The route
 can be called for each of them: an account already announced answers
 `ready` and is left as it is.
 
+`GET /api/v1/users/:id/services` reads an account's instance from the
+address and the mark, and `POST /api/v1/users/:id/services/workplace/setup`
+makes sure of it as this route does: see
+[account services](account-services.md#workplace--coretwakeinstances).
+
 ## Organizations
 
 `ensureOrganization({ id, name, domain })` asks for an organization's own

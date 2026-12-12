@@ -43,6 +43,7 @@ import {
 } from '../plugins/ldap/ldap.options.js';
 import { auditOptions } from '../plugins/ldap/audit.options.js';
 import { ruleGroupsOptions } from '../plugins/ldap/ruleGroups.options.js';
+import { accountServicesOptions } from '../plugins/twake/accountServices.options.js';
 import { appAccountsOptions } from '../plugins/twake/appAccounts.options.js';
 import { calendarOptions } from '../plugins/twake/calendar.options.js';
 import { clouderyOptions } from '../plugins/twake/cloudery.options.js';
@@ -698,6 +699,9 @@ const configArgs: ConfigTemplate = [
 
   // twake/instances plugin
   ...toConfigEntries(twakeInstancesOptions),
+
+  // twake/accountServices plugin
+  ...toConfigEntries(accountServicesOptions),
 
   ...toConfigEntries(rabbitmqOptions),
 

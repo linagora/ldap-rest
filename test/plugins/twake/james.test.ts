@@ -3,6 +3,7 @@ import request from 'supertest';
 import { expect } from 'chai';
 
 import { DM } from '../../../src/bin';
+import AccountServices from '../../../src/plugins/twake/accountServices';
 import James from '../../../src/plugins/twake/james';
 import OnLdapChange from '../../../src/plugins/ldap/onChange';
 import { skipIfMissingEnvVars, LDAP_ENV_VARS } from '../../helpers/env';
@@ -248,6 +249,7 @@ describe('James Plugin', () => {
     ldapGroups = new LdapGroups(dm);
     await dm.registerPlugin('onLdapChange', new OnLdapChange(dm));
     await dm.registerPlugin('ldapGroups', ldapGroups);
+    await dm.registerPlugin('accountServices', new AccountServices(dm));
     await dm.registerPlugin('james', james);
   });
 

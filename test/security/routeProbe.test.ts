@@ -57,6 +57,7 @@ import LdapPasswordPolicy from '../../src/plugins/ldap/passwordPolicy';
 import LdapRaw from '../../src/plugins/ldap/raw';
 import OnLdapChange from '../../src/plugins/ldap/onChange';
 import Scim from '../../src/plugins/scim/scim';
+import AccountServices from '../../src/plugins/twake/accountServices';
 import TwakeGroups from '../../src/plugins/twake/groups';
 import TwakeSpaces from '../../src/plugins/twake/spaces';
 import AppAccountsConsistency from '../../src/plugins/twake/appAccountsConsistency';
@@ -618,6 +619,7 @@ for (const model of MODELS)
         ['twakeSpaces', TwakeSpaces],
         ['appAccountsConsistency', AppAccountsConsistency],
         ['appAccountsApi', AppAccountsApi],
+        ['accountServices', AccountServices],
         ['james', James],
         ['ldapEnterpriseRules', LdapEnterpriseRules],
         ['externalUsersInGroups', ExternalUsersInGroups],
@@ -719,7 +721,9 @@ for (const model of MODELS)
         if (path.startsWith('/api/v1/ldap/users/:id')) return { id: user };
         if (path.startsWith('/api/v1/ldap/positions/:id'))
           return { id: { there: 'probe-position', absent: 'probe-absent' } };
-        if (path.startsWith('/api/v1/users/:id')) return { id: user };
+        if (path.startsWith('/api/v1/users/:id'))
+          // One service for both: the account is the target
+          return { id: user, service: { there: 'mail', absent: 'mail' } };
         if (path.startsWith('/api/v1/users/:user'))
           return {
             user,

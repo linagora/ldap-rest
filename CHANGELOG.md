@@ -48,12 +48,22 @@
   or without its sub-organizations), position, civility (`personalTitle`),
   account state, mail domain, combined with all or any, plus accounts always
   or never included. The server keeps the plain `member` values up to date on
-  every account write and by a periodic recompute, refuses hand edits of them (`409`), and
-  previews a rule as the caller sees the directory
+  every account write and by a periodic recompute, refuses hand edits of them
+  (`409`), and previews a rule as the caller sees the directory
   (`POST /v1/ldap/groups/rule-preview`). A local administrator saves only a
   rule confined to organizations they write. Off unless the plugin is loaded;
   needs a schema amendment. See
   [rule groups](docs/usage/plugins/ldap/rule-groups.md) (#888).
+- Two new routes on every server loading `twake/james`, `twake/calendar` or
+  `twake/instances`, which now load `twake/accountServices`:
+  `GET /api/v1/users/:id/services` answers the state of an account's mail,
+  calendar and Workplace instance (`ready`, `pending`, `missing` or
+  `error`), and `POST /api/v1/users/:id/services/:service/setup` sets one up
+  again. Reading needs the read of the account, the setup its write. Each
+  service is checked within `--twake-account-services-timeout` milliseconds
+  (5000 by default) and reads `error` past it. Advertised in `/api/v1/config`
+  under `accountServices`
+  ([details](docs/usage/plugins/integrations/account-services.md), #887).
 - `audit`: a directory change history for the console "History" view, **off by
   default** (enable with `--audit-enabled`). Every write is emitted as one
   structured winston line (stdout by default). With `--audit-postgres-url` set,

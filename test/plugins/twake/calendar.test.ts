@@ -2,6 +2,7 @@ import nock from 'nock';
 import { expect } from 'chai';
 
 import { DM } from '../../../src/bin';
+import AccountServices from '../../../src/plugins/twake/accountServices';
 import Calendar from '../../../src/plugins/twake/calendar';
 import CalendarResources from '../../../src/plugins/twake/calendarResources';
 import OnLdapChange from '../../../src/plugins/ldap/onChange';
@@ -57,6 +58,7 @@ describe('Twake Calendar Plugin', function () {
 
     await dm.registerPlugin('onLdapChange', new OnLdapChange(dm));
     await dm.registerPlugin('ldapFlat', ldapFlat);
+    await dm.registerPlugin('accountServices', new AccountServices(dm));
     await dm.registerPlugin('calendar', calendar);
   });
 
