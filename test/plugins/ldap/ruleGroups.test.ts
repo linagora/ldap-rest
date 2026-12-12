@@ -366,6 +366,36 @@ describe('LdapRuleGroups', function () {
       }
     });
 
+    it('refuses including an account the caller does not read, and previews without it', async () => {
+      const hidden = await createGroup(
+        'rg.sales',
+        'rg-include-hidden',
+        sales,
+        inSales({ include: [user('carol')] })
+      );
+      expect(hidden.status, JSON.stringify(hidden.body)).to.equal(400);
+      const preview = await request
+        .post('/api/v1/ldap/groups/rule-preview')
+        .set(as('rg.sales'))
+        .send({ rule: inSales({ include: [user('carol')] }) });
+      expect(preview.status, JSON.stringify(preview.body)).to.equal(200);
+      expect(
+        (preview.body.entries as { id: string }[]).map(e => e.id)
+      ).to.deep.equal(['alice', 'bob']);
+      const visible = await createGroup(
+        'rg.global',
+        'rg-include-carol',
+        sales,
+        inSales({ include: [user('carol')] })
+      );
+      expect(visible.status, JSON.stringify(visible.body)).to.equal(200);
+      expect(await membersOf('rg-include-carol')).to.deep.equal([
+        'alice',
+        'bob',
+        'carol',
+      ]);
+    });
+
     it('lets the global administrator save a rule naming no organization', async () => {
       const res = await createGroup('rg.global', 'rg-enabled', top, {
         match: 'all',
