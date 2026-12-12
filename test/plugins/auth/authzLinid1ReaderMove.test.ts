@@ -16,6 +16,7 @@ import type {
 import AuthBase, { type DmRequest } from '../../../src/lib/auth/base';
 import type { Role } from '../../../src/abstract/plugin';
 import AuthzLinid1 from '../../../src/plugins/auth/authzLinid1';
+import LdapDepartmentSync from '../../../src/plugins/ldap/departmentSync';
 import LdapFlatGeneric from '../../../src/plugins/ldap/flatGeneric';
 import LdapOrganizations from '../../../src/plugins/ldap/organizations';
 import { skipIfMissingEnvVars } from '../../helpers/env';
@@ -126,6 +127,11 @@ describe('AuthzLinid1: leaving an organization asks delete there', function () {
     await server.registerPlugin('testAuth', new TestAuthPlugin(server));
     await server.registerPlugin('authzLinid1', new AuthzLinid1(server));
     await server.registerPlugin('ldapFlatGeneric', new LdapFlatGeneric(server));
+    // Organizations move only where something makes their entries follow
+    await server.registerPlugin(
+      'ldapDepartmentSync',
+      new LdapDepartmentSync(server)
+    );
     await server.registerPlugin(
       'ldapOrganizations',
       new LdapOrganizations(server)
