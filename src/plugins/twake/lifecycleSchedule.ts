@@ -696,6 +696,7 @@ export default class TwakeLifecycleSchedule extends DmPlugin {
     const upcoming: UpcomingEntryType[] = [];
     let truncated = false;
     let full = false;
+    const tombstone = lifecycleAttributes(this.config);
     for (const entity of this.userEntities()) {
       if (full) break;
       const slots = this.slotsOf(entity);
@@ -711,7 +712,6 @@ export default class TwakeLifecycleSchedule extends DmPlugin {
       const disableAttr = disableFilter ? slots.disableAttr : undefined;
       const deletionAttr = deletionFilter ? slots.deletionAttr : undefined;
       const { statusAttr, enabledValue } = slots;
-      const tombstone = lifecycleAttributes(this.config);
       const displayAttr = roleAttribute(entity.schema, 'displayName');
       const linkAttr =
         roleAttribute(entity.schema, 'organizationLink') ||
@@ -806,12 +806,9 @@ function dateOf(
  */
 function sameValue(value: string | undefined, expected: string): boolean {
   if (value === undefined) return false;
-  try {
-    if (isDnSyntax(value) && isDnSyntax(expected))
-      return normalizeDn(value) === normalizeDn(expected);
-  } catch {
-    // Not comparable as DNs: compared as text below
-  }
+  // isDnSyntax parses as normalizeDn does: a DN it accepts normalizes
+  if (isDnSyntax(value) && isDnSyntax(expected))
+    return normalizeDn(value) === normalizeDn(expected);
   return value.trim().toLowerCase() === expected.trim().toLowerCase();
 }
 
