@@ -143,9 +143,18 @@ curl "http://localhost:8081/api/v1/users/uid%3Djohn.doe%2Cou%3Dusers%2Cdc%3Dexam
   "lockedAt": null,
   "failureCount": 0,
   "graceLoginsUsed": 0,
-  "policy": "cn=default,ou=policies,dc=example,dc=com"
+  "policy": "cn=default,ou=policies,dc=example,dc=com",
+  "assignedPolicy": null
 }
 ```
+
+`policy` is the policy the status was computed with: the one the account's
+`pwdPolicySubentry` names, else the default one. `assignedPolicy` is the DN
+the account's `pwdPolicySubentry` holds, `null` when it holds none: an
+account assigned the default policy explicitly has it there, one that falls
+back to it has `null`. A form offering "Default policy" shows the account's
+choice from it, and `PUT /users/{id}/password-policy` with `{"policy": null}`
+clears it.
 
 **Response (404):**
 
@@ -208,7 +217,14 @@ GET /api/v1/password-policy/expiring-soon
 
 **Query Parameters:**
 
-- `days` (optional): Number of days to look ahead (default: value of `--ppolicy-warn-days` or 14)
+- `days` (optional): Number of days to look ahead, 1 to 3660 (default: value of `--ppolicy-warn-days` or 14)
+- `limit` (optional): The most accounts to return, 1 to 1000 (default: 100)
+
+The accounts are searched a page at a time, as the caller reads them, and
+each is judged by its own policy. The `limit` soonest are returned;
+`truncated: true` says more matched, or that the directory's size limit
+(`olcSizeLimit`, for a bind that is not the rootdn) ended the search, so a
+client can say "at least N". The size limit is also logged once.
 
 **Example:**
 
@@ -227,6 +243,7 @@ curl "http://localhost:8081/api/v1/password-policy/expiring-soon?days=7"
       "uid": "alice",
       "displayName": "Alice Smith",
       "mail": "alice@example.com",
+      "twakeDepartmentLink": "ou=Sales,ou=organization,dc=example,dc=com",
       "expiresAt": "2024-02-20T14:30:00.000Z",
       "daysUntilExpiration": 3
     },
@@ -235,18 +252,43 @@ curl "http://localhost:8081/api/v1/password-policy/expiring-soon?days=7"
       "uid": "bob",
       "displayName": "Bob Jones",
       "mail": "bob@example.com",
+      "twakeDepartmentLink": "ou=Support,ou=organization,dc=example,dc=com",
       "expiresAt": "2024-02-22T09:15:00.000Z",
       "daysUntilExpiration": 5
     }
-  ]
+  ],
+  "truncated": false
 }
 ```
+
+Each account carries its organization link, when it has one, under the name
+`--ldap-organization-link-attribute` gives it (`twakeDepartmentLink` by
+default), as an entry read would: the authorization plugins judge on it what
+the caller may do with the account (unlock it, reset its password), so a
+client can offer only those actions without reading each account again.
 
 ### List Locked Accounts
 
 ```http
 GET /api/v1/password-policy/locked-accounts
 ```
+
+Lists the accounts locked now by failed binds, as `password-status` judges
+`isLocked`. Left out are:
+
+- an account disabled by an administrator, whose `pwdAccountLockedTime` is
+  the `000001010000Z` marker (SCIM's `active: false`);
+- a lock that has run out: with a policy whose `pwdLockoutDuration` is not
+  0, slapd lets the account bind again once that duration has passed, though
+  `pwdAccountLockedTime` stays until the next successful bind.
+
+**Query Parameters:**
+
+- `limit` (optional): The most accounts to return, 1 to 1000 (default: 100)
+
+`truncated: true` says more matched, or that the directory's size limit
+ended the search. Each account carries its organization link, as in
+`expiring-soon`.
 
 **Example:**
 
@@ -264,10 +306,12 @@ curl "http://localhost:8081/api/v1/password-policy/locked-accounts"
       "uid": "charlie",
       "displayName": "Charlie Brown",
       "mail": "charlie@example.com",
+      "twakeDepartmentLink": "ou=Sales,ou=organization,dc=example,dc=com",
       "lockedAt": "2024-02-15T08:45:00.000Z",
       "failureCount": 5
     }
-  ]
+  ],
+  "truncated": false
 }
 ```
 

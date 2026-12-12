@@ -2576,7 +2576,8 @@
                   "lockedAt": null,
                   "failureCount": 0,
                   "graceLoginsUsed": 0,
-                  "policy": "cn=default,ou=policies,dc=example,dc=com"
+                  "policy": "cn=default,ou=policies,dc=example,dc=com",
+                  "assignedPolicy": null
                 }
               }
             }
@@ -2677,17 +2678,30 @@
     "/api/v1/password-policy/expiring-soon": {
       "get": {
         "summary": "List accounts with expiring passwords",
-        "description": "Scans the user base for accounts whose password will expire within\n`days` days. Results are sorted ascending by `daysUntilExpiration`.\nEach account is judged by its own policy (`pwdPolicySubentry`, else\nthe default one); those whose policy sets no `pwdMaxAge` never appear.\n",
+        "description": "Scans the user base for accounts whose password will expire within\n`days` days. Results are sorted ascending by `daysUntilExpiration`.\nEach account is judged by its own policy (`pwdPolicySubentry`, else\nthe default one); those whose policy sets no `pwdMaxAge` never appear.\nAt most `limit` accounts are returned, the soonest; `truncated` says\nmore matched, or that the directory's size limit ended the scan, so\nthat the list holds at least that many.\n",
         "parameters": [
           {
             "in": "query",
             "name": "days",
             "schema": {
               "type": "integer",
+              "minimum": 1,
+              "maximum": 3660,
               "default": 14
             },
             "description": "Warning window in days (defaults to `--ppolicy-warn-days` or 14).",
             "example": 7
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000,
+              "default": 100
+            },
+            "description": "The most accounts to return."
           }
         ],
         "responses": {
@@ -2697,6 +2711,11 @@
               "application/json": {
                 "schema": {
                   "type": "object",
+                  "required": [
+                    "warningDays",
+                    "users",
+                    "truncated"
+                  ],
                   "properties": {
                     "warningDays": {
                       "type": "integer",
@@ -2707,6 +2726,10 @@
                       "items": {
                         "$ref": "#/components/schemas/ExpiringAccount"
                       }
+                    },
+                    "truncated": {
+                      "type": "boolean",
+                      "example": false
                     }
                   }
                 },
@@ -2718,10 +2741,12 @@
                       "uid": "bob",
                       "displayName": "Bob Builder",
                       "mail": "bob@example.com",
+                      "twakeDepartmentLink": "ou=Sales,ou=organization,dc=example,dc=com",
                       "expiresAt": "2026-05-01T08:00:00.000Z",
                       "daysUntilExpiration": 6
                     }
-                  ]
+                  ],
+                  "truncated": false
                 }
               }
             }
@@ -2747,7 +2772,20 @@
     "/api/v1/password-policy/locked-accounts": {
       "get": {
         "summary": "List locked accounts",
-        "description": "Returns all user entries in the user base that have a\n`pwdAccountLockedTime` attribute set, regardless of whether the\nlockout has expired. Use the `/unlock` endpoint to clear individual\nlockouts.\n",
+        "description": "Returns the accounts of the user base locked now by failed binds, as\n`password-status` judges `isLocked`: a lock whose\n`pwdLockoutDuration` has run out is left out, and so is the\nadministrator's marker (`000001010000Z`, an account disabled). Use\nthe `/unlock` endpoint to clear individual lockouts. At most `limit`\naccounts are returned; `truncated` says more matched, or that the\ndirectory's size limit ended the scan.\n",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000,
+              "default": 100
+            },
+            "description": "The most accounts to return."
+          }
+        ],
         "responses": {
           "200": {
             "description": "List of locked accounts.",
@@ -2755,12 +2793,20 @@
               "application/json": {
                 "schema": {
                   "type": "object",
+                  "required": [
+                    "accounts",
+                    "truncated"
+                  ],
                   "properties": {
                     "accounts": {
                       "type": "array",
                       "items": {
                         "$ref": "#/components/schemas/LockedAccount"
                       }
+                    },
+                    "truncated": {
+                      "type": "boolean",
+                      "example": false
                     }
                   }
                 },
@@ -2771,10 +2817,12 @@
                       "uid": "charlie",
                       "displayName": "Charlie Chaplin",
                       "mail": "charlie@example.com",
+                      "twakeDepartmentLink": "ou=Sales,ou=organization,dc=example,dc=com",
                       "lockedAt": "2026-04-24T14:30:00.000Z",
                       "failureCount": 5
                     }
-                  ]
+                  ],
+                  "truncated": false
                 }
               }
             }
@@ -9617,6 +9665,12 @@
             "nullable": true,
             "description": "DN of the policy the status was computed with: the one the\naccount's `pwdPolicySubentry` names, else the default one.\n",
             "example": "cn=default,ou=policies,dc=example,dc=com"
+          },
+          "assignedPolicy": {
+            "type": "string",
+            "nullable": true,
+            "description": "The DN the account's `pwdPolicySubentry` holds, `null` when it\nholds none and the account follows the default policy.\n",
+            "example": null
           }
         }
       },
@@ -9734,12 +9788,15 @@
       },
       "ExpiringAccount": {
         "type": "object",
-        "description": "User whose password is expiring within the warning window.",
+        "description": "User whose password is expiring within the warning window. The\naccount's organization link, when it has one, is under the name\n`--ldap-organization-link-attribute` gives it (`twakeDepartmentLink`\nby default).\n",
         "required": [
           "dn",
           "expiresAt",
           "daysUntilExpiration"
         ],
+        "additionalProperties": {
+          "type": "string"
+        },
         "properties": {
           "dn": {
             "type": "string",
@@ -9773,11 +9830,14 @@
       },
       "LockedAccount": {
         "type": "object",
-        "description": "User account that is currently locked.",
+        "description": "User account locked now by failed binds. The account's organization\nlink, when it has one, is under the name\n`--ldap-organization-link-attribute` gives it (`twakeDepartmentLink`\nby default).\n",
         "required": [
           "dn",
           "failureCount"
         ],
+        "additionalProperties": {
+          "type": "string"
+        },
         "properties": {
           "dn": {
             "type": "string",
