@@ -302,6 +302,8 @@ export default class James extends TwakePlugin {
       state: 'error',
       message: `James answered ${res.status} ${res.statusText} for ${what}`,
     });
+    // HEAD is the only way WebAdmin tests a user's existence: it routes no
+    // GET /users/<user>, whose 404 would read every mailbox as pending
     const user = await get(this.webadminPath('users', mail), 'HEAD');
     // James reads its users from the directory, behind the write
     if (user.status === 404)
