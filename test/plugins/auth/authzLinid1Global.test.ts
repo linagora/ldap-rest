@@ -241,6 +241,78 @@ describe('AuthzLinid1: global branches', () => {
     }
   });
 
+  it('lists the locked accounts a caller manages, with their organization', async function () {
+    const otherOrg = `ou=PPG Other,${top}`;
+    const mine = `uid=ppg.mine,ou=users,${base}`;
+    const other = `uid=ppg.other,ou=users,${base}`;
+    const lockedAt = new Date()
+      .toISOString()
+      .replace(/[-:T]/g, '')
+      .replace(/\..*/, 'Z');
+    await dm.ldap.add(otherOrg, {
+      objectClass: ['top', 'organizationalUnit', 'twakeDepartment'],
+      ou: 'PPG Other',
+    });
+    try {
+      for (const [dn, org] of [
+        [mine, orgDn],
+        [other, otherOrg],
+      ]) {
+        const uid = dn.slice(4, dn.indexOf(','));
+        await dm.ldap.delete(dn).catch(() => undefined);
+        await dm.ldap.add(dn, {
+          objectClass: ['top', 'inetOrgPerson', 'twakeWhitePages'],
+          uid,
+          cn: uid,
+          sn: uid,
+          twakeDepartmentLink: org,
+        });
+        try {
+          await dm.ldap.modify(dn, {
+            replace: { pwdAccountLockedTime: lockedAt },
+          });
+        } catch {
+          // Without the ppolicy overlay, there is no lock to list
+          this.skip();
+        }
+      }
+      const listed = async (
+        caller: string
+      ): Promise<Record<string, string>[]> => {
+        const res = await request
+          .get('/api/v1/password-policy/locked-accounts')
+          .set('X-Test-User', caller);
+        expect(res.status).to.equal(200);
+        return (res.body.accounts as Record<string, string>[]).filter(a =>
+          [mine, other].includes(a.dn)
+        );
+      };
+      // Each item carries the link the caller is judged on, and only the
+      // accounts of the organization the caller manages are there
+      expect(await listed('ppg.local')).to.deep.equal([
+        {
+          dn: mine,
+          uid: 'ppg.mine',
+          displayName: 'ppg.mine',
+          twakeDepartmentLink: orgDn,
+          lockedAt: (await listed('ppg.global')).find(a => a.dn === mine)!
+            .lockedAt,
+          failureCount: 0,
+        },
+      ]);
+      expect(
+        (await listed('ppg.global')).map(a => [a.dn, a.twakeDepartmentLink])
+      ).to.have.deep.members([
+        [mine, orgDn],
+        [other, otherOrg],
+      ]);
+    } finally {
+      await dm.ldap.delete(mine).catch(() => undefined);
+      await dm.ldap.delete(other).catch(() => undefined);
+      await dm.ldap.delete(otherOrg).catch(() => undefined);
+    }
+  });
+
   it('serves no policy in the configuration every caller reads', async () => {
     // A local administrator's own status call resolves the default policy
     await request

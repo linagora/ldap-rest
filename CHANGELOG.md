@@ -9,12 +9,28 @@
   and path only (`GET /api/v1/authz/transit-targets`), off by default
   ([details](docs/usage/plugins/auth/authz-linid1.md#finding-the-addressee),
   #906).
+- `ldap/passwordPolicy`: `password-status` gives `assignedPolicy`, the
+  policy the account's `pwdPolicySubentry` names, `null` when it follows the
+  default one (#913).
+- `ldap/passwordPolicy`: each account of `locked-accounts` and
+  `expiring-soon` carries its organization link (#911).
+
+### Changed
+
+- `ldap/passwordPolicy`: `locked-accounts` and `expiring-soon` read the
+  directory a page at a time and return at most `limit` accounts (100 by
+  default, 1000 at most), with `truncated: true` when more matched or the
+  directory's size limit ended the search
+  ([upgrading](docs/usage/upgrading.md#from-2100), #912).
 
 ### Fixed
 
 - `authzLinid1`: `GET /api/v1/authz/scope` reports `helpdesk` on a
   sub-organization where the caller is only reader but helpdesk of an
   enclosing organization, as the server enforces it (#905).
+- `ldap/passwordPolicy`: `locked-accounts` leaves out the accounts disabled
+  by an administrator and the locks that have run out, as `password-status`
+  judges `isLocked` (#910).
 
 ## v2.10.0 (2026-12-12)
 

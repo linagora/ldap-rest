@@ -22,12 +22,17 @@ import DmPlugin, {
   ConflictError,
   NotFoundError,
 } from '../../abstract/plugin.js';
-import type { ModifyRequest, SearchResult } from '../../lib/ldapActions.js';
+import type {
+  AttributeValue,
+  ModifyRequest,
+  SearchResult,
+} from '../../lib/ldapActions.js';
 import {
   escapeDnValue,
   escapeLdapFilter,
   isDirectChildOf,
   normalizeDn,
+  organizationLink,
   parseDirectoryDate,
   validateDnValue,
 } from '../../lib/utils.js';
@@ -169,6 +174,13 @@ const SPECIAL_CHARS_REGEX = /[!@#$%^&*()_+\-=[\]{}|;:'",.<>?/]/;
 /** The ppolicy marker for a lock that lasts until an administrator lifts it */
 const PERMANENT_LOCK = '000001010000Z';
 
+/** Accounts a listing returns at most when the caller names no limit */
+const DEFAULT_LISTING_LIMIT = 100;
+/** The most accounts a listing returns */
+const MAX_LISTING_LIMIT = 1000;
+/** Entries a listing reads from the directory at a time */
+const LISTING_PAGE_SIZE = 100;
+
 interface PpolicyConfig {
   dn?: string;
   pwdMaxAge?: number;
@@ -199,6 +211,7 @@ interface PasswordStatus {
   failureCount: number;
   graceLoginsUsed: number;
   policy: string | null;
+  assignedPolicy: string | null;
 }
 
 /** A password policy entry as the management routes serve it */
@@ -208,23 +221,27 @@ type PolicyRecord = Record<string, unknown> & {
   isDefault: boolean;
 };
 
-interface ExpiringUser {
+/**
+ * What a listing gives of each account. The organization link, when the
+ * account has one, is under the name `--ldap-organization-link-attribute`
+ * gives it, as an entry read would.
+ */
+type ListedAccount = Record<string, unknown> & {
   dn: string;
   uid: string | undefined;
   displayName: string | undefined;
   mail: string | undefined;
+};
+
+type ExpiringUser = ListedAccount & {
   expiresAt: string;
   daysUntilExpiration: number;
-}
+};
 
-interface LockedAccount {
-  dn: string;
-  uid: string | undefined;
-  displayName: string | undefined;
-  mail: string | undefined;
+type LockedAccount = ListedAccount & {
   lockedAt: string | undefined;
   failureCount: number;
-}
+};
 
 interface ValidationResult {
   valid: boolean;
@@ -376,6 +393,13 @@ interface LdapUserEntry {
  *         DN of the policy the status was computed with: the one the
  *         account's `pwdPolicySubentry` names, else the default one.
  *       example: cn=default,ou=policies,dc=example,dc=com
+ *     assignedPolicy:
+ *       type: string
+ *       nullable: true
+ *       description: |
+ *         The DN the account's `pwdPolicySubentry` holds, `null` when it
+ *         holds none and the account follows the default policy.
+ *       example: null
  * PasswordPolicyEntry:
  *   type: object
  *   description: |
@@ -425,8 +449,13 @@ interface LdapUserEntry {
  *   example: { pwdMaxAge: 31536000, pwdLockout: true, pwdExpireWarning: null }
  * ExpiringAccount:
  *   type: object
- *   description: User whose password is expiring within the warning window.
+ *   description: |
+ *     User whose password is expiring within the warning window. The
+ *     account's organization link, when it has one, is under the name
+ *     `--ldap-organization-link-attribute` gives it (`twakeDepartmentLink`
+ *     by default).
  *   required: [dn, expiresAt, daysUntilExpiration]
+ *   additionalProperties: { type: string }
  *   properties:
  *     dn: { type: string, example: uid=bob,ou=users,dc=example,dc=com }
  *     uid: { type: string, example: bob }
@@ -439,8 +468,13 @@ interface LdapUserEntry {
  *     daysUntilExpiration: { type: integer, example: 6 }
  * LockedAccount:
  *   type: object
- *   description: User account that is currently locked.
+ *   description: |
+ *     User account locked now by failed binds. The account's organization
+ *     link, when it has one, is under the name
+ *     `--ldap-organization-link-attribute` gives it (`twakeDepartmentLink`
+ *     by default).
  *   required: [dn, failureCount]
+ *   additionalProperties: { type: string }
  *   properties:
  *     dn: { type: string, example: uid=charlie,ou=users,dc=example,dc=com }
  *     uid: { type: string, example: charlie }
@@ -485,9 +519,16 @@ export const PolicyUserParams = Type.Object({
   id: Type.String({ minLength: 1 }),
 });
 
+const ListingLimit = Type.Optional(
+  Type.Integer({ minimum: 1, maximum: MAX_LISTING_LIMIT })
+);
+
 export const ExpiringQuery = Type.Object({
   days: Type.Optional(Type.Integer({ minimum: 1 })),
+  limit: ListingLimit,
 });
+
+export const LockedQuery = Type.Object({ limit: ListingLimit });
 
 export const AssignPolicyBody = Type.Object({
   policy: Type.Union([Type.String({ minLength: 1 }), Type.Null()]),
@@ -522,6 +563,7 @@ export default class PasswordPolicy extends DmPlugin {
   private warnedAmbiguousDefault = false;
   private warnedMissingBase = false;
   private warnedUnreadableSchema = false;
+  private warnedSizeLimit = false;
   private readonly POLICY_CACHE_TTL = 60000; // 1 minute
   // The writes under way per policy, by normalized DN: a delete and an
   // assignment of one policy must not interleave on this replica
@@ -624,6 +666,7 @@ export default class PasswordPolicy extends DmPlugin {
      *           failureCount: 0
      *           graceLoginsUsed: 0
      *           policy: cn=default,ou=policies,dc=example,dc=com
+     *           assignedPolicy: null
      *   '404':
      *     description: User not found.
      *     content:
@@ -681,12 +724,21 @@ export default class PasswordPolicy extends DmPlugin {
      *   `days` days. Results are sorted ascending by `daysUntilExpiration`.
      *   Each account is judged by its own policy (`pwdPolicySubentry`, else
      *   the default one); those whose policy sets no `pwdMaxAge` never appear.
+     *   At most `limit` accounts are returned, the soonest; `truncated` says
+     *   more matched, or that the directory's size limit ended the scan, so
+     *   that the list holds at least that many. After a cut scan, the
+     *   accounts returned are the soonest of those read, not of the whole
+     *   base.
      * parameters:
      *   - in: query
      *     name: days
      *     schema: { type: integer, default: 14 }
      *     description: Warning window in days (defaults to `--ppolicy-warn-days` or 14).
      *     example: 7
+     *   - in: query
+     *     name: limit
+     *     schema: { type: integer, minimum: 1, maximum: 1000, default: 100 }
+     *     description: The most accounts to return.
      * responses:
      *   '200':
      *     description: List of expiring accounts with their warning window.
@@ -694,11 +746,13 @@ export default class PasswordPolicy extends DmPlugin {
      *       application/json:
      *         schema:
      *           type: object
+     *           required: [warningDays, users, truncated]
      *           properties:
      *             warningDays: { type: integer, example: 7 }
      *             users:
      *               type: array
      *               items: { $ref: '#/components/schemas/ExpiringAccount' }
+     *             truncated: { type: boolean, example: false }
      *         example:
      *           warningDays: 7
      *           users:
@@ -706,8 +760,10 @@ export default class PasswordPolicy extends DmPlugin {
      *               uid: bob
      *               displayName: Bob Builder
      *               mail: bob@example.com
+     *               twakeDepartmentLink: ou=Sales,ou=organization,dc=example,dc=com
      *               expiresAt: '2026-05-01T08:00:00.000Z'
      *               daysUntilExpiration: 6
+     *           truncated: false
      */
     // GET /password-policy/expiring-soon
     defineRoute(app, {
@@ -716,8 +772,12 @@ export default class PasswordPolicy extends DmPlugin {
       query: ExpiringQuery,
       handler: async ({ req, res, query }) => {
         const days = query.days || this.settings.ppolicy_warn_days;
-        const users = await this.findExpiringPasswords(days, req);
-        res.json({ warningDays: days, users });
+        const { users, truncated } = await this.findExpiringPasswords(
+          days,
+          query.limit ?? DEFAULT_LISTING_LIMIT,
+          req
+        );
+        res.json({ warningDays: days, users, truncated });
       },
     });
 
@@ -725,10 +785,18 @@ export default class PasswordPolicy extends DmPlugin {
      * @openapi
      * summary: List locked accounts
      * description: |
-     *   Returns all user entries in the user base that have a
-     *   `pwdAccountLockedTime` attribute set, regardless of whether the
-     *   lockout has expired. Use the `/unlock` endpoint to clear individual
-     *   lockouts.
+     *   Returns the accounts of the user base locked now by failed binds, as
+     *   `password-status` judges `isLocked`: a lock whose
+     *   `pwdLockoutDuration` has run out is left out, and so is the
+     *   administrator's marker (`000001010000Z`, an account disabled). Use
+     *   the `/unlock` endpoint to clear individual lockouts. At most `limit`
+     *   accounts are returned; `truncated` says more matched, or that the
+     *   directory's size limit ended the scan.
+     * parameters:
+     *   - in: query
+     *     name: limit
+     *     schema: { type: integer, minimum: 1, maximum: 1000, default: 100 }
+     *     description: The most accounts to return.
      * responses:
      *   '200':
      *     description: List of locked accounts.
@@ -736,26 +804,35 @@ export default class PasswordPolicy extends DmPlugin {
      *       application/json:
      *         schema:
      *           type: object
+     *           required: [accounts, truncated]
      *           properties:
      *             accounts:
      *               type: array
      *               items: { $ref: '#/components/schemas/LockedAccount' }
+     *             truncated: { type: boolean, example: false }
      *         example:
      *           accounts:
      *             - dn: uid=charlie,ou=users,dc=example,dc=com
      *               uid: charlie
      *               displayName: Charlie Chaplin
      *               mail: charlie@example.com
+     *               twakeDepartmentLink: ou=Sales,ou=organization,dc=example,dc=com
      *               lockedAt: '2026-04-24T14:30:00.000Z'
      *               failureCount: 5
+     *           truncated: false
      */
     // GET /password-policy/locked-accounts
     defineRoute(app, {
       method: 'get',
       path: `${prefix}/password-policy/locked-accounts`,
-      handler: async ({ req, res }) => {
-        const accounts = await this.findLockedAccounts(req);
-        res.json({ accounts });
+      query: LockedQuery,
+      handler: async ({ req, res, query }) => {
+        res.json(
+          await this.findLockedAccounts(
+            query.limit ?? DEFAULT_LISTING_LIMIT,
+            req
+          )
+        );
       },
     });
 
@@ -1127,23 +1204,9 @@ export default class PasswordPolicy extends DmPlugin {
       isExpiringSoon = daysUntilExpiration <= warnDays;
     }
 
-    // Check lockout
     const lockedTime = entry.pwdAccountLockedTime;
-    let isLocked = !!lockedTime;
     const isPermanentLock = lockedTime === PERMANENT_LOCK;
-
-    // Calculate lockout end (auto-unlock if duration passed)
-    if (isLocked && !isPermanentLock && policy.pwdLockoutDuration) {
-      const lockedAt = this.parsePolicyTime(lockedTime);
-      if (lockedAt) {
-        const lockoutEndsAt = new Date(
-          lockedAt.getTime() + policy.pwdLockoutDuration * 1000
-        );
-        if (now > lockoutEndsAt.getTime()) {
-          isLocked = false;
-        }
-      }
-    }
+    const isLocked = this.isLockedNow(lockedTime, policy, now);
 
     // Count failures (pwdFailureTime is multi-valued GeneralizedTime)
     const failures: unknown = entry.pwdFailureTime;
@@ -1174,7 +1237,27 @@ export default class PasswordPolicy extends DmPlugin {
       failureCount,
       graceLoginsUsed,
       policy: policy.dn ?? null,
+      assignedPolicy: entry.pwdPolicySubentry ?? null,
     };
+  }
+
+  /**
+   * Whether `lockedTime`, an account's `pwdAccountLockedTime`, locks it at
+   * `now` under `policy`: slapd lets the account bind again once
+   * `pwdLockoutDuration` has passed, though the attribute stays until the
+   * next successful bind. The administrator's marker never runs out.
+   */
+  private isLockedNow(
+    lockedTime: string | undefined,
+    policy: PpolicyConfig,
+    now: number
+  ): boolean {
+    if (!lockedTime) return false;
+    if (lockedTime === PERMANENT_LOCK || !policy.pwdLockoutDuration)
+      return true;
+    const lockedAt = this.parsePolicyTime(lockedTime);
+    if (!lockedAt) return true;
+    return now <= lockedAt.getTime() + policy.pwdLockoutDuration * 1000;
   }
 
   /**
@@ -1222,107 +1305,167 @@ export default class PasswordPolicy extends DmPlugin {
   }
 
   /**
-   * Find users with passwords expiring soon
+   * Find users with passwords expiring soon: the `limit` soonest, sorted
    */
   private async findExpiringPasswords(
     days: number,
+    limit: number,
     req?: Request
-  ): Promise<ExpiringUser[]> {
-    // Search users with pwdChangedTime
-    const base = this.settings.ldap_users_base || this.config.ldap_base;
-
-    const result = (await this.server.ldap.search(
-      {
-        filter: '(pwdChangedTime=*)',
-        scope: 'sub',
-        attributes: [
-          'uid',
-          'cn',
-          'displayName',
-          'mail',
-          'pwdChangedTime',
-          'pwdPolicySubentry',
-        ],
-        paged: false,
-      },
-      base,
-      req
-    )) as SearchResult;
-
+  ): Promise<{ users: ExpiringUser[]; truncated: boolean }> {
     const now = Date.now();
     const warningMs = days * 24 * 60 * 60 * 1000;
-
     const expiringUsers: ExpiringUser[] = [];
 
-    for (const entry of result.searchEntries) {
-      const e = userEntry(entry);
-      const changed = this.parsePolicyTime(e.pwdChangedTime);
-      if (!changed) continue;
-      const policy = await this.policyFor(e);
-      // Without pwdMaxAge, the password does not expire
-      if (!policy.pwdMaxAge) continue;
+    // Every account is read: which ones expire depends on each one's policy
+    const complete = await this.walkAccounts(
+      '(pwdChangedTime=*)',
+      ['pwdChangedTime', 'pwdPolicySubentry'],
+      req,
+      async raw => {
+        const e = userEntry(raw);
+        const changed = this.parsePolicyTime(e.pwdChangedTime);
+        if (!changed) return true;
+        const policy = await this.policyFor(e);
+        // Without pwdMaxAge, the password does not expire
+        if (!policy.pwdMaxAge) return true;
 
-      const expiresAt = new Date(changed.getTime() + policy.pwdMaxAge * 1000);
-      const remaining = expiresAt.getTime() - now;
-
-      if (remaining > 0 && remaining < warningMs) {
-        expiringUsers.push({
-          dn: e.dn,
-          uid: e.uid,
-          displayName: e.displayName || e.cn,
-          mail: e.mail,
-          expiresAt: expiresAt.toISOString(),
-          daysUntilExpiration: Math.ceil(remaining / 86400000),
-        });
+        const expiresAt = new Date(changed.getTime() + policy.pwdMaxAge * 1000);
+        const remaining = expiresAt.getTime() - now;
+        if (remaining > 0 && remaining < warningMs) {
+          expiringUsers.push({
+            ...this.listedAccount(raw, e),
+            expiresAt: expiresAt.toISOString(),
+            daysUntilExpiration: Math.ceil(remaining / 86400000),
+          });
+        }
+        return true;
       }
-    }
+    );
 
     // Sort by expiration date (soonest first)
-    return expiringUsers.sort(
-      (a, b) => a.daysUntilExpiration - b.daysUntilExpiration
-    );
+    expiringUsers.sort((a, b) => a.expiresAt.localeCompare(b.expiresAt));
+    return {
+      users: expiringUsers.slice(0, limit),
+      truncated: !complete || expiringUsers.length > limit,
+    };
   }
 
   /**
-   * Find locked accounts
+   * Find the accounts locked now by failed binds, at most `limit`
    */
-  private async findLockedAccounts(req?: Request): Promise<LockedAccount[]> {
-    const base = this.settings.ldap_users_base || this.config.ldap_base;
+  private async findLockedAccounts(
+    limit: number,
+    req?: Request
+  ): Promise<{ accounts: LockedAccount[]; truncated: boolean }> {
+    const now = Date.now();
+    const accounts: LockedAccount[] = [];
+    let more = false;
 
-    const result = (await this.server.ldap.search(
+    const complete = await this.walkAccounts(
+      '(pwdAccountLockedTime=*)',
+      ['pwdAccountLockedTime', 'pwdFailureTime', 'pwdPolicySubentry'],
+      req,
+      async raw => {
+        const e = userEntry(raw);
+        // An account disabled by an administrator is not locked by binds
+        if (e.pwdAccountLockedTime === PERMANENT_LOCK) return true;
+        if (
+          !this.isLockedNow(
+            e.pwdAccountLockedTime,
+            await this.policyFor(e),
+            now
+          )
+        )
+          return true;
+        if (accounts.length >= limit) {
+          more = true;
+          return false;
+        }
+        accounts.push({
+          ...this.listedAccount(raw, e),
+          lockedAt: this.parsePolicyTime(e.pwdAccountLockedTime)?.toISOString(),
+          failureCount: e.pwdFailureTime?.length ?? 0,
+        });
+        return true;
+      }
+    );
+    return { accounts, truncated: more || !complete };
+  }
+
+  /**
+   * Walk the accounts of the users base matching `filter`, as the caller
+   * reads them, a page at a time, until `visit` answers false. Each entry
+   * carries `attributes` and what a listing gives of an account.
+   *
+   * @returns false when the directory's size limit ended the walk before
+   * the last match: what was read is still served, said to be incomplete
+   */
+  private async walkAccounts(
+    filter: string,
+    attributes: string[],
+    req: Request | undefined,
+    visit: (entry: RawEntry) => Promise<boolean>
+  ): Promise<boolean> {
+    const linkAttr = this.config.ldap_organization_link_attribute;
+    const pages = (await this.server.ldap.search(
       {
-        filter: '(pwdAccountLockedTime=*)',
+        filter,
         scope: 'sub',
         attributes: [
           'uid',
           'cn',
           'displayName',
           'mail',
-          'pwdAccountLockedTime',
-          'pwdFailureTime',
+          ...attributes,
+          ...(linkAttr ? [linkAttr] : []),
         ],
-        paged: false,
+        paged: { pageSize: LISTING_PAGE_SIZE },
       },
-      base,
+      this.settings.ldap_users_base || this.config.ldap_base,
       req
-    )) as SearchResult;
+    )) as AsyncGenerator<SearchResult>;
+    try {
+      for await (const page of pages) {
+        for (const entry of page.searchEntries) {
+          if (!(await visit(entry))) return true;
+        }
+      }
+    } catch (error) {
+      if (extractLdapCode(error) !== 4) throw error;
+      if (!this.warnedSizeLimit) {
+        this.warnedSizeLimit = true;
+        this.logger.warn(
+          `The directory's size limit cut a password-policy listing: raise it for ${this.config.ldap_dn ?? 'the bind DN'} to list every account`
+        );
+      }
+      return false;
+    }
+    return true;
+  }
 
-    return result.searchEntries.map(entry => {
-      const e = userEntry(entry);
-      return {
-        dn: e.dn,
-        uid: e.uid,
-        displayName: e.displayName || e.cn,
-        mail: e.mail,
-        lockedAt:
-          e.pwdAccountLockedTime === PERMANENT_LOCK
-            ? undefined
-            : this.parsePolicyTime(e.pwdAccountLockedTime)?.toISOString(),
-        failureCount: Array.isArray(e.pwdFailureTime)
-          ? e.pwdFailureTime.length
-          : 0,
-      };
-    });
+  /**
+   * What a listing gives of every account, its organization link included
+   * when it has one: a client judges on it what the caller may do with the
+   * account, as the authorization plugins do
+   */
+  private listedAccount(raw: RawEntry, e: LdapUserEntry): ListedAccount {
+    const listed: ListedAccount = {
+      dn: e.dn,
+      uid: e.uid,
+      displayName: e.displayName || e.cn,
+      mail: e.mail,
+    };
+    const linkAttr = this.config.ldap_organization_link_attribute;
+    if (linkAttr) {
+      const key = Object.keys(raw).find(
+        name => name.toLowerCase() === linkAttr.toLowerCase()
+      );
+      const link = key
+        ? organizationLink(raw[key] as AttributeValue)
+        : undefined;
+      if (link) listed[linkAttr] = link;
+    }
+    return listed;
   }
 
   /**

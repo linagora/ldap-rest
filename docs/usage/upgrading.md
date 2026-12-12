@@ -4,6 +4,25 @@ What to check before deploying, newest first. Only releases that need a
 decision or a configuration change appear here; see the
 [CHANGELOG](../../CHANGELOG.md) for everything else.
 
+## From 2.10.0
+
+### Password-policy listings are bounded and list current locks only
+
+**Who is affected:** a client of `core/ldap/passwordPolicy`'s
+`GET /api/v1/password-policy/locked-accounts` or
+`GET /api/v1/password-policy/expiring-soon`.
+
+- Both return at most 100 accounts unless the client asks for more with
+  `limit` (up to 1000), and say `truncated: true` when more matched. A
+  client that needs every account must raise `limit` and show the count as
+  a lower bound when `truncated` is set.
+- `locked-accounts` lists only the accounts locked now by failed binds: an
+  account disabled by an administrator (`000001010000Z`, SCIM's
+  `active: false`) and a lock whose `pwdLockoutDuration` has run out are no
+  longer there. `password-status` still reports both.
+
+See [password policy](plugins/ldap/password-policy.md#list-locked-accounts).
+
 ## From 2.9.2
 
 ### Legacy `sub` logout marks no longer lock a person out

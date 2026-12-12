@@ -118,6 +118,26 @@ describe('PasswordPolicy Plugin', () => {
       expect(response.status).to.equal(200);
       expect(response.body).to.have.property('accounts');
       expect(response.body.accounts).to.be.an('array');
+      expect(response.body.truncated).to.be.a('boolean');
+    });
+
+    it('bounds the windows and the listings', async () => {
+      await dm.registerPlugin('passwordPolicy', new PasswordPolicy(dm));
+      const request = supertest(dm.app);
+      for (const path of [
+        '/api/v1/password-policy/expiring-soon?limit=0',
+        '/api/v1/password-policy/expiring-soon?limit=1001',
+        '/api/v1/password-policy/locked-accounts?limit=0',
+        '/api/v1/password-policy/locked-accounts?limit=1001',
+      ]) {
+        const response = await request.get(path);
+        expect(response.status, path).to.equal(400);
+      }
+      const response = await request.get(
+        '/api/v1/password-policy/expiring-soon?limit=1000'
+      );
+      expect(response.status).to.equal(200);
+      expect(response.body.truncated).to.be.a('boolean');
     });
   });
 
@@ -695,12 +715,13 @@ describe('PasswordPolicy Plugin: policy management', () => {
 
   it('applies to each account the policy it names', async () => {
     await dm.ldap.add(userDn, {
-      objectClass: ['top', 'inetOrgPerson'],
+      objectClass: ['top', 'inetOrgPerson', 'twakeWhitePages'],
       uid: 'ppolicy.mgmt',
       cn: 'Ppolicy Mgmt',
       sn: 'Mgmt',
       userPassword: 'Initial-Passw0rd',
       pwdPolicySubentry: `cn=aged,${policyBase}`,
+      twakeDepartmentLink: policyBase,
     });
 
     let status = await request.get(
@@ -708,6 +729,7 @@ describe('PasswordPolicy Plugin: policy management', () => {
     );
     expect(status.status).to.equal(200);
     expect(status.body.policy).to.equal(`cn=aged,${policyBase}`);
+    expect(status.body.assignedPolicy).to.equal(`cn=aged,${policyBase}`);
     expect(status.body.daysUntilExpiration).to.equal(10);
     expect(status.body.isLocked).to.equal(false);
     expect(status.body.lockedAt).to.equal(null);
@@ -718,9 +740,10 @@ describe('PasswordPolicy Plugin: policy management', () => {
     let expiring = await request.get(
       '/api/v1/password-policy/expiring-soon?days=14'
     );
-    expect(
-      (expiring.body.users as { dn: string }[]).map(u => u.dn.toLowerCase())
-    ).to.include(userDn.toLowerCase());
+    const listed = (
+      expiring.body.users as { dn: string; twakeDepartmentLink?: string }[]
+    ).find(u => u.dn.toLowerCase() === userDn.toLowerCase());
+    expect(listed?.twakeDepartmentLink).to.equal(policyBase);
 
     const res = await request
       .put('/api/v1/users/ppolicy.mgmt/password-policy')
@@ -841,11 +864,25 @@ describe('PasswordPolicy Plugin: policy management', () => {
       .send({ policy: null });
     expect(again.status).to.equal(200);
 
-    const status = await request.get(
+    let status = await request.get(
       '/api/v1/users/ppolicy.mgmt/password-status'
     );
     expect(status.body.policy).to.equal(`cn=default,${policyBase}`);
+    expect(status.body.assignedPolicy).to.equal(null);
     expect(status.body.daysUntilExpiration).to.be.above(360);
+
+    // Named explicitly, the default policy is told from falling back to it
+    await request
+      .put('/api/v1/users/ppolicy.mgmt/password-policy')
+      .send({ policy: 'default' })
+      .expect(200);
+    status = await request.get('/api/v1/users/ppolicy.mgmt/password-status');
+    expect(status.body.policy).to.equal(`cn=default,${policyBase}`);
+    expect(status.body.assignedPolicy).to.equal(`cn=default,${policyBase}`);
+    await request
+      .put('/api/v1/users/ppolicy.mgmt/password-policy')
+      .send({ policy: null })
+      .expect(200);
   });
 
   it('refuses to assign an unknown policy', async () => {
@@ -1019,6 +1056,14 @@ describe('PasswordPolicy Plugin: unlocking an account', () => {
     );
     expect(status.body.isLocked).to.equal(true);
     expect(status.body.failureCount).to.be.greaterThan(0);
+    const listed = async (): Promise<string[]> => {
+      const res = await request.get('/api/v1/password-policy/locked-accounts');
+      expect(res.status).to.equal(200);
+      return (res.body.accounts as { dn: string }[]).map(a =>
+        a.dn.toLowerCase()
+      );
+    };
+    expect(await listed()).to.include(userDn.toLowerCase());
     let refused = false;
     await bind(password).catch(() => (refused = true));
     expect(refused).to.equal(true);
@@ -1032,6 +1077,7 @@ describe('PasswordPolicy Plugin: unlocking an account', () => {
 
     status = await request.get('/api/v1/users/ppolicy.lockout/password-status');
     expect(status.body.isLocked).to.equal(false);
+    expect(await listed()).not.to.include(userDn.toLowerCase());
     await bind(password);
     status = await request.get('/api/v1/users/ppolicy.lockout/password-status');
     expect(status.body.failureCount).to.equal(0);
@@ -1183,36 +1229,197 @@ describe('PasswordPolicy: the status it computes', () => {
     expect(status.isLocked).to.equal(true);
     expect(status.lockedAt).to.equal(null);
   });
+
+  it('tells a policy assigned from one fallen back to', () => {
+    const policy = { dn: 'cn=default,dc=x' };
+    let status = plugin.calculateStatus('uid=x,dc=x', {}, policy);
+    expect(status.policy).to.equal('cn=default,dc=x');
+    expect(status.assignedPolicy).to.equal(null);
+    status = plugin.calculateStatus(
+      'uid=x,dc=x',
+      { pwdPolicySubentry: 'cn=default,dc=x' },
+      policy
+    );
+    expect(status.assignedPolicy).to.equal('cn=default,dc=x');
+  });
 });
 
-describe('PasswordPolicy: the locked accounts it lists', () => {
-  const plugin = Object.create(PasswordPolicy.prototype) as unknown as {
-    settings: Record<string, unknown>;
-    config: { ldap_base: string };
-    server: { ldap: { search: () => Promise<unknown> } };
-    findLockedAccounts(): Promise<Array<Record<string, unknown>>>;
+describe('PasswordPolicy: the accounts it lists', () => {
+  // The listings over entries the directory hands over, without a server:
+  // each entry is judged by the policy its `pwdPolicySubentry` names
+  type Listing = Record<string, unknown> & { dn: string };
+  const LINK = 'twakeDepartmentLink';
+  const DAY = 86400000;
+  const policies: Record<string, Record<string, unknown>> = {
+    'cn=short,dc=x': { pwdLockoutDuration: 3600, pwdMaxAge: 10 * 86400 },
+    'cn=forever,dc=x': { pwdLockoutDuration: 0 },
   };
-  Object.defineProperty(plugin, 'settings', { value: {} });
-  Object.defineProperty(plugin, 'config', { value: { ldap_base: 'dc=x' } });
-  Object.defineProperty(plugin, 'server', {
-    value: {
-      ldap: {
-        search: async (): Promise<unknown> => ({
-          searchEntries: [
-            {
-              dn: 'uid=x,dc=x',
-              uid: 'x',
-              pwdAccountLockedTime: '000001010000Z',
-            },
-          ],
-        }),
+  let pages: Array<Array<Record<string, unknown>>> = [];
+  let failure: Error | undefined;
+  let asked: Record<string, unknown> | undefined;
+  const warnings: string[] = [];
+
+  const plugin = Object.create(PasswordPolicy.prototype) as unknown as {
+    findLockedAccounts(
+      limit: number
+    ): Promise<{ accounts: Listing[]; truncated: boolean }>;
+    findExpiringPasswords(
+      days: number,
+      limit: number
+    ): Promise<{ users: Listing[]; truncated: boolean }>;
+  };
+  Object.defineProperties(plugin, {
+    settings: { value: {} },
+    config: {
+      value: { ldap_base: 'dc=x', ldap_organization_link_attribute: LINK },
+    },
+    logger: { value: { warn: (msg: string) => warnings.push(msg) } },
+    warnedSizeLimit: { value: false, writable: true },
+    policyFor: {
+      value: async (entry: { pwdPolicySubentry?: string }) =>
+        policies[entry.pwdPolicySubentry ?? ''] ?? {},
+    },
+    server: {
+      value: {
+        ldap: {
+          search: async (opts: Record<string, unknown>): Promise<unknown> => {
+            asked = opts;
+            return (async function* () {
+              for (const page of pages) yield { searchEntries: page };
+              if (failure) throw failure;
+            })();
+          },
+        },
       },
     },
   });
 
-  it('reports no lock date for the permanent marker', async () => {
-    const [account] = await plugin.findLockedAccounts();
-    expect(account.lockedAt).to.equal(undefined);
+  const time = (ms: number): string =>
+    new Date(ms).toISOString().replace(/[-:T]/g, '').replace(/\..*/, 'Z');
+
+  beforeEach(() => {
+    pages = [];
+    failure = undefined;
+    asked = undefined;
+    warnings.length = 0;
+  });
+
+  it('lists only the accounts locked now by failed binds', async () => {
+    const now = Date.now();
+    pages = [
+      [
+        {
+          dn: 'uid=disabled,dc=x',
+          pwdAccountLockedTime: '000001010000Z',
+          pwdPolicySubentry: 'cn=short,dc=x',
+        },
+        {
+          dn: 'uid=ranout,dc=x',
+          pwdAccountLockedTime: time(now - 2 * 3600000),
+          pwdPolicySubentry: 'cn=short,dc=x',
+        },
+      ],
+      [
+        {
+          dn: 'uid=locked,dc=x',
+          uid: 'locked',
+          pwdAccountLockedTime: time(now - 60000),
+          pwdFailureTime: [time(now - 70000), time(now - 60000)],
+          pwdPolicySubentry: 'cn=short,dc=x',
+          [LINK]: 'ou=sales,dc=x',
+        },
+        {
+          dn: 'uid=forever,dc=x',
+          pwdAccountLockedTime: time(now - 30 * DAY),
+          pwdPolicySubentry: 'cn=forever,dc=x',
+        },
+      ],
+    ];
+    const { accounts, truncated } = await plugin.findLockedAccounts(10);
+    expect(accounts.map(a => a.dn)).to.deep.equal([
+      'uid=locked,dc=x',
+      'uid=forever,dc=x',
+    ]);
+    expect(accounts[0]).to.include({
+      uid: 'locked',
+      failureCount: 2,
+      [LINK]: 'ou=sales,dc=x',
+    });
+    expect(accounts[1]).not.to.have.property(LINK);
+    expect(truncated).to.equal(false);
+    // Paged, and asking for the link the authorization plugins judge on
+    expect(asked?.paged).to.deep.equal({ pageSize: 100 });
+    expect(asked?.attributes).to.include(LINK);
+  });
+
+  it('stops at the limit, saying more matched', async () => {
+    const now = Date.now();
+    pages = [
+      ['a', 'b', 'c'].map(uid => ({
+        dn: `uid=${uid},dc=x`,
+        pwdAccountLockedTime: time(now - 60000),
+        pwdPolicySubentry: 'cn=short,dc=x',
+      })),
+    ];
+    let listed = await plugin.findLockedAccounts(2);
+    expect(listed.accounts).to.have.length(2);
+    expect(listed.truncated).to.equal(true);
+    listed = await plugin.findLockedAccounts(3);
+    expect(listed.accounts).to.have.length(3);
+    expect(listed.truncated).to.equal(false);
+  });
+
+  it('serves what it read before the size limit, said incomplete', async () => {
+    pages = [
+      [
+        {
+          dn: 'uid=a,dc=x',
+          pwdAccountLockedTime: time(Date.now() - 60000),
+          pwdPolicySubentry: 'cn=short,dc=x',
+        },
+      ],
+    ];
+    failure = Object.assign(new Error('Size Limit Exceeded'), { code: 4 });
+    const listed = await plugin.findLockedAccounts(10);
+    expect(listed.accounts.map(a => a.dn)).to.deep.equal(['uid=a,dc=x']);
+    expect(listed.truncated).to.equal(true);
+    // Said once, not on every listing
+    expect((await plugin.findLockedAccounts(10)).truncated).to.equal(true);
+    expect(warnings).to.have.length(1);
+    expect(warnings[0]).to.match(/size limit/);
+  });
+
+  it('still fails on any other error', async () => {
+    failure = Object.assign(new Error('Busy'), { code: 51 });
+    let thrown: unknown;
+    await plugin.findLockedAccounts(10).catch(error => (thrown = error));
+    expect(thrown).to.equal(failure);
+  });
+
+  it('lists the soonest expiries first, at most the limit', async () => {
+    const now = Date.now();
+    // Changed 9, 8 and 5 days ago under a 10-day maximum age
+    pages = [
+      [8, 9, 5].map(ago => ({
+        dn: `uid=ago${ago},dc=x`,
+        pwdChangedTime: time(now - ago * DAY),
+        pwdPolicySubentry: 'cn=short,dc=x',
+        [LINK]: `ou=o${ago},dc=x`,
+      })),
+    ];
+    let listed = await plugin.findExpiringPasswords(7, 2);
+    expect(listed.users.map(u => u.dn)).to.deep.equal([
+      'uid=ago9,dc=x',
+      'uid=ago8,dc=x',
+    ]);
+    expect(listed.users[0]).to.include({
+      [LINK]: 'ou=o9,dc=x',
+      daysUntilExpiration: 1,
+    });
+    expect(listed.truncated).to.equal(true);
+    listed = await plugin.findExpiringPasswords(7, 3);
+    expect(listed.users).to.have.length(3);
+    expect(listed.truncated).to.equal(false);
   });
 });
 
