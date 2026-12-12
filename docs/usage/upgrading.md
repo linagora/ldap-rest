@@ -77,6 +77,19 @@ and set both options. Until both are set, the links store nothing and grant
 nothing
 ([details](plugins/auth/authz-linid1.md#helpdesk-and-reader-roles)).
 
+### Addressed hand-overs need a schema amendment
+
+**Who is affected:** a deployment with a transit branch that wants a
+hand-over to name the organization the entry is for.
+
+Nothing changes until `--authz-transit-target-attribute` and
+`--authz-transit-note-attribute` are set. Add the two attributes to the
+directory's schema first (see
+[`twake-transit-address-schema-amendment.ldif`](../client-development/examples/ldif/twake-transit-address-schema-amendment.ldif)),
+then set both options: the server refuses to start with only one of them, or
+with no `--authz-transit-branch`
+([details](plugins/auth/authz-linid1.md#handing-an-entry-over-to-an-organization)).
+
 ### Scheduled lifecycle task
 
 **Who is affected:** every Twake-schema deployment. The scheduled disable date

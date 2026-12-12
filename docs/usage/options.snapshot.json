@@ -281,10 +281,22 @@
     "env": "DM_AUTHZ_TRANSIT_BRANCH"
   },
   {
+    "cli": "--authz-transit-note-attribute",
+    "type": "string",
+    "default": "",
+    "env": "DM_AUTHZ_TRANSIT_NOTE_ATTRIBUTE"
+  },
+  {
     "cli": "--authz-transit-origin-attribute",
     "type": "string",
     "default": "",
     "env": "DM_AUTHZ_TRANSIT_ORIGIN_ATTRIBUTE"
+  },
+  {
+    "cli": "--authz-transit-target-attribute",
+    "type": "string",
+    "default": "",
+    "env": "DM_AUTHZ_TRANSIT_TARGET_ATTRIBUTE"
   },
   {
     "cli": "--authz-unresolved-user",

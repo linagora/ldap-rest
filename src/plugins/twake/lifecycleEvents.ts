@@ -5,7 +5,8 @@
  * directory write itself, so every API that writes the entry announces the
  * same thing: created, role changed, disabled, enabled, updated, members
  * added or removed, deleted. Also what `core/twake/lifecycleSchedule` says is
- * coming: a disable or a deletion due soon.
+ * coming: a disable or a deletion due soon; and an entry handed over in
+ * transit to an organization.
  *
  * Which entries are accounts, which attributes carry the role, the lock and
  * the deletion, and where each event goes are configuration: see
@@ -16,7 +17,7 @@ import fs from 'node:fs';
 
 import DmPlugin, { type Role } from '../../abstract/plugin.js';
 import type { DM } from '../../bin/index.js';
-import type { Hooks, LifecycleDue } from '../../hooks.js';
+import type { Hooks, LifecycleDue, TransitHandOver } from '../../hooks.js';
 import type { ChangeContext } from '../../lib/changeContext.js';
 import { extractLdapCode } from '../../lib/ldapCodes.js';
 import type {
@@ -55,6 +56,7 @@ export const LIFECYCLE_EVENTS = [
   'deleted',
   'disableDue',
   'deletionDue',
+  'handedOver',
 ] as const;
 export type LifecycleEvent = (typeof LIFECYCLE_EVENTS)[number];
 
@@ -97,6 +99,8 @@ interface EventContext {
   deletedAt?: Date;
   /** On `disableDue` and `deletionDue`, what is due */
   due?: LifecycleDue;
+  /** On `handedOver`, who the entry is for */
+  handOver?: TransitHandOver;
 }
 
 /** The time of a deletion, as `deleted` publishes it. */
@@ -107,6 +111,10 @@ const DUE_AT = '$dueAt';
 const DAYS_LEFT = '$daysLeft';
 const REMINDER_DAYS = '$reminderDays';
 
+/** What `handedOver` carries beside the entry. */
+const TRANSIT_TARGET = '$transitTarget';
+const TRANSIT_NOTE = '$transitNote';
+
 /** Sources that name no attribute of the entry. */
 const COMPUTED = new Set([
   '$now',
@@ -114,6 +122,8 @@ const COMPUTED = new Set([
   DUE_AT,
   DAYS_LEFT,
   REMINDER_DAYS,
+  TRANSIT_TARGET,
+  TRANSIT_NOTE,
 ]);
 
 /**
@@ -180,7 +190,7 @@ function optionalCondition(
  * dropped.
  */
 const MEMBER_SOURCE =
-  /^(?:[^$].*|\$(?!(?:now|deletedAt|dueAt|daysLeft|reminderDays)$)[A-Za-z][A-Za-z0-9-]*)$/;
+  /^(?:[^$].*|\$(?!(?:now|deletedAt|dueAt|daysLeft|reminderDays|transitTarget|transitNote)$)[A-Za-z][A-Za-z0-9-]*)$/;
 
 function memberList(value: unknown): MemberList | undefined {
   if (!isObject(value)) return undefined;
@@ -335,6 +345,8 @@ export default class TwakeLifecycleEvents extends DmPlugin {
       )
     )
       delete this.hooks.onLifecycleDue;
+    if (!this.rules.some(r => r.targets.handedOver?.length))
+      delete this.hooks.onTransitHandOver;
     // An operational attribute such as pwdAccountLockedTime or entryUUID is
     // in neither side of onLdapEntryChange unless asked for by name.
     // The deletion date too: `$deletedAt` reads it without a rule naming it.
@@ -401,7 +413,24 @@ export default class TwakeLifecycleEvents extends DmPlugin {
     // A throw, or `false`, leaves the reminder unrecorded: the schedule
     // raises it again at its next run.
     onLifecycleDue: (due: LifecycleDue) => this.due(due),
+    onTransitHandOver: (handOver: TransitHandOver) => this.handedOver(handOver),
   };
+
+  /** Publish a hand-over to an organization. */
+  private async handedOver(handOver: TransitHandOver): Promise<void> {
+    const found = this.match(handOver.dn);
+    if (!found?.rule.targets.handedOver?.length) return;
+    const entry = await this.readEntry(handOver.dn);
+    if (!entry || isTombstone(entry, this.attrs)) return;
+    await this.publish(found.rule, 'handedOver', {
+      entryDn: handOver.dn,
+      before: entry,
+      after: entry,
+      dn: found.groups,
+      change: handOver.context,
+      handOver,
+    });
+  }
 
   /** Publish a reminder; whether this plugin took it. */
   private async due(due: LifecycleDue): Promise<boolean> {
@@ -629,6 +658,8 @@ export default class TwakeLifecycleEvents extends DmPlugin {
       return ctx.due ? String(ctx.due.daysLeft) : undefined;
     if (source === REMINDER_DAYS)
       return ctx.due ? String(ctx.due.reminderDays) : undefined;
+    if (source === TRANSIT_TARGET) return ctx.handOver?.target;
+    if (source === TRANSIT_NOTE) return ctx.handOver?.note;
     let expr = source.slice(1);
     const domain = expr.endsWith('|domain');
     if (domain) expr = expr.slice(0, -'|domain'.length);
@@ -728,8 +759,8 @@ export default class TwakeLifecycleEvents extends DmPlugin {
       }
       const message: Record<string, unknown> = {};
       // A payload made of `$changed.` fields says what changed: with none of
-      // them changed, there is nothing to say. A reminder is about no write,
-      // so it says what it is about anyway.
+      // them changed, there is nothing to say. A reminder or a hand-over is
+      // read after the write, so it says what it is about anyway.
       let watches = false;
       let changed = false;
       // Only tombstones came or went: nobody to announce.
@@ -760,7 +791,7 @@ export default class TwakeLifecycleEvents extends DmPlugin {
         delivered = false;
         continue;
       }
-      if (empty || (watches && !changed && !ctx.due)) continue;
+      if (empty || (watches && !changed && !ctx.due && !ctx.handOver)) continue;
       const messageId = ctx.due ? dueMessageId(ctx.due, target) : randomUUID();
       const log = {
         plugin: this.name,

@@ -233,7 +233,9 @@ interface Config {
     authz_per_route?: string[];
     authz_scope_source?: string;
     authz_transit_branch?: string;
+    authz_transit_note_attribute?: string;
     authz_transit_origin_attribute?: string;
+    authz_transit_target_attribute?: string;
     // (undocumented)
     authz_unresolved_user?: string;
     // (undocumented)
@@ -976,6 +978,7 @@ interface Hooks {
     // (undocumented)
     onLdapQuotaChange?: (dn: string, mail: string, oldQuota: number, newQuota: number) => MaybePromise<void>;
     onLifecycleDue?: (due: LifecycleDue) => MaybePromise<boolean>;
+    onTransitHandOver?: (handOver: TransitHandOver) => MaybePromise<void>;
     // (undocumented)
     scimbulkdone?: VoidHook<[BulkResponse]>;
     scimbulkoperation?: ChainedHook<[string, string, Request_2?]>;
@@ -1403,6 +1406,14 @@ interface SyntaxDefinition {
     desc?: string;
     // (undocumented)
     oid: string;
+}
+
+// @public
+interface TransitHandOver {
+    context: ChangeContext;
+    dn: string;
+    note?: string;
+    target: string;
 }
 
 // @public (undocumented)

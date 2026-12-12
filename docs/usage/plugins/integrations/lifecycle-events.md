@@ -37,6 +37,8 @@ that changes nothing publishes nothing.
 - `disableDue`, `deletionDue`: an account's disable or deletion date is
   near. Raised by [`core/twake/lifecycleSchedule`](../twake/lifecycle-schedule.md#reminders),
   not by a write; see [Reminders](#reminders).
+- `handedOver`: an entry is handed over in transit to an organization, or
+  given another one there; see [Hand-overs](#hand-overs).
 
 An account is locked when its lock attribute holds the lock value, by default
 the ppolicy administrative lock `000001010000Z`. Any other value, such as the
@@ -224,10 +226,14 @@ Payload and `when` values are sources:
   event, the day the action is taken (midnight UTC, ISO 8601), the whole days
   left until then, and the reminder delay, in days, this event is for. Left
   out of any other event.
+- `$transitTarget`, `$transitNote`: in a `handedOver` event, the
+  organization the entry is handed over to, and the note for its
+  administrators, when there is one. Left out of any other event.
 - anything else: the value itself
 
-`$now`, `$deletedAt`, `$dueAt`, `$daysLeft` and `$reminderDays` are reserved:
-they never read an attribute of that name.
+`$now`, `$deletedAt`, `$dueAt`, `$daysLeft`, `$reminderDays`,
+`$transitTarget` and `$transitNote` are reserved: they never read an
+attribute of that name.
 
 `$attr` and `$previous.attr` carry the first value of a multi-valued
 attribute. A source with no value leaves its field out. Every attribute a
@@ -322,6 +328,32 @@ A reminder that a target did not get (no broker, a publish error) is raised
 again at the next run, to every target that applies, with the same AMQP
 `messageId` per reminder and target, so a consumer can drop a copy it already
 handled. Unlike the other events, it is not lost.
+
+## Hand-overs
+
+`handedOver` is published once a hand-over addressed to an organization has
+landed ([transit](../auth/authz-linid1.md#handing-an-entry-over-to-an-organization)):
+the entry is read as it is then, as for a [reminder](#reminders), and
+`$context.*` says who handed it over. A hand-over to no organization
+publishes nothing. The plugin subscribes to hand-overs only when a rule has a
+`handedOver` target. Like a change of state, a hand-over whose publication
+fails is logged and not published again.
+
+LDAP-Rest sends no mail: a consumer tells the administrators of
+`$transitTarget`, if it wants to.
+
+```json
+"handedOver": {
+  "routingKey": "entry.transit.handed-over",
+  "payload": {
+    "id": "$dn.id",
+    "displayName": "$displayName",
+    "for": "$transitTarget",
+    "note": "$transitNote",
+    "by": "$context.actor"
+  }
+}
+```
 
 ## Feeding Twake Quota
 

@@ -87,13 +87,15 @@ export default class AuthzPerBranch extends AuthzBase {
     // and the base has no other way to be subscribed.
     const onDelete = this.declaredByBase.ldapdeletedone;
     const onRename = this.declaredByBase.ldaprenamedone;
+    const onModify = this.declaredByBase.ldapmodifydone;
     const forget = (): void => this.forgetGroups();
 
     this.hooks = {
       ...this.declaredByBase,
       ldapadddone: forget,
-      ldapmodifydone: (_dn, changes): void => {
+      ldapmodifydone: (dn, changes, op, context): MaybePromise<void> => {
         if (this.touchesMembership(changes)) forget();
+        return onModify?.(dn, changes, op, context);
       },
       ldapdeletedone: (dn, context): MaybePromise<void> => {
         forget();

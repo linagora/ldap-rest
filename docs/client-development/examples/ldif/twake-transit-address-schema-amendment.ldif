@@ -1,0 +1,54 @@
+# LDAP Schema Amendment for an addressed hand-over in transit
+#
+# Adds the two attributes an entry in transit keeps its addressee and a note
+# in (--authz-transit-target-attribute / --authz-transit-note-attribute, see
+# docs/usage/plugins/auth/authz-linid1.md), and allows them on every class
+# carrying twakeDepartmentLink: accounts (twakeWhitePages) and groups
+# (twakeGroup, twakeStaticGroup). The names below match the documentation; a
+# deployment may name any attribute and point the options at it.
+#
+# Nothing is addressed until those two options name the attributes: this
+# amendment only lets the directory store them.
+#
+# Installation:
+#   ldapmodify -Y EXTERNAL -H ldapi:/// -f twake-transit-address-schema-amendment.ldif
+#
+# Or merge these lines into your existing twake.ldif schema file.
+#
+# The schema entry ({3}twake), the attribute-type indices ({N}), the OID
+# suffixes (TwakeAttributType:N) and the object-class indices ({W}, {G},
+# {S}) below are placeholders: replace them with your directory's values.
+# List the current schema first:
+#   ldapsearch -Y EXTERNAL -H ldapi:/// -b cn={3}twake,cn=schema,cn=config olcAttributeTypes olcObjectClasses
+
+# Two new attribute types, after the last twake attribute type.
+dn: cn={3}twake,cn=schema,cn=config
+changetype: modify
+add: olcAttributeTypes
+olcAttributeTypes: {N} ( TwakeAttributType:N NAME 'twakeTransitTarget' DESC 'Organization an entry in transit is handed over to' SUP distinguishedName SINGLE-VALUE )
+olcAttributeTypes: {N+1} ( TwakeAttributType:N+1 NAME 'twakeTransitNote' DESC 'Note for the administrators of the organization an entry in transit is handed over to' EQUALITY caseIgnoreMatch SUBSTR caseIgnoreSubstringsMatch SYNTAX 1.3.6.1.4.1.1466.115.121.1.15{500} SINGLE-VALUE )
+
+# Add both to the MAY list of each class, keeping what it already holds: each
+# class is deleted by its index and added back at the same index, in one
+# modify. A `replace: olcObjectClasses` would instead drop every other class
+# of the schema. Copy your deployment's current definitions and append the
+# two attributes to their MAY lists.
+dn: cn={3}twake,cn=schema,cn=config
+changetype: modify
+delete: olcObjectClasses
+olcObjectClasses: {W}
+-
+add: olcObjectClasses
+olcObjectClasses: {W}( TwakeObjectClass:1 NAME 'twakeWhitePages' DESC 'ObjectClass for Twake account' SUP top AUXILIARY MAY ( sn $ givenname $ cn $ displayName $ personalTitle $ title $ rank $ postalAddress $ postalCode $ l $ mobile $ telephoneNumber $ facsimileTelephoneNumber $ departmentNumber $ twakeDepartmentLink $ TwakeDepartmentPath $ twakeCozyDomain $ twakeDriveQuota $ twakeTransitTarget $ twakeTransitNote ) )
+-
+delete: olcObjectClasses
+olcObjectClasses: {G}
+-
+add: olcObjectClasses
+olcObjectClasses: {G}( TwakeObjectClass:5 NAME 'twakeGroup' DESC 'Twake group extensions (AUXILIARY)' SUP top AUXILIARY MAY ( mail $ twakeMailboxType $ twakeDepartmentLink $ twakeDepartmentPath $ twakeListType $ twakeGroupAdminOrgLink $ twakeTransitTarget $ twakeTransitNote ) )
+-
+delete: olcObjectClasses
+olcObjectClasses: {S}
+-
+add: olcObjectClasses
+olcObjectClasses: {S}( TwakeObjectClass:6 NAME 'twakeStaticGroup' DESC 'Twake: static group' SUP groupOfNames STRUCTURAL MAY ( twakeDepartmentLink $ twakeDepartmentPath $ twakeListType $ mail $ twakeMailboxType $ twakeGroupAdminOrgLink $ twakeTransitTarget $ twakeTransitNote ) )

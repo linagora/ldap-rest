@@ -1,0 +1,528 @@
+/**
+ * `--authz-transit-target-attribute` and `--authz-transit-note-attribute`:
+ * a hand-over says which organization the entry is for, with a note; only
+ * an administrator writing that organization, or a branch above it, claims
+ * the entry, and the hand-over is announced through `onTransitHandOver`.
+ */
+import { expect } from 'chai';
+import supertest from 'supertest';
+import type { Response } from 'express';
+
+import { DM } from '../../../src/bin';
+import type { TransitHandOver } from '../../../src/hooks';
+import type {
+  AttributesList,
+  SearchResult,
+} from '../../../src/lib/ldapActions';
+import AuthBase, { type DmRequest } from '../../../src/lib/auth/base';
+import type { Role } from '../../../src/abstract/plugin';
+import AuthzLinid1 from '../../../src/plugins/auth/authzLinid1';
+import AuthzScope from '../../../src/plugins/auth/authzScope';
+import LdapFlatGeneric from '../../../src/plugins/ldap/flatGeneric';
+import LdapGroups from '../../../src/plugins/ldap/groups';
+import LdapOrganizations from '../../../src/plugins/ldap/organizations';
+import { skipIfMissingEnvVars } from '../../helpers/env';
+
+class TestAuthPlugin extends AuthBase {
+  name = 'testAuth';
+  roles: Role[] = ['auth'] as const;
+  authMethod(req: DmRequest, res: Response, next: () => void): void {
+    const user = req.headers['x-test-user'];
+    if (typeof user === 'string' && user) {
+      req.user = user;
+      return next();
+    }
+    res.status(401).json({ error: 'Unauthorized' });
+  }
+}
+
+const TARGET = 'twakeTransitTarget';
+const NOTE = 'twakeTransitNote';
+const SENDER = 'addr.sender';
+const ENGINEER = 'addr.engineer';
+const MARKETER = 'addr.marketer';
+const as = (uid: string): Record<string, string> => ({
+  'X-Test-User': uid,
+  Accept: 'application/json',
+});
+
+interface Ctx {
+  server: DM;
+  request: ReturnType<typeof supertest>;
+  userBranch: string;
+  groupBranch: string;
+  sales: string;
+  engineering: string;
+  backend: string;
+  marketing: string;
+  transit: string;
+  /** The values of one attribute of an entry, read as the server */
+  stored(dn: string, attr: string): Promise<string[]>;
+}
+
+/**
+ * A server with a transit branch, the address options as given, and three
+ * administrators: of Sales, of Engineering (above Backend), of Marketing.
+ */
+function addressSuite(
+  title: string,
+  options: { target?: string; note?: string },
+  accounts: string[],
+  groups: string[],
+  tests: (ctx: Ctx) => void
+): void {
+  describe(title, function () {
+    const ctx = {} as Ctx;
+    const saved: Record<string, string | undefined> = {};
+
+    before(function () {
+      skipIfMissingEnvVars(this, [
+        'DM_LDAP_DN',
+        'DM_LDAP_PWD',
+        'DM_LDAP_BASE',
+        'DM_LDAP_TOP_ORGANIZATION',
+      ]);
+    });
+
+    before(async function () {
+      this.timeout(30000);
+      const top = process.env.DM_LDAP_TOP_ORGANIZATION as string;
+      ctx.userBranch = `ou=users,${process.env.DM_LDAP_BASE}`;
+      ctx.sales = `ou=AddrSales,${top}`;
+      ctx.engineering = `ou=AddrEngineering,${top}`;
+      ctx.backend = `ou=AddrBackend,${ctx.engineering}`;
+      ctx.marketing = `ou=AddrMarketing,${top}`;
+      ctx.transit = `ou=AddrTransit,${top}`;
+
+      const env: Record<string, string | undefined> = {
+        DM_AUTHZ_TRANSIT_BRANCH: ctx.transit,
+        DM_AUTHZ_TRANSIT_TARGET_ATTRIBUTE: options.target,
+        DM_AUTHZ_TRANSIT_NOTE_ATTRIBUTE: options.note,
+        DM_LDAP_FLAT_SCHEMA: './static/schemas/twake/users.json',
+      };
+      for (const [key, value] of Object.entries(env)) {
+        saved[key] = process.env[key];
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+
+      ctx.server = new DM();
+      await ctx.server.ready;
+      const groupsPlugin = new LdapGroups(ctx.server);
+      ctx.groupBranch = groupsPlugin.base as string;
+      const dnOf = (uid: string): string => `uid=${uid},${ctx.userBranch}`;
+
+      for (const dn of [ctx.backend, ctx.engineering, ctx.sales])
+        await ctx.server.ldap.delete(dn).catch(() => undefined);
+      for (const [dn, ou, admins] of [
+        [ctx.sales, 'AddrSales', [SENDER]],
+        [ctx.engineering, 'AddrEngineering', [ENGINEER]],
+        [ctx.backend, 'AddrBackend', []],
+        [ctx.marketing, 'AddrMarketing', [MARKETER]],
+        [ctx.transit, 'AddrTransit', []],
+      ] as [string, string, string[]][]) {
+        await ctx.server.ldap.delete(dn).catch(() => undefined);
+        await ctx.server.ldap.add(dn, {
+          objectClass: ['top', 'organizationalUnit', 'twakeDepartment'],
+          ou,
+          twakeDepartmentPath: ou,
+          ...(admins.length ? { twakeLocalAdminLink: admins.map(dnOf) } : {}),
+        });
+      }
+
+      const account = (uid: string, org: string): AttributesList => ({
+        objectClass: ['top', 'twakeAccount', 'twakeWhitePages'],
+        uid,
+        cn: uid,
+        sn: 'Address',
+        givenName: 'Test',
+        displayName: 'Test Address',
+        mail: `${uid}@example.com`,
+        twakeDepartmentLink: org,
+        twakeDepartmentPath: 'AddrOrg',
+      });
+      for (const uid of [SENDER, ENGINEER, MARKETER, ...accounts]) {
+        await ctx.server.ldap.delete(dnOf(uid)).catch(() => undefined);
+        await ctx.server.ldap.add(
+          dnOf(uid),
+          account(
+            uid,
+            uid === ENGINEER
+              ? ctx.engineering
+              : uid === MARKETER
+                ? ctx.marketing
+                : ctx.sales
+          )
+        );
+      }
+      for (const cn of groups) {
+        const dn = `cn=${cn},${ctx.groupBranch}`;
+        await ctx.server.ldap.delete(dn).catch(() => undefined);
+        await ctx.server.ldap.add(dn, {
+          objectClass: ['top', 'groupOfNames', 'twakeStaticGroup'],
+          cn,
+          member: dnOf(SENDER),
+          twakeDepartmentLink: ctx.sales,
+          twakeDepartmentPath: 'AddrSales',
+        });
+      }
+
+      await ctx.server.registerPlugin(
+        'testAuth',
+        new TestAuthPlugin(ctx.server)
+      );
+      await ctx.server.registerPlugin(
+        'authzLinid1',
+        new AuthzLinid1(ctx.server)
+      );
+      await ctx.server.registerPlugin(
+        'ldapFlatGeneric',
+        new LdapFlatGeneric(ctx.server)
+      );
+      await ctx.server.registerPlugin('ldapGroups', groupsPlugin);
+      await ctx.server.registerPlugin(
+        'ldapOrganizations',
+        new LdapOrganizations(ctx.server)
+      );
+      const scope = new AuthzScope(ctx.server);
+      await ctx.server.registerPlugin('authzScope', scope);
+      scope.afterLoad();
+      ctx.server.setupErrorMiddleware();
+      ctx.request = supertest(ctx.server.app);
+    });
+
+    after(async () => {
+      if (!ctx.server) return;
+      for (const uid of [SENDER, ENGINEER, MARKETER, ...accounts])
+        await ctx.server.ldap
+          .delete(`uid=${uid},${ctx.userBranch}`)
+          .catch(() => undefined);
+      for (const cn of groups)
+        await ctx.server.ldap
+          .delete(`cn=${cn},${ctx.groupBranch}`)
+          .catch(() => undefined);
+      for (const dn of [
+        ctx.backend,
+        ctx.engineering,
+        ctx.sales,
+        ctx.marketing,
+        ctx.transit,
+      ])
+        await ctx.server.ldap.delete(dn).catch(() => undefined);
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    });
+
+    ctx.stored = async (dn: string, attr: string): Promise<string[]> => {
+      const res = (await ctx.server.ldap.search(
+        { paged: false, scope: 'base', attributes: [attr] },
+        dn
+      )) as SearchResult;
+      const value = res.searchEntries[0]?.[attr];
+      if (value === undefined) return [];
+      return (Array.isArray(value) ? value : [value]).map(String);
+    };
+
+    tests(ctx);
+  });
+}
+
+const HANDED = 'addr.handed';
+const CLAIMED = 'addr.claimed';
+const REDIRECTED = 'addr.redirected';
+const OPEN = 'addr.open';
+const NOTED = 'addr.noted';
+const ELSEWHERE = 'addr.elsewhere';
+const NOT_ORG = 'addr.notorg';
+const LONG = 'addr.long';
+const GROUP = 'addr-group';
+
+addressSuite(
+  'Transit: handing an entry over to an organization',
+  { target: TARGET, note: NOTE },
+  [HANDED, CLAIMED, REDIRECTED, OPEN, NOTED, ELSEWHERE, NOT_ORG, LONG],
+  [GROUP],
+  ctx => {
+    const userDn = (uid: string): string => `uid=${uid},${ctx.userBranch}`;
+    const move = (
+      uid: string,
+      caller: string,
+      body: Record<string, string>
+    ): supertest.Test =>
+      ctx.request
+        .post(`/api/v1/ldap/users/${uid}/move`)
+        .set(as(caller))
+        .send(body);
+    const handOver = (
+      uid: string,
+      extra: Record<string, string> = {}
+    ): supertest.Test =>
+      move(uid, SENDER, { targetOrgDn: ctx.transit, ...extra });
+
+    let announced: TransitHandOver[];
+    const listen = (handOver: TransitHandOver): void => {
+      announced.push(handOver);
+    };
+    before(() => {
+      ctx.server.hookBus.subscribe('onTransitHandOver', listen);
+    });
+    after(() => {
+      ctx.server?.hookBus.unsubscribe('onTransitHandOver', listen);
+    });
+    beforeEach(() => {
+      announced = [];
+    });
+
+    it('keeps the addressee and the note on the entry in transit', async () => {
+      const res = await handOver(HANDED, {
+        transitTarget: ctx.backend,
+        transitNote: 'Moves to Backend on 5 January',
+      });
+      expect(res.status, JSON.stringify(res.body)).to.equal(200);
+      expect(await ctx.stored(userDn(HANDED), TARGET)).to.deep.equal([
+        ctx.backend,
+      ]);
+      expect(await ctx.stored(userDn(HANDED), NOTE)).to.deep.equal([
+        'Moves to Backend on 5 January',
+      ]);
+    });
+
+    it('announces the addressed hand-over once', async () => {
+      const res = await handOver(ELSEWHERE, {
+        transitTarget: ctx.marketing,
+        transitNote: 'For Marketing',
+      });
+      expect(res.status, JSON.stringify(res.body)).to.equal(200);
+      await ctx.server.hookBus.settled();
+      expect(announced).to.have.length(1);
+      expect(announced[0].dn.toLowerCase()).to.equal(
+        userDn(ELSEWHERE).toLowerCase()
+      );
+      expect(announced[0].target).to.equal(ctx.marketing);
+      expect(announced[0].note).to.equal('For Marketing');
+      expect(announced[0].context.actor).to.be.a('string');
+    });
+
+    it('returns both with the entry and in the transit listing', async () => {
+      const entry = await ctx.request
+        .get(`/api/v1/ldap/users/${HANDED}`)
+        .set(as(MARKETER));
+      expect(entry.status, JSON.stringify(entry.body)).to.equal(200);
+      expect(String(entry.body[TARGET])).to.equal(ctx.backend);
+      expect(String(entry.body[NOTE])).to.equal(
+        'Moves to Backend on 5 January'
+      );
+
+      const listing = await ctx.request
+        .get(
+          `/api/v1/ldap/organizations/${encodeURIComponent(ctx.transit)}/subnodes`
+        )
+        .set(as(MARKETER));
+      expect(listing.status, JSON.stringify(listing.body)).to.equal(200);
+      const row = (listing.body as AttributesList[]).find(
+        one => String(one.uid) === HANDED
+      );
+      expect(row, 'listed in transit').to.not.equal(undefined);
+      expect(String(row![TARGET])).to.equal(ctx.backend);
+    });
+
+    it('lets no one but the addressee claim it', async () => {
+      const res = await move(HANDED, MARKETER, {
+        targetOrgDn: ctx.marketing,
+      });
+      expect(res.status).to.equal(403);
+      expect(await ctx.stored(userDn(HANDED), TARGET)).to.deep.equal([
+        ctx.backend,
+      ]);
+    });
+
+    it('lets no one but the addressee give it another addressee', async () => {
+      const res = await move(HANDED, MARKETER, {
+        targetOrgDn: ctx.transit,
+        transitTarget: ctx.marketing,
+      });
+      expect(res.status).to.equal(403);
+      expect(await ctx.stored(userDn(HANDED), TARGET)).to.deep.equal([
+        ctx.backend,
+      ]);
+    });
+
+    it('lets an administrator above the addressee claim it, and clears both', async () => {
+      const first = await handOver(CLAIMED, {
+        transitTarget: ctx.backend,
+        transitNote: 'Yours',
+      });
+      expect(first.status, JSON.stringify(first.body)).to.equal(200);
+      const res = await move(CLAIMED, ENGINEER, {
+        targetOrgDn: ctx.engineering,
+      });
+      expect(res.status, JSON.stringify(res.body)).to.equal(200);
+      expect(await ctx.stored(userDn(CLAIMED), TARGET)).to.deep.equal([]);
+      expect(await ctx.stored(userDn(CLAIMED), NOTE)).to.deep.equal([]);
+    });
+
+    it('lets the addressee give it another addressee', async () => {
+      const first = await handOver(REDIRECTED, {
+        transitTarget: ctx.backend,
+      });
+      expect(first.status, JSON.stringify(first.body)).to.equal(200);
+      const res = await move(REDIRECTED, ENGINEER, {
+        targetOrgDn: ctx.transit,
+        transitTarget: ctx.marketing,
+      });
+      expect(res.status, JSON.stringify(res.body)).to.equal(200);
+      await ctx.server.hookBus.settled();
+      expect(await ctx.stored(userDn(REDIRECTED), TARGET)).to.deep.equal([
+        ctx.marketing,
+      ]);
+      expect(announced.map(one => one.target)).to.deep.equal([
+        ctx.backend,
+        ctx.marketing,
+      ]);
+    });
+
+    it('leaves an entry with no addressee to any administrator', async () => {
+      const first = await handOver(OPEN);
+      expect(first.status, JSON.stringify(first.body)).to.equal(200);
+      await ctx.server.hookBus.settled();
+      expect(announced).to.have.length(0);
+      const res = await move(OPEN, MARKETER, { targetOrgDn: ctx.marketing });
+      expect(res.status, JSON.stringify(res.body)).to.equal(200);
+    });
+
+    it('takes a note without an addressee', async () => {
+      const first = await handOver(NOTED, { transitNote: 'Anyone' });
+      expect(first.status, JSON.stringify(first.body)).to.equal(200);
+      expect(await ctx.stored(userDn(NOTED), NOTE)).to.deep.equal(['Anyone']);
+      expect(await ctx.stored(userDn(NOTED), TARGET)).to.deep.equal([]);
+      const res = await move(NOTED, MARKETER, { targetOrgDn: ctx.marketing });
+      expect(res.status, JSON.stringify(res.body)).to.equal(200);
+      expect(await ctx.stored(userDn(NOTED), NOTE)).to.deep.equal([]);
+    });
+
+    it('addresses only an organization', async () => {
+      for (const transitTarget of [
+        userDn(MARKETER),
+        `ou=Nowhere,${ctx.marketing}`,
+        ctx.transit,
+      ]) {
+        const res = await handOver(NOT_ORG, { transitTarget });
+        expect(res.status, transitTarget).to.equal(400);
+      }
+      expect(await ctx.stored(userDn(NOT_ORG), TARGET)).to.deep.equal([]);
+    });
+
+    it('writes no addressee on a move that does not end in transit', async () => {
+      const res = await move(NOT_ORG, SENDER, {
+        targetOrgDn: ctx.sales,
+        transitTarget: ctx.backend,
+      });
+      expect(res.status).to.equal(400);
+      expect(await ctx.stored(userDn(NOT_ORG), TARGET)).to.deep.equal([]);
+    });
+
+    it('refuses a note over 500 characters', async () => {
+      const res = await handOver(LONG, { transitNote: 'x'.repeat(501) });
+      expect(res.status).to.equal(400);
+      expect(await ctx.stored(userDn(LONG), NOTE)).to.deep.equal([]);
+      const ok = await handOver(LONG, { transitNote: 'é'.repeat(500) });
+      expect(ok.status, JSON.stringify(ok.body)).to.equal(200);
+    });
+
+    it('addresses a group the same way', async () => {
+      const groupDn = `cn=${GROUP},${ctx.groupBranch}`;
+      const first = await ctx.request
+        .post(`/api/v1/ldap/groups/${GROUP}/move`)
+        .set(as(SENDER))
+        .send({
+          targetOrgDn: ctx.transit,
+          transitTarget: ctx.backend,
+          transitNote: 'Group for Backend',
+        });
+      expect(first.status, JSON.stringify(first.body)).to.equal(200);
+      expect(await ctx.stored(groupDn, TARGET)).to.deep.equal([ctx.backend]);
+      const refused = await ctx.request
+        .post(`/api/v1/ldap/groups/${GROUP}/move`)
+        .set(as(MARKETER))
+        .send({ targetOrgDn: ctx.marketing });
+      expect(refused.status).to.equal(403);
+      const claimed = await ctx.request
+        .post(`/api/v1/ldap/groups/${GROUP}/move`)
+        .set(as(ENGINEER))
+        .send({ targetOrgDn: ctx.backend });
+      expect(claimed.status, JSON.stringify(claimed.body)).to.equal(200);
+      expect(await ctx.stored(groupDn, TARGET)).to.deep.equal([]);
+      expect(await ctx.stored(groupDn, NOTE)).to.deep.equal([]);
+    });
+
+    it('names both attributes in the scope', async () => {
+      const res = await ctx.request.get('/api/v1/authz/scope').set(as(SENDER));
+      expect(res.status, JSON.stringify(res.body)).to.equal(200);
+      expect(res.body.transitAddress).to.deep.equal({
+        targetAttribute: TARGET,
+        noteAttribute: NOTE,
+        noteMaxLength: 500,
+      });
+    });
+
+    it('refuses to start half configured', () => {
+      const config = ctx.server.config;
+      const keep = { ...config };
+      try {
+        config.authz_transit_note_attribute = '';
+        expect(() => new AuthzLinid1(ctx.server)).to.throw(/go together/);
+        config.authz_transit_note_attribute = TARGET;
+        expect(() => new AuthzLinid1(ctx.server)).to.throw(/of their own/);
+        config.authz_transit_note_attribute = NOTE;
+        config.authz_transit_branch = '';
+        expect(() => new AuthzLinid1(ctx.server)).to.throw(
+          /need --authz-transit-branch/
+        );
+      } finally {
+        Object.assign(config, keep);
+      }
+    });
+  }
+);
+
+const PLAIN = 'addr.plain';
+
+addressSuite(
+  'Transit without an addressee configured',
+  {},
+  [PLAIN],
+  [],
+  ctx => {
+    it('refuses an addressee rather than write it unchecked', async () => {
+      const res = await ctx.request
+        .post(`/api/v1/ldap/users/${PLAIN}/move`)
+        .set(as(SENDER))
+        .send({ targetOrgDn: ctx.transit, transitTarget: ctx.backend });
+      expect(res.status).to.equal(400);
+      expect(
+        await ctx.stored(`uid=${PLAIN},${ctx.userBranch}`, TARGET)
+      ).to.deep.equal([]);
+    });
+
+    it('hands over and claims as before', async () => {
+      const res = await ctx.request
+        .post(`/api/v1/ldap/users/${PLAIN}/move`)
+        .set(as(SENDER))
+        .send({ targetOrgDn: ctx.transit });
+      expect(res.status, JSON.stringify(res.body)).to.equal(200);
+      const claimed = await ctx.request
+        .post(`/api/v1/ldap/users/${PLAIN}/move`)
+        .set(as(MARKETER))
+        .send({ targetOrgDn: ctx.marketing });
+      expect(claimed.status, JSON.stringify(claimed.body)).to.equal(200);
+    });
+
+    it('names no attribute in the scope', async () => {
+      const res = await ctx.request.get('/api/v1/authz/scope').set(as(SENDER));
+      expect(res.status, JSON.stringify(res.body)).to.equal(200);
+      expect(res.body.transitAddress).to.equal(null);
+    });
+  }
+);

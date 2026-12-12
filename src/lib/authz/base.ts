@@ -12,7 +12,7 @@ import DmPlugin, { type Role } from '../../abstract/plugin.js';
 import type { DM } from '../../bin/index.js';
 import type { BranchPermissions } from '../../config/args.js';
 import { roleAttribute, type Schema } from '../../config/schema.js';
-import type { Hooks } from '../../hooks.js';
+import type { Hooks, TransitHandOver } from '../../hooks.js';
 import {
   assertIdentityMode,
   identityFor,
@@ -40,6 +40,11 @@ import {
 } from '../utils.js';
 
 import { authzFor, servesRequest } from './composition.js';
+import {
+  TRANSIT_NOTE_MAX_LENGTH,
+  transitAddressAttributes,
+  type TransitAddressAttributes,
+} from './transit.js';
 
 /**
  * Whether two DNs name the same entry, as the directory reads them.
@@ -139,6 +144,7 @@ export default abstract class AuthzBase extends DmPlugin {
           `"${policy}". Known: ${AuthzBase.UNRESOLVED_POLICIES.join(', ')}.`
       );
     }
+    this.assertTransitAddress();
     // Said rather than refused: several authorization plugins share one
     // configuration, and only some of them judge by attachment.
     if (this.config.authz_transit_branch && !this.filtersAttachedEntries())
@@ -478,6 +484,303 @@ export default abstract class AuthzBase extends DmPlugin {
   }
 
   /**
+   * Refuse an addressed hand-over configured so that it cannot work: one of
+   * its two attributes without the other, no transit branch to hand over
+   * through, or an attribute the server already writes for something else.
+   */
+  private assertTransitAddress(): void {
+    const target = String(
+      this.config.authz_transit_target_attribute ?? ''
+    ).trim();
+    const note = String(this.config.authz_transit_note_attribute ?? '').trim();
+    if (!target && !note) return;
+    const where = `${this.constructor.name}: `;
+    if (!target || !note)
+      throw new Error(
+        where +
+          '--authz-transit-target-attribute and ' +
+          '--authz-transit-note-attribute go together: set both or neither'
+      );
+    if (!String(this.config.authz_transit_branch ?? '').trim())
+      throw new Error(
+        where +
+          '--authz-transit-target-attribute and ' +
+          '--authz-transit-note-attribute need --authz-transit-branch'
+      );
+    const taken = [
+      this.config.ldap_organization_link_attribute,
+      this.config.ldap_organization_path_attribute,
+      this.config.authz_transit_origin_attribute,
+    ]
+      .map(name =>
+        String(name ?? '')
+          .trim()
+          .toLowerCase()
+      )
+      .filter(Boolean);
+    if (
+      target.toLowerCase() === note.toLowerCase() ||
+      [target, note].some(name => taken.includes(name.toLowerCase()))
+    )
+      throw new Error(
+        where +
+          '--authz-transit-target-attribute and ' +
+          '--authz-transit-note-attribute must name two attributes of ' +
+          'their own, not each other, the organization link or path, or ' +
+          'the transit origin'
+      );
+  }
+
+  /**
+   * The attributes an entry in transit keeps its addressee and note in:
+   * `--authz-transit-target-attribute` and `--authz-transit-note-attribute`,
+   * with a transit branch to hand it over through. `undefined` addresses
+   * nothing.
+   */
+  transitAddress(): TransitAddressAttributes | undefined {
+    if (this.transitBranch() === undefined) return undefined;
+    return transitAddressAttributes(this.config);
+  }
+
+  /** Whether a modify names an attribute, whatever case it spells it in. */
+  private static changesName(
+    changes: ModifyRequest,
+    attr: string,
+    parts: ('add' | 'replace' | 'delete')[] = ['add', 'replace', 'delete']
+  ): boolean {
+    const key = attr.toLowerCase();
+    return parts.some(part => {
+      const list = changes[part];
+      if (!list) return false;
+      const names = Array.isArray(list) ? list : Object.keys(list);
+      return names.some(name => name.split(';')[0].toLowerCase() === key);
+    });
+  }
+
+  /**
+   * The organization a hand-over is addressed to, as the directory names it.
+   *
+   * Any organization of the tree: the sender needs no right on it. Read as
+   * the server for that reason, and refused alike whether it is missing or
+   * is something else, so that a sender learns nothing more of an entry
+   * they may not read than that it is no organization. The transit branch
+   * is no addressee: an entry handed over to it is for anyone.
+   *
+   * @throws BadRequestError when `dn` names no organization
+   */
+  private async addresseeOrganization(dn: string): Promise<string> {
+    const refused = new BadRequestError(`${dn} is not an organization`);
+    const top = this.config.ldap_top_organization;
+    let inTree: boolean;
+    try {
+      inTree = !!top && isDnInBranch(dn, top);
+    } catch {
+      throw refused;
+    }
+    if (!inTree) throw refused;
+    let entry: AttributesList | undefined;
+    try {
+      // As the server: the addressee is any organization, readable or not
+      const res = (await this.server.ldap.system.search(
+        { paged: false, scope: 'base', attributes: ['objectClass'] },
+        dn
+      )) as SearchResult;
+      entry = res.searchEntries[0];
+    } catch (err) {
+      const code = (err as { code?: unknown })?.code;
+      if (code === 32 || code === 34) throw refused;
+      this.logger.error(
+        `${this.name}: ${dn} could not be read as an addressee: ${String(err)}`
+      );
+      throw new ServiceUnavailableError('Directory unavailable');
+    }
+    if (!entry) throw refused;
+    const organizationClasses = (this.config.ldap_organization_class ?? [])
+      .map(name => name.toLowerCase())
+      .filter(name => name !== 'top');
+    const classes = ([] as unknown[])
+      .concat(entry.objectClass ?? [])
+      .map(name => String(name).toLowerCase());
+    if (
+      organizationClasses.length > 0 &&
+      !organizationClasses.some(name => classes.includes(name))
+    )
+      throw refused;
+    const stored = String(entry.dn);
+    if (this.inTransit(stored))
+      throw new BadRequestError(
+        'The transit branch is not an addressee: hand the entry over ' +
+          'without one to leave it to any administrator'
+      );
+    return stored;
+  }
+
+  /**
+   * A modify with the address of a hand-over checked and kept: the
+   * organization an entry in transit is for, and the note for it.
+   *
+   * Both are written only on an entry the write leaves in transit; the
+   * addressee must be an organization, kept as the directory names it, and
+   * the note one value of at most {@link TRANSIT_NOTE_MAX_LENGTH}
+   * characters. A move out of transit removes both, and so does a hand-over
+   * for what it does not write: an entry arrives in transit with the
+   * address its sender gives it, or none.
+   *
+   * @param dn the entry modified
+   * @param changes the modify as it stands
+   * @returns the modify, with the addressee as stored and the removals added
+   * @throws BadRequestError for an address the write may not give
+   */
+  protected async recordTransitAddress(
+    dn: string,
+    changes: ModifyRequest
+  ): Promise<ModifyRequest> {
+    const address = this.transitAddress();
+    const linkAttr = this.config.ldap_organization_link_attribute;
+    if (!address || !linkAttr) return changes;
+
+    const given = (attr: string): string[] => [
+      ...AuthzBase.valuesOf(changes.replace, attr),
+      ...AuthzBase.valuesOf(changes.add, attr),
+    ];
+    const targets = given(address.target);
+    const notes = given(address.note);
+    const writes = targets.length > 0 || notes.length > 0;
+    const relinks = AuthzBase.changesName(changes, linkAttr);
+    if (!relinks && !writes) return changes;
+
+    let stored: AttributesList | undefined;
+    try {
+      // As the server: the server's bookkeeping of a hand-over, not the caller's read
+      const res = (await this.server.ldap.system.search(
+        {
+          paged: false,
+          scope: 'base',
+          attributes: [linkAttr, address.target, address.note],
+        },
+        dn
+      )) as SearchResult;
+      stored = res.searchEntries[0];
+    } catch (err) {
+      // A missing entry fails the write anyway. Otherwise a move goes on
+      // with nothing to clear, but an address cannot be judged unread.
+      if (writes && (err as { code?: unknown })?.code !== 32)
+        throw new ServiceUnavailableError('Directory unavailable');
+    }
+    if (!stored) return changes;
+
+    const from = organizationLink(AuthzBase.valuesOf(stored, linkAttr));
+    const next = AuthzBase.changesName(changes, linkAttr, ['add', 'replace'])
+      ? organizationLink(given(linkAttr))
+      : relinks
+        ? undefined
+        : from;
+    const wasInTransit = this.inTransit(from);
+    const goesInTransit = this.inTransit(next);
+
+    let out = changes;
+    if (writes) {
+      // An organization carries no link, which reads as "in transit"
+      if (
+        !goesInTransit ||
+        (next === undefined && (await this.isStoredOrganization(dn)))
+      )
+        throw new BadRequestError(
+          `${address.target} and ${address.note} are written only on an ` +
+            'entry left in transit'
+        );
+      if (targets.length > 1 || notes.length > 1)
+        throw new BadRequestError(
+          `${address.target} and ${address.note} hold one value each`
+        );
+      if ([...targets, ...notes].some(value => value.trim() === ''))
+        throw new BadRequestError(
+          `${address.target} and ${address.note} cannot hold an empty value`
+        );
+      if (notes.length > 0 && [...notes[0]].length > TRANSIT_NOTE_MAX_LENGTH)
+        throw new BadRequestError(
+          `${address.note} holds at most ${TRANSIT_NOTE_MAX_LENGTH} characters`
+        );
+      if (targets.length > 0) {
+        const target = await this.addresseeOrganization(targets[0]);
+        const spell = (
+          list: AttributesList | undefined
+        ): AttributesList | undefined =>
+          list &&
+          Object.fromEntries(
+            Object.entries(list).map(([name, value]) => [
+              name,
+              name.split(';')[0].toLowerCase() === address.target.toLowerCase()
+                ? target
+                : value,
+            ])
+          );
+        out = {
+          ...out,
+          ...(out.add ? { add: spell(out.add) } : {}),
+          ...(out.replace ? { replace: spell(out.replace) } : {}),
+        };
+      }
+    }
+
+    // Deleting an attribute the entry does not hold is an LDAP error.
+    if (relinks && (!goesInTransit || !wasInTransit)) {
+      const stale = [address.target, address.note].filter(
+        attr =>
+          AuthzBase.valuesOf(stored, attr).length > 0 &&
+          !AuthzBase.changesName(out, attr)
+      );
+      if (stale.length > 0)
+        out = {
+          ...out,
+          delete: Array.isArray(out.delete)
+            ? [...out.delete, ...stale]
+            : {
+                ...out.delete,
+                ...Object.fromEntries(stale.map(attr => [attr, []])),
+              },
+        };
+    }
+    return out;
+  }
+
+  /**
+   * Announce, once the write has landed, an entry handed over in transit to
+   * an organization: `onTransitHandOver`, for a subscriber to tell its
+   * administrators.
+   *
+   * Every authorization plugin judging by attachment sees the same write,
+   * so the first to see it announces it, and the others find it announced.
+   */
+  private announceHandOver(
+    dn: string,
+    changes: ModifyRequest,
+    context: TransitHandOver['context'] | undefined
+  ): void {
+    const address = this.transitAddress();
+    if (!address || AuthzBase.announced.has(changes)) return;
+    const target = organizationLink([
+      ...AuthzBase.valuesOf(changes.replace, address.target),
+      ...AuthzBase.valuesOf(changes.add, address.target),
+    ]);
+    if (!target) return;
+    AuthzBase.announced.add(changes);
+    const note = [
+      ...AuthzBase.valuesOf(changes.replace, address.note),
+      ...AuthzBase.valuesOf(changes.add, address.note),
+    ][0];
+    this.hookBus.notify('onTransitHandOver', {
+      dn,
+      target,
+      ...(note !== undefined ? { note } : {}),
+      context: context ?? {},
+    });
+  }
+
+  /** The writes {@link announceHandOver} announced already. */
+  private static readonly announced = new WeakSet<ModifyRequest>();
+
+  /**
    * A modify that changes an entry's organization link, with the origin of
    * a hand-over recorded: put in transit, the entry keeps the organization
    * it leaves in {@link transitOriginAttribute}; claimed out of it, it loses
@@ -553,6 +856,17 @@ export default abstract class AuthzBase extends DmPlugin {
           : { ...changes.delete, [origin]: [] },
       };
     return changes;
+  }
+
+  /** What a modify keeps of a hand-over: its origin, its address. */
+  private async transitBookkeeping(
+    dn: string,
+    changes: ModifyRequest
+  ): Promise<ModifyRequest> {
+    return this.recordTransitAddress(
+      dn,
+      await this.recordTransitOrigin(dn, changes)
+    );
   }
 
   /**
@@ -1088,10 +1402,16 @@ export default abstract class AuthzBase extends DmPlugin {
       // the same as one attached to nothing, and is not in transit.
       let read = false;
       let storedLink: string | undefined;
+      const addressAttr = this.transitAddress()?.target;
+      let addressee: string | undefined;
       try {
         // As the server: the judgement's own read: as the caller, it would be judged by itself
         const currentEntry = (await this.server.ldap.system.search(
-          { paged: false, scope: 'base', attributes: [linkAttr] },
+          {
+            paged: false,
+            scope: 'base',
+            attributes: addressAttr ? [linkAttr, addressAttr] : [linkAttr],
+          },
           dn
         )) as SearchResult;
         const entry = currentEntry.searchEntries[0];
@@ -1099,6 +1419,10 @@ export default abstract class AuthzBase extends DmPlugin {
           read = true;
           storedLink = organizationLink(entry[linkAttr]);
           if (storedLink) sourceBranch = storedLink;
+          if (addressAttr)
+            addressee = organizationLink(
+              AuthzBase.valuesOf(entry, addressAttr)
+            );
         }
       } catch {
         // The entry could not be read: its parent branch stands in.
@@ -1109,6 +1433,18 @@ export default abstract class AuthzBase extends DmPlugin {
       const byAttachment = this.filtersAttachedEntries();
       const fromTransit = byAttachment && read && this.inTransit(storedLink);
       const toTransit = byAttachment && this.inTransit(destBranch);
+
+      // Handed over to an organization, an entry is that organization's to
+      // claim, or to give another addressee: write there, or above it.
+      if (
+        fromTransit &&
+        addressee &&
+        !(await this.getUserPermissions(user, addressee)).write
+      )
+        throw new AuthzRefusedError(
+          `User ${req.user} may not claim ${dn}: it is handed over to ` +
+            `${addressee}, and they do not have write permission there`
+        );
 
       if (!fromTransit) {
         const needed = toTransit
@@ -1243,6 +1579,10 @@ export default abstract class AuthzBase extends DmPlugin {
       this.clearResolutionCache();
     },
 
+    ldapmodifydone: (dn, changes, _op, context): void => {
+      this.announceHandOver(dn, changes, context);
+    },
+
     ldapmodifyrequest: async ([dn, changes, opNumber, req]: [
       string,
       ModifyRequest,
@@ -1250,12 +1590,12 @@ export default abstract class AuthzBase extends DmPlugin {
       DmRequest?,
     ]): Promise<[string, ModifyRequest, number, DmRequest?]> => {
       if (this.shouldSkipAuthorization(req)) {
-        return [dn, await this.recordTransitOrigin(dn, changes), opNumber, req];
+        return [dn, await this.transitBookkeeping(dn, changes), opNumber, req];
       }
 
       const user = await this.resolveCaller(req!);
       if (!user) {
-        return [dn, await this.recordTransitOrigin(dn, changes), opNumber, req];
+        return [dn, await this.transitBookkeeping(dn, changes), opNumber, req];
       }
 
       // The entry written, as the directory and the rules name it
@@ -1266,7 +1606,7 @@ export default abstract class AuthzBase extends DmPlugin {
       await this.refuseNamedWriteRule(user, judged, req!);
       await this.guardModifyDomainLinks(user, dn, changes, req!);
 
-      return [dn, await this.recordTransitOrigin(dn, changes), opNumber, req];
+      return [dn, await this.transitBookkeeping(dn, changes), opNumber, req];
     },
 
     ldapaddrequest: async ([dn, entry, req]: [
