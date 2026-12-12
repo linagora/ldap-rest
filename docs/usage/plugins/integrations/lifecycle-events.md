@@ -333,7 +333,8 @@ handled. Unlike the other events, it is not lost.
 
 `handedOver` is published once a hand-over addressed to an organization has
 landed ([transit](../auth/authz-linid1.md#handing-an-entry-over-to-an-organization)):
-the entry is read as it is then, as for a [reminder](#reminders), and
+the entry is read as it is then, as for a [reminder](#reminders), so
+`$changed.*` is empty and `$previous.attr` gives the current value, and
 `$context.*` says who handed it over. A hand-over to no organization
 publishes nothing. The plugin subscribes to hand-overs only when a rule has a
 `handedOver` target. Like a change of state, a hand-over whose publication
