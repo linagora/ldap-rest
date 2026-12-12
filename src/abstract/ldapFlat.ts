@@ -368,7 +368,7 @@ export interface LdapFlatConfig {
  *     referencesUpdated: 3
  */
 /** The most identifiers `GET /{pluralName}?ids=` reads in one request */
-export const MAX_LISTED_IDS = 200;
+const MAX_LISTED_IDS = 200;
 
 export const FlatListQuery = Type.Object({
   ids: Type.Optional(Type.String()),
