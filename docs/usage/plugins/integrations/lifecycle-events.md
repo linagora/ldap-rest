@@ -10,9 +10,9 @@ configuration.
 
 ## Events
 
-Each event is a change of state, read from the entry before and after a write
-(`onLdapEntryChange`, from `core/ldap/onChange`). A write that changes nothing
-publishes nothing.
+Each event but the reminders is a change of state, read from the entry before
+and after a write (`onLdapEntryChange`, from `core/ldap/onChange`). A write
+that changes nothing publishes nothing.
 
 - `created`: an entry is added. An entry added locked, as a SCIM create with
   `active: false` does, publishes `created` then `disabled`.
@@ -34,6 +34,9 @@ publishes nothing.
 - `deleted`: the entry becomes a tombstone (the deleted attribute takes the
   deleted value), or an entry that is not a tombstone is removed. Its time is
   `$deletedAt` (see [Rules](#rules)).
+- `disableDue`, `deletionDue`: an account's disable or deletion date is
+  near. Raised by [`core/twake/lifecycleSchedule`](../twake/lifecycle-schedule.md#reminders),
+  not by a write; see [Reminders](#reminders).
 
 An account is locked when its lock attribute holds the lock value, by default
 the ppolicy administrative lock `000001010000Z`. Any other value, such as the
@@ -49,7 +52,8 @@ published. It never fails the write that caused it, and the event is not
 replayed: writing the same value again changes nothing, so it publishes
 nothing. With `core/twake/tombstone`, a lost `deleted` is published again by
 deleting the tombstone once more (see below); a lost `disabled`, `enabled`,
-`created` or `roleChanged` has no such path.
+`created` or `roleChanged` has no such path. A lost reminder is published
+again at the next run of the schedule, see [Reminders](#reminders).
 
 The lock attribute is requested by name when the entry is read, so an
 operational one such as `pwdAccountLockedTime` is seen on both sides.
@@ -216,10 +220,14 @@ Payload and `when` values are sources:
   replay carries the tombstone's date, never its own time (see
   [Deployments with other plugins](#deployments-with-other-plugins)). Left
   out of any other event.
+- `$dueAt`, `$daysLeft`, `$reminderDays`: in a `disableDue` or `deletionDue`
+  event, the day the action is taken (midnight UTC, ISO 8601), the whole days
+  left until then, and the reminder delay, in days, this event is for. Left
+  out of any other event.
 - anything else: the value itself
 
-`$now` and `$deletedAt` are reserved: they never read an attribute named
-`now` or `deletedAt`.
+`$now`, `$deletedAt`, `$dueAt`, `$daysLeft` and `$reminderDays` are reserved:
+they never read an attribute of that name.
 
 `$attr` and `$previous.attr` carry the first value of a multi-valued
 attribute. A source with no value leaves its field out. Every attribute a
@@ -245,13 +253,71 @@ takes 1,000 reads, one after the other, off the path of the write's
 response. A member that cannot be read, for a reason other than being gone,
 drops that target, logged as an error: a member the service account may not
 read silences every target of the group that lists its members. Every message carries
-a random AMQP `messageId`.
+an AMQP `messageId`, random but for a [reminder](#reminders).
 
 A source can read any attribute of the entry: `$userPassword` would put the
 password hash in the message.
 
 The rules are checked at startup: a malformed one, such as a payload value
 that is not a string, stops the server with an error naming its `dn`.
+
+## Reminders
+
+`disableDue` and `deletionDue` are published when
+[`core/twake/lifecycleSchedule`](../twake/lifecycle-schedule.md#reminders)
+raises a reminder, once per account, date and reminder delay. The rule is the
+first whose `dn` matches the account, as for any event, and the account is
+read as it is then: `$attr` and `$previous.attr` both give its current value,
+`$changed.attr` gives nothing and does not hold the target back, and
+`$context.*` is left out. A tombstone, or an account no longer there,
+publishes nothing.
+
+LDAP-Rest sends no mail: the consumer of these events decides who is told,
+and how. Give it what it needs to find the recipients, such as the account's
+mail and its organization link, which leads to the organization's
+administrators:
+
+```json
+{
+  "dn": "^uid=(?<id>[^,]+),ou=users,dc=example,dc=com$",
+  "exchange": "accounts",
+  "events": {
+    "disableDue": {
+      "routingKey": "account.disable.due",
+      "payload": {
+        "id": "$dn.id",
+        "email": "$mail",
+        "organization": "$twakeDepartmentLink",
+        "dueAt": "$dueAt",
+        "daysLeft": "$daysLeft"
+      }
+    },
+    "deletionDue": [
+      {
+        "routingKey": "account.deletion.due",
+        "payload": {
+          "id": "$dn.id",
+          "email": "$mail",
+          "organization": "$twakeDepartmentLink",
+          "dueAt": "$dueAt",
+          "daysLeft": "$daysLeft"
+        }
+      },
+      {
+        "exchange": "notifications",
+        "routingKey": "account.deletion.last-call",
+        "when": { "$reminderDays": "7" },
+        "payload": { "id": "$dn.id", "dueAt": "$dueAt" }
+      }
+    ]
+  }
+}
+```
+
+A reminder that a target did not get (no broker, a publish error) is raised
+again at the next run, to every target that applies, with the same AMQP
+`messageId` per reminder and target, so a consumer can drop a copy it already
+handled. Unlike the other events, it is not lost.
 
 ## Feeding Twake Quota
 
@@ -284,3 +350,6 @@ core/twake/lifecycleEvents
   ├─ requires: core/ldap/onChange
   └─ requires: core/rabbitmq
 ```
+
+The reminders come from `core/twake/lifecycleSchedule`, which needs
+`core/storage` for them.

@@ -75,6 +75,15 @@
   removed in the coming days; it requires a search-filtering authorization
   plugin and is only as scoped as that plugin is configured to be. See the
   [upgrade note](docs/usage/upgrading.md#scheduled-lifecycle-task).
+- `twake/lifecycleSchedule`, `twake/lifecycleEvents`: reminders ahead of a
+  disable or deletion date, as events, never mail. With
+  `--twake-lifecycle-reminder-days` (`30,7`, say) or an account's own
+  `accountReminderDays` value, the task publishes `disableDue` or
+  `deletionDue` once per account, date and delay, with the new `$dueAt`,
+  `$daysLeft` and `$reminderDays` sources; a consumer turns them into mail.
+  Needs `core/storage`, or the server does not start. See
+  [reminders](docs/usage/plugins/twake/lifecycle-schedule.md#reminders)
+  (#868).
 
 - `trashApi`: REST endpoints to list, restore and purge deleted entries, so
   the console can offer a "Deleted items" view. Restore puts back the links
