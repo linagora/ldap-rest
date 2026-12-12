@@ -16,6 +16,29 @@ rewritten: the group is renamed, and sending the same request again finishes
 the rewrite. The body takes `newId`; `newCn` is still accepted. See
 [groups](plugins/ldap/groups.md#rename-group).
 
+### An organization moves only with `ldap/departmentSync`
+
+**Who is affected:** a deployment loading `core/ldap/organizations` without
+`core/ldap/departmentSync`, and a client of
+`POST /api/v1/ldap/organizations/{dn}/move`.
+
+The move answers once the entries attached to the organization follow it,
+which `departmentSync` does: without it the move is refused with `503`, and
+the server warns at startup. The answer carries `referencesUpdated`, and is
+a `207` naming what was left behind, which the same request finishes. Moving
+the top organization or the transit branch, into the transit branch, or out
+of the organization tree is refused with `400`. See
+[organizations](plugins/ldap/organizations.md#move-organization).
+
+### A groups list too long for the directory is a `422`
+
+**Who is affected:** a client of `GET /api/v1/ldap/groups`.
+
+A list the directory refuses as too long answered `500`; it answers `422`,
+as the flat lists do. Pass `limit` to get the first groups, with
+`X-Result-Truncated: true` when others were left out. See
+[groups](plugins/ldap/groups.md#list-groups).
+
 ## From 2.10.0
 
 ### Password-policy listings are bounded and list current locks only

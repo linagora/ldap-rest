@@ -1,40 +1,27 @@
 # Changelog
 
-## Unreleased
+## v2.12.0 (2026-12-12)
 
 ### Added
 
-- `authzScope`: `GET /authz/delegations` lists who holds a role on the
-  organizations, in one request
-  ([details](docs/usage/plugins/auth/authz-scope.md#who-holds-a-role-on-the-organizations),
-  #920).
-- `ldap/audit`: the History filters by organization on either end and its
-  subtree, by entry across renames, by type and by delta value
+- `authzScope`: list who holds a role on the organizations
+  ([details](docs/usage/plugins/auth/authz-scope.md#who-holds-a-role-on-the-organizations), #920).
+- Audit History: more filters
   ([details](docs/usage/plugins/ldap/audit.md#history-endpoint), #929).
-- `ldap/groups`: the list takes `limit` and `ids` and answers
-  `X-Result-Truncated`, as the flat lists do
-  ([details](docs/usage/plugins/ldap/groups.md#list-groups), #925).
+- Groups list: `limit` and `ids`
+  ([upgrade note](docs/usage/upgrading.md#a-groups-list-too-long-for-the-directory-is-a-422), #925).
 
 ### Fixed
 
-- Renaming an account or a group where it stands is judged on its
-  organization link, as a modify is: under `authzLinid1` it was refused to
-  every caller (#922).
-- `ldap/groups`: a rename rewrites the groups holding the group, and answers
-  as an account's rename, `newId` taking over from `newCn`
-  ([details](docs/usage/plugins/ldap/groups.md#rename-group), #923).
-- `ldap/organizations`: a move answers once the attached entries follow it,
-  `207` naming those left behind, the same request finishing them; it
-  refuses to move without `ldap/departmentSync`, and to move the top
-  organization or the transit branch ([details](docs/usage/plugins/ldap/organizations.md#move-organization),
-  #924).
-- `ldap/organizations`: moving an organization out of the organization tree
-  is refused (`400`): the entries attached to it could not follow.
+- `authzLinid1`: renaming an entry in place was always refused (#922).
+- Group rename rewrites the references to the group
+  ([upgrade note](docs/usage/upgrading.md#the-group-rename-answers-like-an-accounts), #923).
+- Organization move: attached entries follow
+  ([upgrade note](docs/usage/upgrading.md#an-organization-moves-only-with-ldapdepartmentsync), #924, #931).
 
 ### Security
 
-- `authzLinid1`: moving an entry out of an organization, or relinking it,
-  asks for delete there, not read
+- `authzLinid1`: moving an entry out of an organization asks for delete there
   ([details](docs/usage/plugins/auth/authz-linid1.md#helpdesk-and-reader-roles)).
 
 ## v2.11.0 (2026-12-12)
