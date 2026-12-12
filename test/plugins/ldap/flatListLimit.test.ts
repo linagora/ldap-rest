@@ -230,6 +230,63 @@ describe('Flat list, limited', function () {
     });
   });
 
+  describe('by identifier', () => {
+    it('should read the entries `ids` names, and only those', async () => {
+      const res = await request.get('/api/v1/ldap/titles?ids=Dr,Ms');
+      expect(res.status).to.equal(200);
+      expect(res.body).to.have.all.keys('Dr', 'Ms');
+    });
+
+    it('should skip what names nothing, and an identifier no entry holds', async () => {
+      const res = await request
+        .get('/api/v1/ldap/titles')
+        .query({ ids: ' Dr, ,Dr,Nobody,' });
+      expect(res.status).to.equal(200);
+      expect(res.body).to.have.all.keys('Dr');
+    });
+
+    it('should match each identifier exactly, metacharacters included', async () => {
+      for (const ids of ['*', 'D*', 'r', ')(cn=*']) {
+        const res = await request.get('/api/v1/ldap/titles').query({ ids });
+        expect(res.status, ids).to.equal(200);
+        expect(res.body, ids).to.deep.equal({});
+      }
+    });
+
+    it('should combine with `match`, `attributes` and `limit`', async () => {
+      const res = await request.get(
+        '/api/v1/ldap/titles?ids=Dr,Mr,Ms&match=M&attribute=cn&attributes=cn&limit=1'
+      );
+      expect(res.status).to.equal(200);
+      expect(Object.keys(res.body)).to.have.lengthOf(1);
+      expect(Object.keys(res.body)[0]).to.match(/^M/);
+      expect(res.headers['x-result-truncated']).to.equal('true');
+    });
+
+    it('should read nothing when `ids` names nothing', async () => {
+      stub(() => asResult(titles(3)));
+      const res = await request.get('/api/v1/ldap/titles?ids=');
+      expect(res.status).to.equal(200);
+      expect(res.body).to.deep.equal({});
+      expect(calls).to.have.lengthOf(0);
+    });
+
+    it('should refuse more identifiers than it reads at once', async () => {
+      const ids = (count: number): string =>
+        Array.from({ length: count }, (_, i) => `t${i}`).join(',');
+      const refused = await request
+        .get('/api/v1/ldap/titles')
+        .query({ ids: ids(201) });
+      expect(refused.status).to.equal(400);
+      expect(refused.body.error).to.match(/at most 200/);
+      const read = await request
+        .get('/api/v1/ldap/titles')
+        .query({ ids: `${ids(199)},Dr` });
+      expect(read.status).to.equal(200);
+      expect(read.body).to.have.all.keys('Dr');
+    });
+  });
+
   describe('when the directory refuses a long list', () => {
     it('should answer 422 without `limit`, not 500', async () => {
       refusingUnbounded(500);

@@ -16,6 +16,10 @@
   `expiring-soon` carries its organization link (#911).
 - `twake/lifecycleSchedule`: each account of `GET /api/v1/lifecycle/upcoming`
   carries its organization link (#909).
+- Flat entities: `GET /api/v1/ldap/{pluralName}?ids=a,b,c` reads up to 200
+  entries by identifier in one request
+  ([details](docs/usage/plugins/ldap/flat-generic.md#reading-several-entries-by-identifier),
+  #917).
 
 ### Changed
 

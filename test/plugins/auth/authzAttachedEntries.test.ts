@@ -254,6 +254,16 @@ describe('Authorization by attachment', function () {
     expect(Object.keys(seen)).not.to.include(IN_B);
   });
 
+  it('should read by identifier only the accounts the caller may see', async () => {
+    const res = await request
+      .get('/api/v1/ldap/users')
+      .query({ ids: `${IN_A},${IN_B}`, attributes: 'uid,cn' })
+      .set('X-Test-User', ADMIN_A)
+      .set('Accept', 'application/json');
+    expect(res.status, JSON.stringify(res.body)).to.equal(200);
+    expect(Object.keys(res.body)).to.deep.equal([IN_A]);
+  });
+
   it('should not hand back the link attribute nobody asked for', async () => {
     const res = await request
       .get('/api/v1/ldap/users?attributes=uid,cn,mail')

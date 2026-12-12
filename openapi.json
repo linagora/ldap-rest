@@ -8328,7 +8328,7 @@
     "/api/v1/ldap/{resource}": {
       "get": {
         "summary": "List entries",
-        "description": "Returns all entries in the flat LDAP branch, keyed by their\n`mainAttribute` value (e.g. `uid` for users). The optional\n`match` and `attribute` query parameters filter results using\na substring LDAP search (`attribute=*match*`). `attribute` accepts\nseveral names separated by commas, and the clauses are then joined\nwith `|`. The `attributes`\nparameter limits which LDAP attributes are returned.\n\nWithout `limit`, the answer holds every match or fails: a directory\nwhose size limit is below the number of matches makes it a `422`.\nWith `limit`, at most that many entries come back, and the\n`X-Result-Truncated: true` header says others were left out.\n",
+        "description": "Returns all entries in the flat LDAP branch, keyed by their\n`mainAttribute` value (e.g. `uid` for users). The optional\n`match` and `attribute` query parameters filter results using\na substring LDAP search (`attribute=*match*`). `attribute` accepts\nseveral names separated by commas, and the clauses are then joined\nwith `|`. The `attributes`\nparameter limits which LDAP attributes are returned.\n\n`ids` reads several entries by identifier in one request: the\nentries whose `mainAttribute` is exactly one of the comma-separated\nvalues, at most 200, combined with `match` when both are given. An\nidentifier no entry holds, or one the caller may not read, is\nabsent from the answer.\n\nWithout `limit`, the answer holds every match or fails: a directory\nwhose size limit is below the number of matches makes it a `422`.\nWith `limit`, at most that many entries come back, and the\n`X-Result-Truncated: true` header says others were left out.\n",
         "parameters": [
           {
             "in": "path",
@@ -8339,6 +8339,16 @@
             },
             "description": "Plural name of the flat resource (e.g. `users`, `mailgroups`).\nEach concrete plugin sets its own value.\n",
             "example": "users"
+          },
+          {
+            "in": "query",
+            "name": "ids",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Comma-separated identifiers (`mainAttribute` values) to read,\neach matched exactly, at most 200; an identifier holding a comma\ncannot be named here. Empty names nothing: the answer is `{}`.\n",
+            "example": "alice,bob,carol"
           },
           {
             "in": "query",
@@ -8419,7 +8429,7 @@
             }
           },
           "400": {
-            "description": "Invalid LDAP attribute name in `attribute` parameter, or `limit`\nis not a positive integer.\n",
+            "description": "Invalid LDAP attribute name in `attribute` parameter, `limit`\nis not a positive integer, or `ids` names more than 200\nidentifiers.\n",
             "content": {
               "application/json": {
                 "schema": {
