@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `authzScope`: `GET /authz/delegations` lists who holds a role on the
+  organizations, in one request
+  ([details](docs/usage/plugins/auth/authz-scope.md#who-holds-a-role-on-the-organizations),
+  #920).
+
 ## v2.11.0 (2026-12-12)
 
 ### Added
