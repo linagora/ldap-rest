@@ -409,6 +409,10 @@ role, `write: true`, in the scope. A reader or helpdesk of a parent that does
 not administer it is not raised on a child: a reader of the parent stays a
 reader of the child, and a helpdesk of the parent keeps exactly its narrow
 helpdesk write (the password, lock and lifecycle state, nothing more) there.
+The scope reports each branch with the strongest role held on it or on any
+branch enclosing it, even when that role adds no permission flag: a helpdesk
+of the parent who is only named reader of the child sees the child as
+`helpdesk`, as the server treats it.
 See [inheritance](#permission-inheritance).
 
 `GET /api/v1/authz/scope` reports each branch's `role` (`admin`, `helpdesk`

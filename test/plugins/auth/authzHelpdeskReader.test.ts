@@ -141,11 +141,14 @@ describe('AuthzLinid1 helpdesk and reader roles', function () {
       ],
       [orgB, 'HrRoleOrgB', { twakeLocalAdminLink: [dnOf(ADMIN_B)] }],
       // A sub-organization of orgA. ADMIN_A administers orgA and is named reader
-      // of this child; READER_A is only a reader of orgA and of this child.
+      // of this child; HELPDESK_A is helpdesk of orgA and reader of this child;
+      // READER_A is only a reader of orgA and of this child.
       [
         subA,
         'HrRoleSubA',
-        { twakeReaderLink: [dnOf(ADMIN_A), dnOf(READER_A)] },
+        {
+          twakeReaderLink: [dnOf(ADMIN_A), dnOf(HELPDESK_A), dnOf(READER_A)],
+        },
       ],
     ] as [string, string, AttributesList][]) {
       await server.ldap.delete(dn).catch(() => undefined);
@@ -576,6 +579,56 @@ describe('AuthzLinid1 helpdesk and reader roles', function () {
         }[]
       ).find(entry => entry.dn === subA);
       expect(child).to.include({ role: 'admin', write: true, delete: true });
+    });
+
+    // #905: a helpdesk adds no permission flag over a reader, but its role is
+    // the stronger one; the scope must report what the server enforces.
+    it('reports a helpdesk of the parent named reader of the child as helpdesk there', async () => {
+      const res = await request.get('/api/v1/authz/scope').set(as(HELPDESK_A));
+      expect(res.status, JSON.stringify(res.body)).to.equal(200);
+      const child = (
+        res.body.branches as {
+          dn: string;
+          role?: string;
+          read?: boolean;
+          write?: boolean;
+          delete?: boolean;
+        }[]
+      ).find(entry => entry.dn === subA);
+      expect(child).to.include({
+        role: 'helpdesk',
+        read: true,
+        write: false,
+        delete: false,
+      });
+    });
+
+    it('lets a helpdesk of the parent reset a password on the child it reads', async () => {
+      const before = await read(IN_SUB, 'userPassword');
+      const res = await request
+        .post(`/api/v1/ldap/users/${IN_SUB}/password`)
+        .set(as(HELPDESK_A))
+        .send({ password: 'new-secret' });
+      expect(res.status, JSON.stringify(res.body)).to.equal(200);
+      expect(await read(IN_SUB, 'userPassword')).not.to.deep.equal(before);
+    });
+
+    it('keeps a helpdesk of the parent to its whitelist on the child', async () => {
+      const res = await request
+        .put(`/api/v1/ldap/users/${IN_SUB}`)
+        .set(as(HELPDESK_A))
+        .send({ replace: { displayName: 'Changed by parent helpdesk' } });
+      expect(res.status).to.equal(403);
+      expect(await read(IN_SUB, 'displayName')).to.equal(`Test ${IN_SUB}`);
+    });
+
+    it('reports a reader of the parent and of the child as reader there', async () => {
+      const res = await request.get('/api/v1/authz/scope').set(as(READER_A));
+      expect(res.status, JSON.stringify(res.body)).to.equal(200);
+      const child = (
+        res.body.branches as { dn: string; role?: string; write?: boolean }[]
+      ).find(entry => entry.dn === subA);
+      expect(child).to.include({ role: 'reader', write: false });
     });
 
     it('does not lift a reader of the parent to write on the child', async () => {
