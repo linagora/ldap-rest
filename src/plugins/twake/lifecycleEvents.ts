@@ -97,7 +97,7 @@ interface EventContext {
 /** The time of a deletion, as `deleted` publishes it. */
 const DELETED_AT = '$deletedAt';
 
-/** Sources that read no attribute of the entry. */
+/** Sources that name no attribute of the entry. */
 const COMPUTED = new Set(['$now', DELETED_AT]);
 
 /**

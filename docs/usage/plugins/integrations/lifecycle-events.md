@@ -123,8 +123,10 @@ operational one such as `pwdAccountLockedTime` is seen on both sides.
   GeneralizedTime, with or without a fraction of a second, or as an ISO 8601
   date, and always published as ISO 8601; a value of neither shape is left
   out. A GeneralizedTime needs its zone; an ISO 8601 date and time without
-  one is read in the server's time zone. In a `deleted` event, a source
-  naming this attribute gives what `$deletedAt` gives.
+  one is read in the server's time zone. In a `deleted` event, `$<attribute>`
+  gives what `$deletedAt` gives; `$previous.` and `$changed.` keep their own
+  meaning, though a replay of an undated tombstone still holds back a target
+  using them.
 - `--twake-lifecycle-member-attribute` (default `member`): the attribute
   `memberAdded`, `memberRemoved` and member lists read.
 - `--twake-lifecycle-rules`: a JSON file, or the JSON itself.
