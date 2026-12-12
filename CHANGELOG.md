@@ -10,6 +10,12 @@
   ([details](docs/usage/plugins/auth/authz-linid1.md#finding-the-addressee),
   #906).
 
+### Fixed
+
+- `authzLinid1`: `GET /api/v1/authz/scope` reports `helpdesk` on a
+  sub-organization where the caller is only reader but helpdesk of an
+  enclosing organization, as the server enforces it (#905).
+
 ## v2.10.0 (2026-12-12)
 
 ### Added
