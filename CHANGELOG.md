@@ -1,167 +1,75 @@
 # Changelog
 
-## Unreleased
-
-### Fixed
-
-- Schema amendment examples (role links, disable date, mailbox type): they
-  no longer drop every other class of the Twake schema entry; check a
-  directory they were applied to ([upgrade note](docs/usage/upgrading.md#schema-amendments-applied-as-written-may-have-dropped-twake-classes)).
-- `ldap/departmentSync`: moving an organization, or renaming one through
-  `ldap.rename`, also rewrites the other references to it and to the entries
-  below it — a group's delegation (`--authz-group-admin-attribute`), the
-  pointers the loaded schemas declare, the member and owner lists — instead of
-  leaving them on the former DN. Needs `core/ldap/enterpriseRules`
-  ([details](docs/usage/plugins/ldap/organizations.md#move-organization), #885).
-- `bcl`: a `sub` logout mark written before 2.9.0 (value `1`) no longer
-  refuses every session of its person, fresh logins included (redirect loop
-  with the provider, #890): older sessions stay ended and a new login goes
-  through. A refusal by a mark is logged at `info`. See the
-  [upgrade note](docs/usage/upgrading.md).
-- `ldap/organizations`: an organization whose accounts wait in the trash can be
-  deleted; they can still be restored into another organization
-  ([details](docs/usage/plugins/ldap/trash.md#organizations), #889).
-- `ldap/organizations`: deleting an organization that has sub-organizations or
-  other child entries is refused with `409` instead of failing with `500`.
-- `ldap/trashApi`: restoring an entry whose organization was deleted is
-  refused with `409` until another organization is chosen, instead of bringing
-  the entry back attached to no organization.
-- `ldap/trash`: a delete another plugin refuses — a group with members, an
-  organization or a mail domain still in use — is refused instead of being
-  moved to the trash, whatever order the plugins load in. `twake/james` no
-  longer warns when the trash watches the mail domains.
-- `twake/nomenclature/twakeListType`: labels for `internalList` and
-  `domainRestrictedList`, and the five list types Twake Mail understands are
-  documented (#891).
-- `twake/lifecycleEvents`: a `deleted` event can carry the time of the
-  deletion (new `$deletedAt` source, or the deletion-date attribute): the date
-  written with the tombstone, else the time the write was observed. A replay
-  carries the tombstone's date, never its own. `twake/tombstone` writes a
-  `generalizedTime` date to the millisecond. See
-  [feeding Twake Quota](docs/usage/plugins/integrations/lifecycle-events.md#feeding-twake-quota)
-  and the [upgrade note](docs/usage/upgrading.md#deletion-events-carry-their-time)
-  (#894).
+## v2.10.0 (2026-12-12)
 
 ### Added
 
-- `ldap/ruleGroups`: groups whose members follow a rule — organization (with
-  or without its sub-organizations), position, civility (`personalTitle`),
-  account state, mail domain, combined with all or any, plus accounts always
-  or never included. The server keeps the plain `member` values up to date on
-  every account write and by a periodic recompute, refuses hand edits of them
-  (`409`), and previews a rule as the caller sees the directory
-  (`POST /v1/ldap/groups/rule-preview`). A local administrator saves only a
-  rule confined to organizations they write. Off unless the plugin is loaded;
-  needs a schema amendment. See
-  [rule groups](docs/usage/plugins/ldap/rule-groups.md) (#888).
-- Two new routes on every server loading `twake/james`, `twake/calendar` or
-  `twake/instances`, which now load `twake/accountServices`:
-  `GET /api/v1/users/:id/services` answers the state of an account's mail,
-  calendar and Workplace instance (`ready`, `pending`, `missing` or
-  `error`), and `POST /api/v1/users/:id/services/:service/setup` sets one up
-  again. Reading needs the read of the account, the setup its write. Each
-  service is checked within `--twake-account-services-timeout` milliseconds
-  (5000 by default) and reads `error` past it. Advertised in `/api/v1/config`
-  under `accountServices`
+- `ldap/ruleGroups`: groups whose members follow a rule (organization,
+  position, civility, state, mail domain), kept up to date by the server
+  ([details](docs/usage/plugins/ldap/rule-groups.md), #888).
+- `twake/accountServices`: state and setup of an account's mail, calendar and
+  Workplace instance (`GET /api/v1/users/:id/services`)
   ([details](docs/usage/plugins/integrations/account-services.md), #887).
-- `audit`: a directory change history for the console "History" view, **off by
-  default** (enable with `--audit-enabled`). Every write is emitted as one
-  structured winston line (stdout by default). With `--audit-postgres-url` set,
-  each record is also stored in an indexed PostgreSQL table and `GET /v1/audit`
-  serves a cursor-paged History scoped to the organizations the caller
-  administers. Scoping needs `authzLinid1`: without it the History refuses
-  every request (503).
-  Writes are attributed to the administrator who made them, and password-like
-  and binary values are never recorded. Pruned at `--audit-retention-days` (365
-  by default). See [audit](docs/usage/plugins/ldap/audit.md) and the
-  [upgrade note](docs/usage/upgrading.md#audit-history).
-- `authzLinid1`: two per-organization roles beside the local administrator,
-  each off until its attribute is named. A **reader**
-  (`--authz-reader-attribute`) reads and exports a branch and writes nothing;
-  a **helpdesk** (`--authz-helpdesk-attribute`) reads the branch and may only
-  reset a password, lock or unlock, and switch an account between the enabled
-  and disabled state — every other write is refused. `GET /authz/scope`
-  reports each branch's role so a console can hide what it disallows. A reader
-  or helpdesk link never lowers the rights an administrator already holds on an
-  enclosing branch
+- `authzLinid1`, `authzPerBranch`: a hand-over to transit can name its
+  organization and carry a note
+  ([details](docs/usage/plugins/auth/authz-linid1.md#handing-an-entry-over-to-an-organization),
+  #886).
+- `authzLinid1`: reader and helpdesk roles per organization
   ([details](docs/usage/plugins/auth/authz-linid1.md#helpdesk-and-reader-roles),
   #866).
-- `twake/lifecycleSchedule`: a task disables an account on its disable date and
-  removes it on its deletion date (to the trash when `ldap/trash` is loaded),
-  clearing the date once it has acted. It is **off by default**; enable it with
-  `--twake-lifecycle-schedule-enabled`. The disable date lives in a directory
-  attribute carrying the `accountDisableDate` role (`twakeDisableDate` in the
-  amendment), which a deployment adds to its own schema; it is not in the stock
-  schema. Set it, the schedule options and the schema role per
-  [scheduled lifecycle actions](docs/usage/plugins/twake/lifecycle-schedule.md).
-  `GET /v1/lifecycle/upcoming?days=N` lists the accounts due to be disabled or
-  removed in the coming days; it requires a search-filtering authorization
-  plugin and is only as scoped as that plugin is configured to be. See the
-  [upgrade note](docs/usage/upgrading.md#scheduled-lifecycle-task).
-- `twake/lifecycleSchedule`, `twake/lifecycleEvents`: reminders ahead of a
-  disable or deletion date, as events, never mail. With
-  `--twake-lifecycle-reminder-days` (`30,7`, say) or an account's own
-  `accountReminderDays` value, the task publishes `disableDue` or
-  `deletionDue` once per account, date and delay, with the new `$dueAt`,
-  `$daysLeft` and `$reminderDays` sources; a consumer turns them into mail.
-  Needs `core/storage`, or the server does not start. See
-  [reminders](docs/usage/plugins/twake/lifecycle-schedule.md#reminders)
-  (#868).
-
-- `trashApi`: REST endpoints to list, restore and purge deleted entries, so
-  the console can offer a "Deleted items" view. Restore puts back the links
-  other entries held to the entry — group memberships, ownerships,
-  delegations, administrator roles — and the entry's own description, when
-  `core/storage` is loaded; a trashed entry is listed, restored or purged only
-  to an administrator who could write it in the organization it was deleted
-  from. Trashed entries are purged after `--trash-retention-days` (30 by
-  default). `GET /api/v1/config` reports the trash and watched bases, so a
-  console can tell which deletes can be undone. See [trash](docs/usage/plugins/ldap/trash.md#listing-restoring-and-purging)
-  (#865).
-- `twake/instances`: `user.created` carries `timestamp`, the time it is sent
-  and marked, so a consumer can tell a redelivered one from a newer account
-  (#892).
-- `authzLinid1`, `authzPerBranch`: a hand-over to the transit branch can name
-  the organization the entry is for (`transitTarget`, any organization) and
-  carry a note (`transitNote`, 500 characters) on `POST …/move`. An addressed
-  entry is claimed only by an administrator writing that organization or a
-  branch above it; any move out of transit clears both. Off until
-  `--authz-transit-target-attribute` and `--authz-transit-note-attribute` name
-  two attributes the deployment adds to its schema
-  ([amendment](docs/client-development/examples/ldif/twake-transit-address-schema-amendment.ldif));
-  `GET /authz/scope` names them in `transitAddress`. No mail is sent: the
-  `onTransitHandOver` hook and the `handedOver` lifecycle event let a consumer
-  tell the organization's administrators. See
-  [details](docs/usage/plugins/auth/authz-linid1.md#handing-an-entry-over-to-an-organization)
-  (#886).
+- `audit`: directory change history, off by default
+  ([details](docs/usage/plugins/ldap/audit.md),
+  [upgrade note](docs/usage/upgrading.md#audit-history)).
+- `twake/lifecycleSchedule`: disables and removes accounts on their dates, off
+  by default ([details](docs/usage/plugins/twake/lifecycle-schedule.md),
+  [upgrade note](docs/usage/upgrading.md#scheduled-lifecycle-task)).
+- `twake/lifecycleSchedule`: `disableDue` and `deletionDue` reminder events
+  ([details](docs/usage/plugins/twake/lifecycle-schedule.md#reminders), #868).
+- `trashApi`: list, restore and purge deleted entries
+  ([details](docs/usage/plugins/ldap/trash.md#listing-restoring-and-purging),
+  #865).
+- `twake/instances`: `user.created` carries a `timestamp` (#892).
 
 ### Changed
 
-- `ldap/trash`: an organization is deleted, not moved to the trash, even under
-  a watched base
+- `ldap/trash`: organizations are deleted, not trashed
   ([upgrade note](docs/usage/upgrading.md#organizations-are-no-longer-trashed)).
-- `core/ldap/trash`: a deleted entry is filed under a container named after
-  its original parent, `<rdn>,ou=<digest>,<trash base>`, and keeps the last
-  deletion of each DN. A delete no longer destroys a trashed entry of the same
-  RDN from another branch, such as another organization's `cn=team`. See the
-  [upgrade note](docs/usage/upgrading.md#trashed-entries-are-filed-by-original-parent)
-  (#882).
+- `ldap/trash`: entries are filed by original parent, so same-RDN entries of
+  two branches no longer overwrite each other
+  ([upgrade note](docs/usage/upgrading.md#trashed-entries-are-filed-by-original-parent),
+  #882).
+
+### Fixed
+
+- Schema amendment examples no longer drop the other Twake classes
+  ([upgrade note](docs/usage/upgrading.md#schema-amendments-applied-as-written-may-have-dropped-twake-classes)).
+- `ldap/departmentSync`: moving or renaming an organization rewrites every
+  reference to it ([details](docs/usage/plugins/ldap/organizations.md#move-organization),
+  #885).
+- `bcl`: a logout mark written before 2.9.0 no longer blocks new logins
+  ([upgrade note](docs/usage/upgrading.md), #890).
+- `ldap/organizations`: an organization with trashed accounts can be deleted
+  (#889); one with children is refused with `409`, not `500`.
+- `ldap/trashApi`: restoring an entry whose organization is gone is refused
+  with `409`.
+- `ldap/trash`: a delete another plugin refuses is no longer trashed.
+- `twake/nomenclature/twakeListType`: missing labels and documented list types
+  (#891).
+- `twake/lifecycleEvents`: `deleted` events can carry the deletion time
+  ([upgrade note](docs/usage/upgrading.md#deletion-events-carry-their-time),
+  #894).
 
 ### Security
 
-- Password redaction now also matches a credential attribute named by its
-  numeric OID (`2.5.4.35`, `{2.5.4.35}`, `1.3.6.1.4.1.4203.1.3.4`), so a client
-  that writes `userPassword` or `authPassword` under its OID no longer slips
-  its value into logs or responses.
-- `llng`: requires `lemonldap-ng-handler` 0.10.3, which authenticates only an
-  SSO session and expires one without `_utime`: another kind of session kept
-  in the same store (an OIDC offline session when `oidcStorage` is unset) no
-  longer works as the SSO cookie
+- Password redaction also matches credential attributes named by numeric OID.
+- Dependencies: `tar` 8 and `mongodb` 7.10; the audit allowlist is empty.
+
+## v2.9.2 (2026-12-06)
+
+### Security
+
+- `llng`: requires `lemonldap-ng-handler` 0.10.3
   ([GHSA-v4p7-ghph-j7j5](https://github.com/LemonLDAPNG/lemonldap-ng.js/security/advisories/GHSA-v4p7-ghph-j7j5)).
-- Dependencies: `tar` 8, through `node-gyp` 13.2 (the install-time build of
-  `re2`), and `mongodb` 7.10, through `@lemonldap-ng/conf-mongodb` 0.10.4
-  (a LemonLDAP::NG configuration stored in MongoDB). Their advisories were
-  allowed as not reachable here; `.github/audit-allowlist.json` is now empty.
 
 ## v2.9.1 (2026-12-06)
 
