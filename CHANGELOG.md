@@ -16,6 +16,11 @@
   `expiring-soon` carries its organization link (#911).
 - `twake/lifecycleSchedule`: each account of `GET /api/v1/lifecycle/upcoming`
   carries its organization link (#909).
+- `ldap/flatGeneric`, `ldap/bulkImport`: a creation may name the account's
+  state, one of the `states` its schema declares, so that an account
+  prepared ahead of its start is never usable
+  ([details](docs/usage/plugins/ldap/account-lifecycle.md#creating-an-account-in-a-given-state),
+  #916).
 
 ### Changed
 

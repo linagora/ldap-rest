@@ -19,6 +19,7 @@ import DmPlugin, { defineRoute, type Role } from '../../abstract/plugin.js';
 import type { DM } from '../../bin/index.js';
 import {
   assertClientMaySet,
+  declaredStates,
   type Schema,
   type SchemaAttribute,
 } from '../../config/schema.js';
@@ -747,13 +748,16 @@ export default class LdapBulkImport extends DmPlugin {
             `Attribute "${attr}" is fixed and cannot be imported`
           );
         }
-        if (base !== mainAttribute) assertClientMaySet(schema.entity, [attr]);
+        if (base !== mainAttribute)
+          assertClientMaySet(schema.entity, [attr], undefined, csvLine);
         // Support multi-value: "val1;val2;val3"
         entry[attr] = value.includes(';')
           ? value.split(';').map(v => v.trim())
           : value;
       }
     }
+    // An account state is written as the schema spells it
+    declaredStates(schema.entity, entry);
 
     // 4. The organization link; the path, read from the organization, waits
     // for completeRecord
@@ -818,9 +822,16 @@ export default class LdapBulkImport extends DmPlugin {
 
       // Exclude what the directory or the plugins own: membership is driven
       // from the group side, and a fixed or generated value is not a column.
-      // The main attribute stays: a row names its entry with it.
+      // The main attribute stays: a row names its entry with it. So does the
+      // account state, which a row may set to one of its declared states,
+      // an empty cell leaving the server's default.
       if (def.readOnly === true) continue;
-      if (def.generated === true && name !== schema.mainAttribute) continue;
+      if (
+        def.generated === true &&
+        name !== schema.mainAttribute &&
+        !def.role?.includes('accountStatus')
+      )
+        continue;
 
       // Exclude organizationLink and organizationPath (calculated auto)
       if (def.role?.includes('organizationLink')) continue;

@@ -49,6 +49,7 @@ import {
   toDirectoryEntry,
   neverReturnAttributes,
   assertClientMaySet,
+  declaredStates,
 } from '../config/schema.js';
 import {
   applyFixedDefaults,
@@ -539,10 +540,15 @@ export default abstract class LdapFlat extends DmPlugin {
    * overwriting it with the computed one would leave it thinking otherwise.
    *
    * @param names attribute names present in the request
+   * @param created the values of a creation, which may name the account's
+   *        state
    * @throws BadRequestError naming the first offending attribute
    */
-  protected rejectForbiddenInput(names: string[]): void {
-    assertClientMaySet(this.schema, names, this.mainAttribute);
+  protected rejectForbiddenInput(
+    names: string[],
+    created?: Record<string, unknown>
+  ): void {
+    assertClientMaySet(this.schema, names, this.mainAttribute, created);
   }
 
   /**
@@ -1242,9 +1248,10 @@ export default abstract class LdapFlat extends DmPlugin {
     ) as Record<string, AttributeValue> | false;
     if (!body) return;
 
-    this.rejectForbiddenInput(Object.keys(body));
+    this.rejectForbiddenInput(Object.keys(body), body);
 
     const additional = { ...body };
+    declaredStates(this.schema, additional);
     delete additional[this.mainAttribute];
     // Remove dn if provided - it will be constructed by addEntry
     delete additional.dn;

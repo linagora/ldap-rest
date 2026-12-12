@@ -48,6 +48,26 @@ and authorization apply exactly as they do to any other update.
 own freely. `default` is what a new account gets, applied by
 [enterprise-rules](enterprise-rules.md).
 
+## Creating an account in a given state
+
+The status attribute is `generated`, yet a creation may name the state the
+account starts in: `POST /api/v1/ldap/{pluralName}` and the
+[bulk import](bulk-import.md) take for it one of the values `states`
+declares, the DN of the state's entry here. An account prepared ahead of its
+start date is then created disabled, never usable, not even between two
+requests:
+
+```bash
+curl -X POST http://localhost:8081/api/v1/ldap/users \
+  -H 'Content-Type: application/json' \
+  -d '{"mail": "alice@example.com", "sn": "Smith", "twakeAccountStatus": "cn=disabled,ou=twakeAccountStatus,ou=nomenclature,dc=example,dc=com"}'
+```
+
+A DN is matched whatever its case and spacing, and written as the schema
+spells it. Any other value, or several, is refused with a 400 listing the
+state names. Without the attribute, the account gets `default`. A
+modification still refuses the attribute: a change goes through `/status`.
+
 ## Changing the state
 
 ```bash

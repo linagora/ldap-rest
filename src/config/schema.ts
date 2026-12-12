@@ -8,6 +8,8 @@ import {
   assertRfc4514Escapes,
   getCompiledRegex,
   isDnInBranch,
+  isDnSyntax,
+  normalizeDn,
 } from '../lib/utils.js';
 
 /**
@@ -707,6 +709,62 @@ export function tooLongValue(
 }
 
 /**
+ * The state of an `accountStatus` attribute that `value` names, in the
+ * schema's own spelling: a DN as a DN, whatever its case and spacing, any
+ * other value without case. Undefined unless `value` is a single value
+ * naming one of the states the schema declares.
+ *
+ * @param attr the status attribute's definition
+ * @param value the value a client sent
+ * @returns the declared value, as the schema writes it
+ */
+export function declaredState(
+  attr: SchemaAttribute,
+  value: unknown
+): string | undefined {
+  const one = Array.isArray(value)
+    ? value.length === 1
+      ? (value[0] as unknown)
+      : undefined
+    : value;
+  if (typeof one !== 'string' || one.trim() === '') return undefined;
+  const asDn = isDnSyntax(one) ? normalizeDn(one) : undefined;
+  for (const state of Object.values(attr.states ?? {})) {
+    if (Array.isArray(state)) continue;
+    const declared = String(state);
+    if (
+      asDn !== undefined && isDnSyntax(declared)
+        ? normalizeDn(declared) === asDn
+        : declared.trim().toLowerCase() === one.trim().toLowerCase()
+    )
+      return declared;
+  }
+  return undefined;
+}
+
+/**
+ * Write the account state a creation names as the schema spells it: a state
+ * is matched, as the sweeps and the authorization plugins match it, against
+ * the schema's value. Values that name no declared state are left alone,
+ * {@link assertClientMaySet} refusing them.
+ *
+ * @param schema entity schema, when one is loaded
+ * @param values the values of the creation, changed in place
+ */
+export function declaredStates(
+  schema: Schema | undefined,
+  values: Record<string, unknown>
+): void {
+  if (!schema) return;
+  for (const name of Object.keys(values)) {
+    const attr = schemaAttribute(schema, name)?.[1];
+    if (!attr || !hasRole(attr, 'accountStatus') || !attr.states) continue;
+    const declared = declaredState(attr, values[name]);
+    if (declared !== undefined) values[name] = declared;
+  }
+}
+
+/**
  * Refuse a payload naming an attribute the server owns.
  *
  * `generated` and `readOnly` say a value is not the client's to set. The flat
@@ -714,15 +772,22 @@ export function tooLongValue(
  * own routes and need the same guard, or an endpoint promising that a computed
  * path "cannot be changed here" quietly accepts one.
  *
+ * A creation may still name the account's state: the `accountStatus`
+ * attribute takes one of the states its schema declares, so that an account
+ * prepared ahead of its start is never usable, not even between two
+ * requests. Any other value is refused; a change goes through `/status`.
+ *
  * @param schema entity schema, when one is loaded
  * @param names attribute names carried by the request
  * @param mainAttribute RDN attribute, exempt when nothing derives it
+ * @param created the values of a creation, by the names in `names`
  * @throws BadRequestError naming the first attribute the client may not set
  */
 export function assertClientMaySet(
   schema: Schema | undefined,
   names: string[],
-  mainAttribute?: string
+  mainAttribute?: string,
+  created?: Record<string, unknown>
 ): void {
   if (!schema) return;
   for (const name of names) {
@@ -737,6 +802,18 @@ export function assertClientMaySet(
     )
       continue;
     if (!attr.generated && !attr.readOnly) continue;
+    if (
+      created &&
+      !attr.readOnly &&
+      hasRole(attr, 'accountStatus') &&
+      attr.states &&
+      Object.keys(attr.states).length > 0
+    ) {
+      if (declaredState(attr, created[name]) !== undefined) continue;
+      throw new BadRequestError(
+        `Attribute "${name}" takes at creation one of the states the schema declares: ${Object.keys(attr.states).join(', ')}`
+      );
+    }
     throw new BadRequestError(
       attr.readOnly
         ? `Attribute "${name}" is read-only and cannot be set`

@@ -82,7 +82,7 @@ uid,employeeNumber,cn,sn,givenName,displayName,personalTitle,title,description,m
 **Notes**:
 
 - Excludes attributes with `"fixed": true` (auto-populated)
-- Excludes attributes with `"generated": true`, except the main attribute naming the entry: the server or a plugin fills them
+- Excludes attributes with `"generated": true`, except the main attribute naming the entry and the account status (role `accountStatus`): the server or a plugin fills them
 - Excludes attributes with `"readOnly": true`
 - Excludes attributes whose `role` is `organizationLink` or `organizationPath` (auto-calculated)
 - Includes the special column `organizationDn` for organization assignment
@@ -241,8 +241,11 @@ API of a non-strict entity does.
 
 A column under an attribute the API does not let a client set
 (`"generated": true` or `"readOnly": true`) also fails. The main attribute is
-the exception: the API refuses it when it is derived from another attribute,
-but a row names its entry with it.
+an exception: the API refuses it when it is derived from another attribute,
+but a row names its entry with it. The account status is the other: a row
+may set it to one of the `states` its schema declares, as a creation through
+the API may ([details](account-lifecycle.md#creating-an-account-in-a-given-state)),
+an empty cell leaving the server's default.
 
 ## Complete Example
 
