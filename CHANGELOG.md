@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `authzLinid1`, `authzPerBranch`, `authzScope`: `--authz-transit-target-base`
+  lets any sender find the organization a hand-over is addressed to, by name
+  and path only (`GET /api/v1/authz/transit-targets`), off by default
+  ([details](docs/usage/plugins/auth/authz-linid1.md#finding-the-addressee),
+  #906).
+
 ## v2.10.0 (2026-12-12)
 
 ### Added

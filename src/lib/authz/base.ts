@@ -44,6 +44,7 @@ import {
   TRANSIT_NOTE_MAX_LENGTH,
   keptTransitAddress,
   transitAddressAttributes,
+  transitTargetBases,
   type TransitAddressAttributes,
 } from './transit.js';
 
@@ -494,8 +495,20 @@ export default abstract class AuthzBase extends DmPlugin {
       this.config.authz_transit_target_attribute ?? ''
     ).trim();
     const note = String(this.config.authz_transit_note_attribute ?? '').trim();
-    if (!target && !note) return;
     const where = `${this.constructor.name}: `;
+    const bases = (this.config.authz_transit_target_base ?? [])
+      .map(base => String(base).trim())
+      .filter(Boolean);
+    if (!target && !note) {
+      if (bases.length > 0)
+        throw new Error(
+          where +
+            '--authz-transit-target-base needs ' +
+            '--authz-transit-target-attribute and ' +
+            '--authz-transit-note-attribute'
+        );
+      return;
+    }
     if (!target || !note)
       throw new Error(
         where +
@@ -530,6 +543,36 @@ export default abstract class AuthzBase extends DmPlugin {
           'their own, not each other, the organization link or path, or ' +
           'the transit origin'
       );
+    this.assertTransitTargetBases(bases);
+  }
+
+  /**
+   * Refuse a `--authz-transit-target-base` that would let senders search
+   * outside the organizations: one that is no DN, lies outside the top
+   * organization, or within the transit branch, which is no addressee.
+   *
+   * @param bases the bases, trimmed
+   */
+  private assertTransitTargetBases(bases: string[]): void {
+    const top = String(this.config.ldap_top_organization ?? '').trim();
+    const transit = String(this.config.authz_transit_branch ?? '').trim();
+    for (const base of bases) {
+      let allowed: boolean;
+      try {
+        allowed =
+          !!top &&
+          isDnInBranch(base, top) &&
+          !(transit && isDnInBranch(base, transit));
+      } catch {
+        allowed = false;
+      }
+      if (!allowed)
+        throw new Error(
+          `${this.constructor.name}: --authz-transit-target-base ${base} ` +
+            'must be an organization under --ldap-top-organization, ' +
+            'outside the transit branch'
+        );
+    }
   }
 
   /**
@@ -541,6 +584,16 @@ export default abstract class AuthzBase extends DmPlugin {
   transitAddress(): TransitAddressAttributes | undefined {
     if (this.transitBranch() === undefined) return undefined;
     return transitAddressAttributes(this.config);
+  }
+
+  /**
+   * Where any sender searches the organization they hand an entry over to,
+   * by name and path only: `--authz-transit-target-base`, when this plugin
+   * keeps the addressee ({@link transitAddress}). Empty otherwise.
+   */
+  transitTargetBases(): string[] {
+    if (!this.transitAddress()) return [];
+    return transitTargetBases(this.config);
   }
 
   /**
