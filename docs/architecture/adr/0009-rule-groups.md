@@ -32,6 +32,12 @@ but expose no common question for "does this caller write there".
 
 ## Consequences
 
+- A rule group is a delegation: the rule is judged once, when saved, and the
+  server then writes, with its own rights, every account the rule selects now
+  and later, wherever that account is stored. The member DNs are readable to
+  whoever reads the group, though they may hold nothing on the accounts'
+  branches. The author of the rule accepts that when saving it; confining a
+  local administrator to organizations they write is what bounds it.
 - Readers of the directory need no change; a group can turn static again by
   dropping its rule.
 - Membership is eventually consistent outside the saving write: a change made

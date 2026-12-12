@@ -122,7 +122,15 @@ linked to that organization (see
   While `core/ldap/departmentSync` relinks the accounts of a moved
   organization, a member may briefly leave and come back.
 
-Members are written as the server. When no account matches, the group keeps
+A rule group is a **delegation**. Whoever saves the rule accepts every
+account it selects, now and later, including accounts created afterwards in
+branches they do not administer. The members are written with the server's
+rights, not the author's, and each member's DN becomes readable to everyone
+who reads the group; the account itself stays as readable as before. A rule
+naming no organization is saved only by the global administrator for this
+reason.
+
+When no account matches, the group keeps
 the `--group-dummy-user` placeholder. Without one, saving a rule that matches
 nobody is refused, and a recompute that would empty a group fails and is
 logged.
