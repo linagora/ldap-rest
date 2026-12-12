@@ -286,8 +286,13 @@ describe('TwakeLifecycleSchedule reminders', function () {
         const failing = (): boolean => {
           throw new Error('broker down');
         };
-        server.hookBus.subscribe('onLifecycleDue', failing);
-        expect((await schedule.run()).reminded).to.equal(0);
+        // Before the working subscriber: it must not keep it from its turn
+        server.hookBus.insert('onLifecycleDue', failing, 0);
+        for (let run = 0; run < 2; run++) {
+          raised.length = 0;
+          expect((await schedule.run()).reminded).to.equal(0);
+          expect(summary(raised)).to.deep.equal([`${RETRY} deletion 7 3`]);
+        }
         server.hookBus.unsubscribe('onLifecycleDue', failing);
         raised.length = 0;
         expect((await schedule.run()).reminded).to.equal(1);

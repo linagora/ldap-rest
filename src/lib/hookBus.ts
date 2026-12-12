@@ -437,6 +437,43 @@ export default class HookBus implements FlatHookBus {
   }
 
   /**
+   * Run every subscriber and answer what each gives, as `call`, for a hook
+   * whose answers decide something only if none failed: every subscriber
+   * runs even when one throws, as `notifyStrict` runs them, so a failing
+   * one cannot keep the ones after it from their turn, and the first failure
+   * is raised once they all have.
+   *
+   * @param name the hook
+   * @param args what its subscribers are given
+   * @returns one answer per subscriber, when none failed
+   */
+  async callStrict<K extends keyof Hooks>(
+    name: K,
+    ...args: Args<K>
+  ): Promise<unknown[]> {
+    const answers: unknown[] = [];
+    let failure: unknown;
+    let failed = false;
+    for (const hook of this.subscribers(name)) {
+      await runAsHookOwner(hook, async () => {
+        try {
+          answers.push(
+            await outsideRequest(() =>
+              (hook as (...a: Args<K>) => unknown)(...args)
+            )
+          );
+        } catch (err: unknown) {
+          if (!failed) failure = err;
+          failed = true;
+        }
+      });
+    }
+    // Rethrown as it came, as `notifyStrict` does
+    if (failed) throw failure;
+    return answers;
+  }
+
+  /**
    * A view raising `{prefix}{suffix}` hooks, for an entity whose hooks are
    * named dynamically.
    *

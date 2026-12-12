@@ -875,6 +875,7 @@ class HookBus implements FlatHookBus {
         [K in keyof Hooks]?: HookValue<K>;
     });
     call<K extends keyof Hooks>(name: K, ...args: Args<K>): Promise<unknown[]>;
+    callStrict<K extends keyof Hooks>(name: K, ...args: Args<K>): Promise<unknown[]>;
     chain<K extends keyof Hooks>(name: ChainedNameOf<K>, value: ChainedValue<K>): Promise<ChainedValue<K>>;
     has(name: keyof Hooks): boolean;
     insert<K extends keyof Hooks>(name: K, fn: NonNullable<Hooks[K]>, at: number): void;

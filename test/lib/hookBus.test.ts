@@ -317,6 +317,47 @@ describe('HookBus', () => {
     });
   });
 
+  describe('callStrict', () => {
+    it('runs every subscriber, answers each one, and raises the first failure', async () => {
+      const ran: string[] = [];
+      const due = {
+        dn: 'uid=a',
+        kind: 'deletion' as const,
+        dueAt: new Date(0),
+        daysLeft: 1,
+        reminderDays: 7,
+      };
+      const failing = new HookBus({
+        onLifecycleDue: [
+          () => {
+            throw new Error('first');
+          },
+          () => {
+            ran.push('second');
+            return true;
+          },
+          () => {
+            throw new Error('third');
+          },
+        ],
+      });
+      let message: string | undefined;
+      await failing.callStrict('onLifecycleDue', due).catch((err: Error) => {
+        message = err.message;
+      });
+      expect(ran).to.deep.equal(['second']);
+      expect(message).to.equal('first');
+
+      const answering = new HookBus({
+        onLifecycleDue: [() => false, () => true],
+      });
+      expect(await answering.callStrict('onLifecycleDue', due)).to.deep.equal([
+        false,
+        true,
+      ]);
+    });
+  });
+
   describe('prefixed', () => {
     it('raises the flat entity’s own hooks, under its prefix', async () => {
       const ran: string[] = [];

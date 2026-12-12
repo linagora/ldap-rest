@@ -632,9 +632,9 @@ export default class TwakeLifecycleSchedule extends DmPlugin {
         // A store that cannot answer raises nothing: an outage must not turn
         // into a reminder on every run.
         if ((await store.get(REMINDERS, key)) !== null) continue;
-        // `call` stops at a throw: the subscribers after it get the
-        // reminder at the next run, with the others.
-        taken = (await this.hookBus.call('onLifecycleDue', due)).includes(true);
+        taken = (await this.hookBus.callStrict('onLifecycleDue', due)).includes(
+          true
+        );
       } catch (err: unknown) {
         this.logger.warn(
           `${this.name}: reminder of the ${due.kind} of ${due.dn} not raised, retried next run: ${String(err)}`
