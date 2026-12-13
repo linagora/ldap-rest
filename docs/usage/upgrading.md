@@ -18,6 +18,18 @@ those entries to the organization where it now is. Moves made after the
 upgrade take the addressee along, with `core/ldap/enterpriseRules`. See
 [an organization that names nothing](plugins/auth/authz-linid1.md#an-organization-that-names-nothing).
 
+### Groups holding a trash DN
+
+**Who is affected:** a deployment loading `core/ldap/trash` on a directory
+running the `refint` overlay.
+
+The overlay could rename the members of a trashed entry to its trash DN
+before ldap-rest removed them: the groups kept it, and a restore brought the
+entry back into all of them, rule groups included. Entries trashed from now on
+leave their groups. For those trashed before, look for members under
+`--trash-base` in the groups and remove them; the rule groups are repaired by
+their next recompute (`--rule-group-recompute-interval`).
+
 ## From 2.13.0
 
 ### App accounts of accounts already in the trash

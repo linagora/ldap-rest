@@ -15,6 +15,9 @@
 
 ### Fixed
 
+- Trash: with the `refint` overlay, a trashed entry no longer stays in its
+  groups under its trash DN, to come back with a restore
+  ([upgrade note](docs/usage/upgrading.md#groups-holding-a-trash-dn)).
 - Organization move: rule groups are recomputed once the subtree is followed,
   not one account at a time; they are no longer emptied meanwhile, and a
   retry repairs them (#953,
