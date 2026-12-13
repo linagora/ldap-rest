@@ -234,7 +234,8 @@ export default class TrashApi extends DmPlugin {
         },
         503: {
           schema: TrashError,
-          description: 'Uniqueness could not be verified',
+          description:
+            'Uniqueness, or what the entry links to, could not be verified',
         },
       },
       summary: 'Restore a trashed entry to its organization',
@@ -676,27 +677,6 @@ export default class TrashApi extends DmPlugin {
   }
 
   /**
-   * Refuse a restore that would clash, and hold the uniqueness locks until the
-   * restore is done so a concurrent write cannot take a value found free.
-   *
-   * Two clashes are refused. The identifier — an entry already at the original
-   * DN — is checked here. Every value the schema declares unique (mail and its
-   * aliases together, an employee id…) is delegated to `ldapEnterpriseRules`,
-   * which drives the check off the same `unique` declarations the write path
-   * enforces, with its locks, so a restore grants nothing a create could not
-   * and the check cannot drift from the schema. The move writes as the server
-   * and never meets those rules otherwise. A trashed entry is not counted as a
-   * holder, so the entry's own copy still in the trash is not a clash with
-   * itself. Without that plugin, nothing enforces the schema's uniqueness on
-   * any write path, so the restore matches it and checks only the identifier.
-   *
-   * @returns a function releasing the uniqueness locks; call it once the
-   * restore has written the entry, or failed to, in a `finally`
-   * @throws ConflictError when a value is already taken (409, no holder named)
-   * @throws ServiceUnavailableError when the uniqueness check cannot run (503):
-   * running as the server, an unverifiable restore is refused, not let through
-   */
-  /**
    * The pointers of the entry naming an entry gone while it was in the
    * trash, as `core/ldap/enterpriseRules` reads its schema. A `restrict` one
    * refuses the restore: the entry would come back naming nothing, which a
@@ -775,6 +755,27 @@ export default class TrashApi extends DmPlugin {
     }
   }
 
+  /**
+   * Refuse a restore that would clash, and hold the uniqueness locks until the
+   * restore is done so a concurrent write cannot take a value found free.
+   *
+   * Two clashes are refused. The identifier — an entry already at the original
+   * DN — is checked here. Every value the schema declares unique (mail and its
+   * aliases together, an employee id…) is delegated to `ldapEnterpriseRules`,
+   * which drives the check off the same `unique` declarations the write path
+   * enforces, with its locks, so a restore grants nothing a create could not
+   * and the check cannot drift from the schema. The move writes as the server
+   * and never meets those rules otherwise. A trashed entry is not counted as a
+   * holder, so the entry's own copy still in the trash is not a clash with
+   * itself. Without that plugin, nothing enforces the schema's uniqueness on
+   * any write path, so the restore matches it and checks only the identifier.
+   *
+   * @returns a function releasing the uniqueness locks; call it once the
+   * restore has written the entry, or failed to, in a `finally`
+   * @throws ConflictError when a value is already taken (409, no holder named)
+   * @throws ServiceUnavailableError when the uniqueness check cannot run (503):
+   * running as the server, an unverifiable restore is refused, not let through
+   */
   private async assertFree(
     originalDn: string,
     entry: AttributesList
