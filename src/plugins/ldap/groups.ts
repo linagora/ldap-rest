@@ -165,15 +165,17 @@ export type postModify = ModifyRequest;
  *         a group that cannot be empty), `readOnly` (an attribute the schema
  *         declares read-only), `generated` (an attribute the server
  *         computes), `invalidState` (an account created in a state the
- *         schema does not declare). Absent for any other refusal, which
+ *         schema does not declare), `referenced` (an entry another one still
+ *         points to, under `referentialIntegrity: restrict`). Absent for any
+ *         other refusal, which
  *         only `error` describes. The Twake groups API answers its own codes
  *         (`INVALID_INPUT`, `REFUSED`…).
  *     attribute:
  *       type: string
  *       description: |
  *         The attribute refused, for `unique`, `mailDomain`,
- *         `ruleGroupMembers`, `invalidRule`, `readOnly`, `generated` and
- *         `invalidState`, as the schema names it.
+ *         `ruleGroupMembers`, `invalidRule`, `readOnly`, `generated`,
+ *         `invalidState` and `referenced`, as the schema names it.
  *     value:
  *       type: string
  *       description: |

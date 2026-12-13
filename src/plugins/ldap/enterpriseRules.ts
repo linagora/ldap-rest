@@ -1382,7 +1382,7 @@ export default class LdapEnterpriseRules extends DmPlugin {
    * reference is protected by declaring it, not by editing this file.
    *
    * @param dn entry about to be deleted
-   * @throws ConflictError naming the first referencing entry
+   * @throws ConflictError naming the attribute, not the referencing entry
    */
   private async guardReferences(dn: string): Promise<void> {
     for (const candidate of this.referringAttributes(dn)) {
@@ -1400,7 +1400,8 @@ export default class LdapEnterpriseRules extends DmPlugin {
           `Delete of ${dn} refused: still referenced by ${String(referrer.dn)} (${candidate.name})`
         );
         throw new ConflictError(
-          `Cannot delete ${dn}: still referenced by another entry (${candidate.name})`
+          `Cannot delete ${dn}: still referenced by another entry (${candidate.name})`,
+          { code: 'referenced', attribute: candidate.name }
         );
       }
     }

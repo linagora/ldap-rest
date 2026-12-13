@@ -7,7 +7,7 @@ import { Attribute, Change, Client } from 'ldapts';
 import supertest from 'supertest';
 
 import { DM } from '../../../src/bin';
-import { BadRequestError } from '../../../src/lib/errors';
+import { BadRequestError, type HttpError } from '../../../src/lib/errors';
 import LdapFlatGeneric from '../../../src/plugins/ldap/flatGeneric';
 import LdapGroups from '../../../src/plugins/ldap/groups';
 import LdapOrganizations from '../../../src/plugins/ldap/organizations';
@@ -892,6 +892,10 @@ describe('Enterprise rules', () => {
           expect.fail('the position should not have been deletable');
         } catch (err) {
           expect((err as Error).message).to.match(/still referenced by/);
+          expect((err as HttpError).refusal).to.deep.equal({
+            code: 'referenced',
+            attribute: 'title',
+          });
         } finally {
           await remove('rules.ref');
         }
@@ -923,6 +927,10 @@ describe('Enterprise rules', () => {
           .delete(domainDn)
           .catch((err: unknown) => (error = err));
         expect(String(error)).to.match(/still referenced by.*twakeDomainLink/);
+        expect((error as HttpError).refusal).to.deep.equal({
+          code: 'referenced',
+          attribute: 'twakeDomainLink',
+        });
         const found = (await server.ldap.search(
           { paged: false, scope: 'base', attributes: ['1.1'] },
           domainDn

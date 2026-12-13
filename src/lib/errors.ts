@@ -31,8 +31,9 @@ export interface Refusal {
    * compute), `invalidRule` (a membership rule refused), `ruleMatchesNone`
    * (a rule selecting no account, for a group that cannot be empty),
    * `readOnly` (an attribute the schema declares read-only), `generated` (an
-   * attribute the server computes) or `invalidState` (an account created in
-   * a state the schema does not declare)
+   * attribute the server computes), `invalidState` (an account created in
+   * a state the schema does not declare) or `referenced` (an entry another
+   * one still points to under `referentialIntegrity: restrict`)
    */
   code:
     | 'unique'
@@ -43,7 +44,8 @@ export interface Refusal {
     | 'ruleMatchesNone'
     | 'readOnly'
     | 'generated'
-    | 'invalidState';
+    | 'invalidState'
+    | 'referenced';
   /** The attribute refused */
   attribute?: string;
   /** The value refused */

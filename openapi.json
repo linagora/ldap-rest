@@ -9805,11 +9805,11 @@
           },
           "code": {
             "type": "string",
-            "description": "For a client to explain the refusal in its own words, when there\nis one: `unique` (a value already used), `mailDomain` (an address\noutside the authorised mail domains), `forbidden` (the caller may\nnot act on this branch), `ruleGroupMembers` (the members of a rule\ngroup are the server's to compute), `invalidRule` (a membership\nrule refused), `ruleMatchesNone` (a rule selecting no account for\na group that cannot be empty), `readOnly` (an attribute the schema\ndeclares read-only), `generated` (an attribute the server\ncomputes), `invalidState` (an account created in a state the\nschema does not declare). Absent for any other refusal, which\nonly `error` describes. The Twake groups API answers its own codes\n(`INVALID_INPUT`, `REFUSED`…).\n"
+            "description": "For a client to explain the refusal in its own words, when there\nis one: `unique` (a value already used), `mailDomain` (an address\noutside the authorised mail domains), `forbidden` (the caller may\nnot act on this branch), `ruleGroupMembers` (the members of a rule\ngroup are the server's to compute), `invalidRule` (a membership\nrule refused), `ruleMatchesNone` (a rule selecting no account for\na group that cannot be empty), `readOnly` (an attribute the schema\ndeclares read-only), `generated` (an attribute the server\ncomputes), `invalidState` (an account created in a state the\nschema does not declare), `referenced` (an entry another one still\npoints to, under `referentialIntegrity: restrict`). Absent for any\nother refusal, which\nonly `error` describes. The Twake groups API answers its own codes\n(`INVALID_INPUT`, `REFUSED`…).\n"
           },
           "attribute": {
             "type": "string",
-            "description": "The attribute refused, for `unique`, `mailDomain`,\n`ruleGroupMembers`, `invalidRule`, `readOnly`, `generated` and\n`invalidState`, as the schema names it.\n"
+            "description": "The attribute refused, for `unique`, `mailDomain`,\n`ruleGroupMembers`, `invalidRule`, `readOnly`, `generated`,\n`invalidState` and `referenced`, as the schema names it.\n"
           },
           "value": {
             "type": "string",

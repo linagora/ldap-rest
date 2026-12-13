@@ -4,6 +4,9 @@
 
 ### Added
 
+- A delete refused by `referentialIntegrity: restrict` carries a `code`
+  (`referenced`) and the attribute
+  ([details](docs/client-development/api/rest-api.md#error-response-format), #944).
 - Trash: a `unique` refusal gives the `trashId` of a trashed holder to a
   caller who may restore or purge it; `GET /api/v1/trash?mail=`
   ([details](docs/usage/plugins/ldap/trash.md#a-value-held-by-a-trashed-entry), #942).

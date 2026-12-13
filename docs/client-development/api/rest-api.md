@@ -1154,17 +1154,18 @@ expected to explain to its users carry a `code` too, and what was refused,
 for the client to say it in its own words and next to the field at fault.
 `error` is always there; read the other fields only when `code` is:
 
-| `code`             | Status | Refusal                                                                                     | Other fields                                  |
-| ------------------ | ------ | ------------------------------------------------------------------------------------------- | --------------------------------------------- |
-| `unique`           | 409    | A value another entry already holds                                                         | `attribute`, `value`, `trashId` (below)       |
-| `mailDomain`       | 409    | An address outside the mail domains its organization may use                                | `attribute`, `value`, `domains`               |
-| `forbidden`        | 403    | The caller may not act on this branch                                                       | none: the branch is not named                 |
-| `readOnly`         | 400    | An attribute the schema declares read-only                                                  | `attribute`                                   |
-| `generated`        | 400    | An attribute the server computes                                                            | `attribute`                                   |
-| `invalidState`     | 400    | An account created in a state its schema does not declare                                   | `attribute`, `value` (when a single one)      |
-| `invalidRule`      | 400    | A membership rule refused ([rule groups](../../usage/plugins/ldap/rule-groups.md#the-rule)) | `condition`, `field`, `value`, when there are |
-| `ruleMatchesNone`  | 400    | A rule selecting no account, for a group that cannot be empty                               | none                                          |
-| `ruleGroupMembers` | 409    | A hand edit of a rule group's members                                                       | `attribute`                                   |
+| `code`             | Status | Refusal                                                                                     | Other fields                                       |
+| ------------------ | ------ | ------------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| `unique`           | 409    | A value another entry already holds                                                         | `attribute`, `value`, `trashId` (below)            |
+| `mailDomain`       | 409    | An address outside the mail domains its organization may use                                | `attribute`, `value`, `domains`                    |
+| `forbidden`        | 403    | The caller may not act on this branch                                                       | none: the branch is not named                      |
+| `readOnly`         | 400    | An attribute the schema declares read-only                                                  | `attribute`                                        |
+| `generated`        | 400    | An attribute the server computes                                                            | `attribute`                                        |
+| `invalidState`     | 400    | An account created in a state its schema does not declare                                   | `attribute`, `value` (when a single one)           |
+| `invalidRule`      | 400    | A membership rule refused ([rule groups](../../usage/plugins/ldap/rule-groups.md#the-rule)) | `condition`, `field`, `value`, when there are      |
+| `ruleMatchesNone`  | 400    | A rule selecting no account, for a group that cannot be empty                               | none                                               |
+| `ruleGroupMembers` | 409    | A hand edit of a rule group's members                                                       | `attribute`                                        |
+| `referenced`       | 409    | A delete of an entry another one still points to (`referentialIntegrity: restrict`)         | `attribute`: the pointer, not the entry holding it |
 
 `attribute` names the attribute as the schema declares it, whatever spelling
 the request used.
