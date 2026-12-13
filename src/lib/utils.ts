@@ -1389,7 +1389,8 @@ export function movedToTrash(
  * as two.
  *
  * @param entries the entries a search found, each with its `dn`
- * @param trashBase the `--trash-base`, if any
+ * @param trashBase the `--trash-base`; empty or undefined means there is no
+ *   trash, and every entry is kept
  * @returns the entries outside the trash, in their order
  */
 export function outsideTrash<T extends object>(

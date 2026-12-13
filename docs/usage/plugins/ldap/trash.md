@@ -48,9 +48,9 @@ Entries are purged once past their retention; see [Retention](#listing-restoring
 
 ### A trashed entry is no one
 
-Outside the trash's own API, no lookup sees the trash, even when it lies under
-`--ldap-base`: a trashed entry keeps its `uid` and address, which a live
-entry may take. So the caller's identity, an account looked up by `uid` (the
+Outside the trash's own API, no lookup of an account or an identity sees the
+trash, even when it lies under `--ldap-base`: a trashed entry keeps its `uid`
+and address, which a live entry may take. So the caller's identity, an account looked up by `uid` (the
 account services, `quota-usage`, the mail migration status), the principal
 of the applicative accounts and the account a Workplace instance is for are
 found among live entries only. A caller whose account was deleted resolves to
