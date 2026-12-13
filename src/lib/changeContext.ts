@@ -23,6 +23,13 @@ export interface ChangeContext {
    * Nor is a hand-over announced for it (`onTransitHandOver`).
    */
   bookkeeping?: boolean;
+  /**
+   * A write following an organization's move (`core/ldap/departmentSync`):
+   * a link, a path or a pointer of its subtree. A plugin deriving something
+   * from each write skips it, and follows the move once, on
+   * `onOrganizationMoved`.
+   */
+  organizationMove?: boolean;
 }
 
 const sources = new WeakMap<Request, string>();

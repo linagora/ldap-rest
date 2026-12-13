@@ -391,6 +391,20 @@ export interface Hooks {
    * subscriber tells whom it wants.
    */
   onTransitHandOver?: (handOver: TransitHandOver) => MaybePromise<void>;
+
+  /**
+   * An organization moved or renamed, and `core/ldap/departmentSync` has
+   * followed it: the paths, the links and the other pointers of its subtree
+   * name it as it now is. Fired again when a move is retried. The writes of
+   * the follow carry `organizationMove` in their context: a plugin deriving
+   * something from the accounts' links skips those and follows the move once
+   * here. Waited for: the move answers once its subscribers return.
+   */
+  onOrganizationMoved?: (
+    oldDn: string,
+    newDn: string,
+    context: ChangeContext
+  ) => MaybePromise<void>;
 }
 
 /**
