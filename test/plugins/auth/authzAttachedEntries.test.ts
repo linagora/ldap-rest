@@ -364,11 +364,19 @@ describe('Authorization by attachment', function () {
     let narrowOrg: string;
     let previousAuthConfig: typeof authz.authConfig;
 
-    before(() => {
-      // Branches that exist only in these rules: the entries below are
-      // handed to the hook, never written to the directory.
+    before(async () => {
+      // The entries below are handed to the hook, never written to the
+      // directory; the organizations they link to are: a link naming
+      // nothing is judged on the top organization
       commaOrg = `ou=Sales\\, East,${base}`;
       narrowOrg = `ou=Narrow,${orgA}`;
+      for (const [dn, ou] of [
+        [commaOrg, 'Sales, East'],
+        [narrowOrg, 'Narrow'],
+      ])
+        await server.ldap
+          .add(dn, { objectClass: ['top', 'organizationalUnit'], ou })
+          .catch(() => undefined);
       previousAuthConfig = authz.authConfig;
       authz.authConfig = {
         default: { read: false, write: false, delete: false },
@@ -384,8 +392,10 @@ describe('Authorization by attachment', function () {
       };
     });
 
-    after(() => {
+    after(async () => {
       authz.authConfig = previousAuthConfig;
+      for (const dn of [commaOrg, narrowOrg])
+        await server.ldap.delete(dn).catch(() => undefined);
     });
 
     const filter = async (

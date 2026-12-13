@@ -276,6 +276,20 @@ export default class LdapDepartmentSync extends DmPlugin {
         this.updateDescendantReferences(oldDn, newDn, baseDn, attrs, tally)
       );
     }
+    // The hand-overs addressed to the tree, and the origins of the entries
+    // it let go: judged by the organization they name, so left on the former
+    // DN they would be judged on a branch the move took them out of
+    for (const attribute of this.transitAttributes())
+      await step(attribute, () =>
+        this.updateTransitReferences(
+          oldDn,
+          newDn,
+          baseDn,
+          attribute,
+          tally,
+          context
+        )
+      );
     // After the links: those are rewritten with their path, which the
     // generic rewrite knows nothing of, so it only finds what is left
     await step('*', () =>
@@ -555,6 +569,100 @@ export default class LdapDepartmentSync extends DmPlugin {
     this.logger.info(
       `Updated ${updatedCount} resources linked to descendants of the renamed organization`
     );
+  }
+
+  /**
+   * The attributes an entry in transit names an organization in: the one it
+   * left (`--authz-transit-origin-attribute`) and the one it is handed over
+   * to (`--authz-transit-target-attribute`), when set.
+   */
+  private transitAttributes(): string[] {
+    const seen = new Set<string>();
+    return [
+      this.server.config.authz_transit_origin_attribute,
+      this.server.config.authz_transit_target_attribute,
+    ]
+      .map(attribute => String(attribute ?? '').trim())
+      .filter(attribute => {
+        const key = attribute.toLowerCase();
+        if (!attribute || seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+  }
+
+  /**
+   * Point at the new DN the transit attribute of every entry naming the
+   * moved organization or one below it.
+   *
+   * The server's bookkeeping: the entry is handed over to the same
+   * organization, renamed, so the write announces no new hand-over.
+   *
+   * @param oldDn the organization's DN before the move
+   * @param newDn its DN after it
+   * @param baseDn where entries in transit are looked for
+   * @param attribute the transit attribute
+   * @param tally what was rewritten, and what could not be
+   * @param context change context of the move, to attribute the writes
+   */
+  private async updateTransitReferences(
+    oldDn: string,
+    newDn: string,
+    baseDn: string,
+    attribute: string,
+    tally: Tally,
+    context?: ChangeContext
+  ): Promise<void> {
+    // As the server: the hand-overs to a moved organization are kept in step whoever moved it.
+    // The trash too: a trashed entry may be restored in transit
+    const results = await this.server.ldap.system.search(
+      {
+        paged: true,
+        filter: `(${attribute}=*)`,
+        attributes: [attribute],
+        includeTrash: true,
+      },
+      baseDn
+    );
+    for await (const result of results as AsyncGenerator<SearchResult>) {
+      for (const entry of result.searchEntries) {
+        const entryDn = String(entry.dn);
+        const values = ([] as unknown[]).concat(entry[attribute] ?? []);
+        const named = values.map(String).filter(value => {
+          try {
+            return isDnInBranch(value, oldDn);
+          } catch {
+            return false;
+          }
+        });
+        if (named.length === 0) continue;
+        try {
+          // As the server: the hand-overs to a moved organization are kept in step whoever moved it
+          await this.server.ldap.system.modify(
+            entryDn,
+            {
+              replace: {
+                [attribute]: values
+                  .map(String)
+                  .map(value =>
+                    named.includes(value)
+                      ? this.replaceDnTail(value, oldDn, newDn)
+                      : value
+                  ),
+              },
+            },
+            undefined,
+            { context: { ...context, bookkeeping: true } }
+          );
+          tally.updated++;
+        } catch (err) {
+          tally.fail(attribute);
+          this.logger.error(
+            `Organization moved from ${oldDn} to ${newDn}: ${attribute} of ${entryDn} left on the former DN: ${String(err)}`
+          );
+        }
+      }
+    }
   }
 
   /**
