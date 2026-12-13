@@ -341,8 +341,10 @@ other reference to the moved organization or to an entry below it takes the new
 DN: a group's delegation (`twakeGroupAdminOrgLink`,
 `--authz-group-admin-attribute`), every pointer a loaded schema declares whose
 `branch` admits the entry, and the member and owner lists, whatever their
-`referentialIntegrity`. Without `enterpriseRules`, they keep naming the former
-DN.
+`referentialIntegrity`, and the transit addressee and origin of the entries
+handed over (`--authz-transit-target-attribute`,
+`--authz-transit-origin-attribute`). Without `enterpriseRules`, they keep
+naming the former DN.
 
 - The writes are made with the server's rights, whoever moved the
   organization, and attributed to them. The response waits for them; an
