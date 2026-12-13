@@ -660,7 +660,9 @@ describe('AuthzPerBranch', function () {
       server.ldap.search = (async (_opts: unknown, base: string) =>
         base === entryDn
           ? { searchEntries: [{ dn: entryDn, [linkAttr]: secretOrg }] }
-          : { searchEntries: [] }) as unknown as typeof search;
+          : base === secretOrg
+            ? { searchEntries: [{ dn: secretOrg }] }
+            : { searchEntries: [] }) as unknown as typeof search;
       try {
         let refused: Error | undefined;
         await Promise.resolve(

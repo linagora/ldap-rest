@@ -319,6 +319,61 @@ export default abstract class AuthzBase extends DmPlugin {
   }
 
   /**
+   * The organization a judgement stands on when it reads one in an entry:
+   * the organization an entry is linked to, or the one a hand-over is
+   * addressed to. That DN while the directory holds it; once it names
+   * nothing, the top organization, so that only an administrator of the
+   * whole tree may act on what it governs.
+   *
+   * Such a DN is copied into entries, and a move or a delete of the
+   * organization can leave a copy behind: a write that failed (a `207`), an
+   * attribute nothing follows, a race. Judged as it stands, the former DN of
+   * a moved organization sits under its former parent, whose administrators
+   * would gain what it governs, and its new administrators would lose it.
+   * Whatever left it there, a DN naming nothing grants nothing.
+   *
+   * The DN comes back as the directory names it, as {@link storedDn} gives
+   * it: one read for both.
+   *
+   * @param dn the organization read in the entry, or written by the request
+   * @param written whether the request writes it: a malformed DN is then
+   *   the client's error, a `400`, rather than an organization naming nothing
+   * @returns the branch to judge on
+   * @throws ServiceUnavailableError when the directory cannot tell
+   * @throws BadRequestError for a malformed DN the request writes
+   */
+  protected async standingOrganization(
+    dn: string,
+    written = false
+  ): Promise<string> {
+    try {
+      // As the server: the judgement's own read: as the caller, it would be judged by itself
+      const res = (await this.server.ldap.system.search(
+        { paged: false, scope: 'base', attributes: ['1.1'] },
+        dn
+      )) as SearchResult;
+      const found = res.searchEntries?.[0]?.dn;
+      if (found) return String(found);
+    } catch (err) {
+      const code = (err as { code?: unknown })?.code;
+      if (code === 34 && written)
+        throw new BadRequestError(`Invalid DN: ${dn}`);
+      if (code !== 32 && code !== 34) {
+        this.logger.error(
+          `${this.name}: ${dn} could not be read to be authorized: ${String(err)}`
+        );
+        throw new ServiceUnavailableError('Directory unavailable');
+      }
+    }
+    const top =
+      this.config.ldap_top_organization || this.config.ldap_base || dn;
+    this.logger.warn(
+      `${this.name}: ${dn} names no entry: what it governs is judged on ${top}`
+    );
+    return top;
+  }
+
+  /**
    * A DN about to be written, under its parent as the directory names it:
    * see {@link storedDn}.
    */
@@ -347,6 +402,7 @@ export default abstract class AuthzBase extends DmPlugin {
     if (!linkAttr || !this.filtersAttachedEntries())
       return this.extractBranchDn(dn);
 
+    let link: string | undefined;
     try {
       // As the server: the judgement's own read: as the caller, it would be judged by itself
       const res = (await this.server.ldap.system.search(
@@ -354,12 +410,12 @@ export default abstract class AuthzBase extends DmPlugin {
         dn
       )) as SearchResult;
       const stored = organizationLink(res.searchEntries?.[0]?.[linkAttr]);
-      if (stored) return stored;
+      if (stored) link = stored;
     } catch {
       // Unreadable or absent: fall back to the parent, which is what an
       // entry with no organization of its own is judged on anyway.
     }
-    return this.extractBranchDn(dn);
+    return link ? this.standingOrganization(link) : this.extractBranchDn(dn);
   }
 
   /**
@@ -1517,7 +1573,6 @@ export default abstract class AuthzBase extends DmPlugin {
         if (entry) {
           read = true;
           storedLink = organizationLink(entry[linkAttr]);
-          if (storedLink) sourceBranch = storedLink;
           if (addressAttr)
             addressee = organizationLink(
               AuthzBase.valuesOf(entry, addressAttr)
@@ -1526,8 +1581,11 @@ export default abstract class AuthzBase extends DmPlugin {
       } catch {
         // The entry could not be read: its parent branch stands in.
       }
+      if (storedLink)
+        sourceBranch = await this.standingOrganization(storedLink);
+      if (addressee) addressee = await this.standingOrganization(addressee);
 
-      const destBranch = await this.storedDn(newLinks[0]);
+      const destBranch = await this.standingOrganization(newLinks[0], true);
 
       const byAttachment = this.filtersAttachedEntries();
       const fromTransit = byAttachment && read && this.inTransit(storedLink);
@@ -1750,7 +1808,7 @@ export default abstract class AuthzBase extends DmPlugin {
         .some(name => organizationClasses.includes(name));
       const branches = new Set<string>();
       if (links.length > 0) {
-        branches.add(await this.storedDn(links[0]));
+        branches.add(await this.standingOrganization(links[0], true));
         if (isOrganization || !this.isFlatBase(location))
           branches.add(location);
       } else {
@@ -1961,12 +2019,13 @@ export default abstract class AuthzBase extends DmPlugin {
         const known = verdicts.get(value);
         if (known !== undefined) return known;
         let verdict = false;
-        if (within(value)) {
-          const key = normalizeDn(value);
+        const branch = await this.standingOrganization(value);
+        if (within(branch)) {
+          const key = normalizeDn(branch);
           if (!readable.has(key))
             readable.set(
               key,
-              (await this.getUserPermissions(user, value)).read === true
+              (await this.getUserPermissions(user, branch)).read === true
             );
           verdict = readable.get(key)!;
         }

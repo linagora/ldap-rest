@@ -190,7 +190,8 @@ above.
 - **Claiming.** An entry addressed to an organization is claimed (moved out
   of transit, or given another addressee there) only by an administrator who
   writes that organization, or a branch above it. One with no addressee is
-  claimed as above.
+  claimed as above. An addressee that no longer exists is judged on the top
+  organization (see [an organization that names nothing](#an-organization-that-names-nothing)).
 - **Clearing.** Any move out of transit removes both attributes, and so does
   a hand-over for those it does not give. Neither is written on an entry the
   write does not leave in transit.
@@ -528,6 +529,21 @@ For each LDAP operation, the plugin:
 3. **Caches results** - Stores permissions for the configured TTL (5 minutes by default)
 4. **Checks branch access** - Verifies if requested branch matches authorized organizations
 5. **Checks link attributes** - For entries with `twakeDepartmentLink`, checks if link points to authorized org
+
+### An organization that names nothing
+
+An entry names organizations: the one it is linked to, the one its
+hand-over is addressed to. Once such a DN names no entry, what it governs is
+judged on the top organization (`--ldap-top-organization`), so only an
+administrator of the whole tree may act on it, or read it in a listing.
+
+A move or a delete of an organization can leave such a DN behind: a rewrite
+that failed (a `207`), an organization deleted while an entry in transit was
+addressed to it, or one moved: the addressee does not follow it yet, so only
+an administrator of the whole tree claims those hand-overs. Judged as
+written, the former DN of a moved organization sits under its former parent,
+whose administrators would gain what it governs. A directory that cannot be
+read answers `503`.
 
 ### Permission Inheritance
 

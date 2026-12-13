@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Security
+
+- `authzLinid1`: an organization DN that names nothing, in a link or a
+  hand-over's addressee, is judged on the top organization
+  ([details](docs/usage/plugins/auth/authz-linid1.md#an-organization-that-names-nothing)).
+
 ## v2.13.1 (2026-12-13)
 
 ### Fixed

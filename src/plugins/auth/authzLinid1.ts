@@ -462,9 +462,10 @@ export default class AuthzLinid1 extends AuthzBase {
     if (!group || group.delegations.length === 0) return pass();
 
     const linkAttr = this.config.ldap_organization_link_attribute;
-    const branch =
-      (linkAttr ? organizationLink(group.entry[linkAttr]) : undefined) ??
-      this.extractBranchDn(judged);
+    const link = linkAttr ? organizationLink(group.entry[linkAttr]) : undefined;
+    const branch = link
+      ? await this.standingOrganization(link)
+      : this.extractBranchDn(judged);
     // The group's own administrators keep every right they had
     if ((await this.getUserPermissions(user, branch)).write) return pass();
 
@@ -620,16 +621,18 @@ export default class AuthzLinid1 extends AuthzBase {
   private async storedOrganization(dn: string): Promise<string | undefined> {
     const linkAttr = this.config.ldap_organization_link_attribute;
     if (!linkAttr) return undefined;
+    let link: string | undefined;
     try {
       // As the server: the judgement's own read: as the caller, it would be judged by itself
       const result = (await this.server.ldap.system.search(
         { paged: false, scope: 'base', attributes: [linkAttr] },
         dn
       )) as SearchResult;
-      return organizationLink(result.searchEntries?.[0]?.[linkAttr]);
+      link = organizationLink(result.searchEntries?.[0]?.[linkAttr]);
     } catch {
       return undefined;
     }
+    return link && this.standingOrganization(link);
   }
 
   /** The delegation of a group, and its stored entry. */
