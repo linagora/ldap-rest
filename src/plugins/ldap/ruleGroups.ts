@@ -667,6 +667,18 @@ export default class LdapRuleGroups extends DmPlugin {
     return next;
   }
 
+  /**
+   * The members of a rule group are computed here: a trash restore leaves
+   * them to the rule, which the restored account joins as any arriving one.
+   *
+   * @param holder entry holding the reference
+   * @param attribute attribute holding it
+   * @returns true for the `member` of a group holding a rule
+   */
+  async computesReference(holder: string, attribute: string): Promise<boolean> {
+    return attribute.toLowerCase() === MEMBER && this.holdsRule(holder);
+  }
+
   private async holdsRule(dn: string): Promise<boolean> {
     try {
       // As the server: the write was judged first, this only shapes the answer

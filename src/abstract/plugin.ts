@@ -151,6 +151,16 @@ export default abstract class DmPlugin {
   organizationPointers?: string[];
 
   /**
+   * Whether this plugin computes a reference itself: the `member` of a rule
+   * group. A trash restore does not put such a reference back from its
+   * snapshot; the plugin decides, from the directory as it now is.
+   *
+   * @param holder entry holding the reference
+   * @param attribute attribute holding it
+   */
+  computesReference?(holder: string, attribute: string): Promise<boolean>;
+
+  /**
    * Awaited by `registerPlugin` once the plugin's dependencies are
    * registered, before its `api()` and hooks: what the plugin needs before
    * it serves and a constructor cannot wait for, a file to read or a

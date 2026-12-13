@@ -168,6 +168,45 @@ describe('Trash API (list, restore, purge)', function () {
     expect(restored).to.include(userDn);
   });
 
+  it('leaves out the memberships a plugin computes (#952)', async function () {
+    if (!groupBase) this.skip();
+    await createUser();
+    const staticDn = `cn=${groupCn}s,${groupBase}`;
+    const computedDn = `cn=${groupCn}c,${groupBase}`;
+    for (const dn of [staticDn, computedDn])
+      await server.ldap.add(dn, {
+        objectClass: ['groupOfNames', 'top'],
+        cn: dn.slice(3, dn.indexOf(',')),
+        member: [userDn, `uid=john.doe,ou=users,${base}`],
+      });
+    // The members of the second group are computed by a plugin
+    const computing = {
+      computesReference: async (holder: string, attribute: string) =>
+        holder === computedDn && attribute === 'member',
+    } as unknown as DmPlugin;
+    server.loadedPlugins.computing = computing;
+    try {
+      await server.ldap.delete(userDn);
+      const res = await request.post(`/api/v1/trash/${trashId}/restore`);
+      expect(res.status).to.equal(200);
+
+      const membersOf = async (dn: string): Promise<string[]> => {
+        const found = await server.ldap.search(
+          { paged: false, scope: 'base', attributes: ['member'] },
+          dn
+        );
+        // @ts-expect-error the search result is typed as a full entry
+        return ([] as string[]).concat(found.searchEntries[0].member);
+      };
+      expect(await membersOf(staticDn)).to.include(userDn);
+      expect(await membersOf(computedDn)).to.not.include(userDn);
+    } finally {
+      delete server.loadedPlugins.computing;
+      await server.ldap.delete(computedDn).catch(() => undefined);
+      await server.ldap.delete(staticDn).catch(() => undefined);
+    }
+  });
+
   it('purges a trashed entry through the endpoint', async () => {
     await createUser();
     await server.ldap.delete(userDn);

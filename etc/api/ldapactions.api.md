@@ -836,6 +836,7 @@ abstract class DmPlugin {
     api?(app: Express_2): MaybePromise<void>;
     assertComposition?(): MaybePromise<void>;
     close?(): MaybePromise<void>;
+    computesReference?(holder: string, attribute: string): Promise<boolean>;
     // (undocumented)
     config: Config;
     configApiKey?: string;

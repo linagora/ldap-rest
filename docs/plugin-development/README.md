@@ -66,6 +66,9 @@ export default class MyPlugin extends DmPlugin {
   organization DN in, outside any schema. With `core/ldap/enterpriseRules`,
   moving or renaming the organization rewrites them as the server's
   bookkeeping, like the pointers a schema declares
+- **computesReference(holder, attribute)** (optional): Whether the plugin
+  computes this reference itself (the `member` of a rule group). A trash
+  restore does not put such a reference back from its snapshot
 - **init()** (optional): Awaited before `api()` and the hooks are registered,
   for what the plugin needs before it serves and a constructor cannot wait
   for: a file to read, a connection to open. It is called once and not

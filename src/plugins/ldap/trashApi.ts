@@ -822,14 +822,28 @@ export default class TrashApi extends DmPlugin {
     }
   }
 
-  /** Put back the links the snapshot recorded, skipping any already present. */
+  /**
+   * Put back the links the snapshot recorded, skipping any already present,
+   * and those a plugin computes (`computesReference`): those follow the
+   * restored entry as it now is, not as it was.
+   */
   private async reapplyReferences(
     snapshot: TrashSnapshot,
     value: string,
     context: ChangeContext
   ): Promise<void> {
+    const plugins = Object.values(this.server.loadedPlugins);
     for (const reference of snapshot.references) {
       try {
+        let computed = false;
+        for (const plugin of plugins)
+          if (
+            await plugin.computesReference?.(reference.dn, reference.attribute)
+          ) {
+            computed = true;
+            break;
+          }
+        if (computed) continue;
         await this.server.ldap.system.modify(
           reference.dn,
           { add: { [reference.attribute]: value } },
