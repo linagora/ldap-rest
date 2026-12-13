@@ -1394,7 +1394,11 @@ export function movedOutOfTrash(
   oldDn: string,
   newDn: string
 ): boolean {
-  return movedToTrash(trashBase, newDn, oldDn);
+  return (
+    !!trashBase &&
+    isDnInBranch(oldDn, trashBase) &&
+    !isDnInBranch(newDn, trashBase)
+  );
 }
 
 /**

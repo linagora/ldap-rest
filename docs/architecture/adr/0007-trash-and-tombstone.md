@@ -20,7 +20,9 @@ picks one per branch:
   Unless `--trash-add-metadata=false`, it then replaces `description` with
   the deletion date and the original DN, a failure there being logged and
   not fatal. The native delete is cancelled. `--trash-watched-bases`
-  selects the branches; an empty list watches every branch.
+  selects the branches; an empty list watches every branch. A branch a
+  plugin derives from other entries (`derivedBranches`, such as the
+  applicative accounts) is never watched: a delete there is final.
 - **`core/twake/tombstone`** keeps the entry in place: one modify sets the
   deleted attribute and the lock, the deletion date and the reason when their
   attributes are configured, and removes the attributes the deployment names.
@@ -74,6 +76,10 @@ any pattern and refuses too.
   entry moved.
 - A tombstone cannot be restored: clearing its deleted attribute by hand is
   not a supported operation.
+- A plugin keeping copies of an entry follows the trash itself, on
+  `onLdapMove`: a move in is the entry's delete, a move out its creation.
+  Kept in the trash, a copy would still hold the entry's values and outlive
+  its purge; so a restore does not count a derived copy as holding a value.
 - Trash moves the entry, so its DN changes and references to it are not
   rewritten by the move beyond what the directory's `refint` overlay does.
 - Tombstones are erased by an explicit operator action, so a retention policy

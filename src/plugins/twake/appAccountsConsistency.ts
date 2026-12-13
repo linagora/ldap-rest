@@ -77,6 +77,25 @@ function isNoSuchObject(err: unknown): boolean {
   );
 }
 
+/**
+ * Drop the trash's own `description` line from a copy. The trash API moves
+ * an account out before it takes that line off, and the move is what
+ * creates the copy: read then, the account still carries it.
+ *
+ * @param attrs the attributes of the copy, changed in place
+ */
+function dropTrashLine(attrs: AttributesList): void {
+  for (const key of Object.keys(attrs)) {
+    if (key.toLowerCase() !== 'description') continue;
+    const value = attrs[key];
+    const kept = (Array.isArray(value) ? value : [value])
+      .map(String)
+      .filter(v => !parseTrashMetadata(v));
+    if (kept.length > 0) attrs[key] = kept;
+    else delete attrs[key];
+  }
+}
+
 export default class AppAccountsConsistency extends DmPlugin {
   static optionDefinitions = appAccountsOptions;
 
@@ -202,14 +221,6 @@ export default class AppAccountsConsistency extends DmPlugin {
       if (value === undefined || value === null) continue;
       // Skip empty arrays
       if (Array.isArray(value) && value.length === 0) continue;
-      // The trash's own line, still on an account being restored
-      if (key.toLowerCase() === 'description') {
-        const kept = (Array.isArray(value) ? value : [value])
-          .map(String)
-          .filter(v => !parseTrashMetadata(v));
-        if (kept.length > 0) picked[key] = kept;
-        continue;
-      }
       picked[key] = value;
     }
     return picked;
@@ -346,6 +357,7 @@ export default class AppAccountsConsistency extends DmPlugin {
       // Create the applicative entry from the named subset of the user entry.
       // No password is set here: the app-account API issues one per device.
       const applicativeAttrs = this.pickCopiedAttributes(userEntry);
+      dropTrashLine(applicativeAttrs);
 
       // Update uid to mail
       applicativeAttrs.uid = mail;
