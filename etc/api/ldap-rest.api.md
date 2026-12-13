@@ -1122,6 +1122,9 @@ export function isDnSyntax(dn: string): boolean;
 export function isDummyMemberDn(member: unknown, dummy: string | undefined): boolean;
 
 // @public
+export function isInTrash(dn: string, trashBase: string | undefined): boolean;
+
+// @public
 export function knownAttributeName(type: string): string | undefined;
 
 // @public (undocumented)

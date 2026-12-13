@@ -1381,6 +1381,18 @@ export function movedToTrash(
 }
 
 /**
+ * Tell whether an entry lies in the trash branch: a deleted entry, which
+ * keeps its `uid` there while a live account may take the same one.
+ *
+ * @param dn DN of the entry
+ * @param trashBase the `--trash-base`, if any
+ * @returns true when there is a trash branch and `dn` lies in it
+ */
+export function isInTrash(dn: string, trashBase: string | undefined): boolean {
+  return !!trashBase && isDnInBranch(dn, trashBase);
+}
+
+/**
  * Parse a directory date: an LDAP generalized time or anything `Date`
  * understands.
  *

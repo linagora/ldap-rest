@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Account services, `quota-usage`, mail migration status: a trashed account
+  sharing the `uid` is no longer taken for the live one (#933).
+
 ## v2.12.0 (2026-12-12)
 
 ### Added

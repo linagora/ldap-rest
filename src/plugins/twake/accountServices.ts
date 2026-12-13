@@ -18,7 +18,7 @@ import DmPlugin, {
 } from '../../abstract/plugin.js';
 import { BadRequestError, HttpError, NotFoundError } from '../../lib/errors.js';
 import type { AttributesList, SearchResult } from '../../lib/ldapActions.js';
-import { escapeLdapFilter } from '../../lib/utils.js';
+import { escapeLdapFilter, isInTrash } from '../../lib/utils.js';
 
 import {
   accountServicesOptions,
@@ -368,7 +368,9 @@ export default class AccountServices
   /**
    * The account by its uid, across the directory, as `quota-usage` finds
    * it: the first entry the caller may read, or a 404, so that an account
-   * the caller cannot read answers as one that is not there.
+   * the caller cannot read answers as one that is not there. The trash is
+   * left out: a deleted account keeps its `uid` there, which a live one may
+   * have taken since, and a setup must never reach the deleted one.
    */
   private async findAccount(
     uid: string,
@@ -386,6 +388,7 @@ export default class AccountServices
     )) as SearchResult;
     for (const entry of found.searchEntries ?? []) {
       const dn = String(entry.dn);
+      if (isInTrash(dn, this.config.trash_base)) continue;
       if (await this.server.ldap.readableBy(dn, req)) return { dn, entry };
     }
     throw new NotFoundError(`No account ${uid}`);

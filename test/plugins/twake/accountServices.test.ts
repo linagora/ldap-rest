@@ -1,12 +1,17 @@
 import { expect } from 'chai';
+import type { Request } from 'express';
 import nock from 'nock';
 import supertest from 'supertest';
 
 import DmPlugin, { type Role } from '../../../src/abstract/plugin';
+import { TwakePlugin } from '../../../src/abstract/twakePlugin';
 import { DM } from '../../../src/bin';
 import type { Hooks } from '../../../src/hooks';
 import { AuthzRefusedError, NotFoundError } from '../../../src/lib/errors';
-import type { SearchResult } from '../../../src/lib/ldapActions';
+import type {
+  AttributesList,
+  SearchResult,
+} from '../../../src/lib/ldapActions';
 import ConfigApi from '../../../src/plugins/configApi';
 import LdapGroups from '../../../src/plugins/ldap/groups';
 import OnLdapChange from '../../../src/plugins/ldap/onChange';
@@ -188,6 +193,101 @@ describe('Account services', function () {
       } finally {
         mail.setup = (): Promise<void> => Promise.resolve();
       }
+    });
+  });
+
+  describe('with a trashed account holding the same uid', () => {
+    let dm: DM;
+    let trashBase: string;
+    let previousTrash: string | undefined;
+    let lookup: SampleTwake;
+    const trashedDn = (): string => `uid=svc-twin,${trashBase}`;
+    const seen: string[] = [];
+    const mail: AccountServiceProvider = {
+      service: 'mail',
+      concerns: () => true,
+      check: ({ dn }) => Promise.resolve({ state: 'ready', message: dn }),
+      setup: ({ dn }) => {
+        seen.push(dn);
+        return Promise.resolve();
+      },
+    };
+
+    /** The lookup `quota-usage` and the migration status share */
+    class SampleTwake extends TwakePlugin {
+      name = 'sampleTwake';
+      roles: Role[] = [];
+      find(uid: string, req: Request): Promise<AttributesList | null> {
+        return this.findReadableUser(uid, req, ['uid']);
+      }
+    }
+
+    before(async () => {
+      dm = new DM();
+      await dm.ready;
+      const services = new AccountServices(dm);
+      await dm.registerPlugin('core/twake/accountServices', services);
+      services.register(mail);
+      lookup = new SampleTwake(dm, {
+        url: 'http://sample.services.test',
+        token: 'token',
+        concurrency: 1,
+        urlOption: 'url',
+        tokenOption: 'token',
+        concurrencyOption: 'concurrency',
+      });
+      trashBase = `ou=trash-svc-${Date.now()},${process.env.DM_LDAP_BASE}`;
+      previousTrash = dm.config.trash_base;
+      dm.config.trash_base = trashBase;
+      await dm.ldap.add(trashBase, {
+        objectClass: ['top', 'organizationalUnit'],
+        ou: trashBase.split(',')[0].slice(3),
+      });
+    });
+
+    after(async () => {
+      dm.config.trash_base = previousTrash;
+      await dm.ldap.delete(trashedDn()).catch(() => undefined);
+      await dm.ldap.delete(dnOf('svc-twin')).catch(() => undefined);
+      await dm.ldap.delete(trashBase).catch(() => undefined);
+    });
+
+    beforeEach(() => {
+      seen.length = 0;
+    });
+
+    it('answers and sets up the live account, never the trashed one', async () => {
+      // Trashed first: the directory lists it first
+      await dm.ldap.add(trashedDn(), account('svc-twin'));
+      await dm.ldap.add(dnOf('svc-twin'), account('svc-twin'));
+      try {
+        const list = await supertest(dm.app)
+          .get('/api/v1/users/svc-twin/services')
+          .expect(200);
+        expect(list.body).to.deep.equal([
+          { service: 'mail', state: 'ready', message: dnOf('svc-twin') },
+        ]);
+        await supertest(dm.app)
+          .post('/api/v1/users/svc-twin/services/mail/setup')
+          .expect(200);
+        expect(seen).to.deep.equal([dnOf('svc-twin')]);
+        const found = await lookup.find('svc-twin', {} as Request);
+        expect(found?.dn).to.equal(dnOf('svc-twin'));
+      } finally {
+        await dm.ldap.delete(dnOf('svc-twin')).catch(() => undefined);
+      }
+    });
+
+    it('answers a uid only the trash holds as no account', async () => {
+      await dm.ldap.add(trashedDn(), account('svc-twin')).catch(() => true);
+      await supertest(dm.app)
+        .get('/api/v1/users/svc-twin/services')
+        .expect(404);
+      await supertest(dm.app)
+        .post('/api/v1/users/svc-twin/services/mail/setup')
+        .expect(404);
+      expect(seen).to.deep.equal([]);
+      expect(await lookup.find('svc-twin', {} as Request)).to.equal(null);
     });
   });
 

@@ -878,6 +878,9 @@ function isDnSyntax(dn: string): boolean;
 function isDummyMemberDn(member: unknown, dummy: string | undefined): boolean;
 
 // @public
+function isInTrash(dn: string, trashBase: string | undefined): boolean;
+
+// @public
 function knownAttributeName(type: string): string | undefined;
 
 // @public (undocumented)
@@ -1175,6 +1178,7 @@ declare namespace utils {
         entryKind,
         isDnInBranch,
         movedToTrash,
+        isInTrash,
         parseDirectoryDate,
         hookOwner,
         recordHookOwner,
