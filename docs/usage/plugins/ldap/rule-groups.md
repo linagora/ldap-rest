@@ -132,7 +132,8 @@ linked to that organization (see
   never overlaps itself.
 - **An organization, position or account renamed or moved**: a rule naming it,
   or an entry below it, is rewritten to the new DN and its group recomputed.
-  While `core/ldap/departmentSync` relinks the accounts of a moved
+  Each rule is read again just before it is rewritten, so two moves at once
+  (an organization and one below it) each keep the other's rewrite. While `core/ldap/departmentSync` relinks the accounts of a moved
   organization, a member may briefly leave and come back.
 
 A rule group is a **delegation**. Whoever saves the rule accepts every

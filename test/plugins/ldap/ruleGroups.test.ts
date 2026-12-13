@@ -63,6 +63,7 @@ describe('LdapRuleGroups', function () {
   let active: string;
   let disabled: string;
   let manager: string;
+  let renamedHr: string;
   const saved: Record<string, string | undefined> = {};
   const created: string[] = [];
 
@@ -166,6 +167,7 @@ describe('LdapRuleGroups', function () {
     sales = `ou=RgSales,${top}`;
     germany = `ou=RgGermany,${sales}`;
     hr = `ou=RgHr,${top}`;
+    renamedHr = `ou=RgHuman,${top}`;
     admins = `ou=RgAdmins,${top}`;
     active = `cn=active,ou=twakeAccountStatus,ou=nomenclature,${base}`;
     disabled = `cn=disabled,ou=twakeAccountStatus,ou=nomenclature,${base}`;
@@ -248,6 +250,7 @@ describe('LdapRuleGroups', function () {
         `ou=RgDeutschland,${sales}`,
         sales,
         hr,
+        renamedHr,
         admins,
         top,
         users,
@@ -668,6 +671,45 @@ describe('LdapRuleGroups', function () {
           JSON.stringify(await ruleOf('rg-germany')).includes('RgDeutschland'),
         { what: 'the rule to follow the organization' }
       );
+    });
+
+    it('leaves a rule another move rewrote meanwhile (#951)', async () => {
+      const onlyIn = (org: string): unknown => ({
+        match: 'all',
+        conditions: [{ field: 'organization', value: org }],
+      });
+      expect(
+        (await createGroup('rg.global', 'rg-race', top, onlyIn(hr))).status
+      ).to.equal(200);
+      // Another move rewrites the rule once this one has listed the groups
+      const internals = plugin as unknown as {
+        ruleGroups(
+          withMembers: boolean,
+          includeTrash?: boolean
+        ): Promise<unknown>;
+      };
+      const list = internals.ruleGroups.bind(plugin);
+      let listed = false;
+      internals.ruleGroups = async (withMembers, includeTrash) => {
+        const groups = await list(withMembers, includeTrash);
+        if (!withMembers && includeTrash) {
+          await server.ldap.system.modify(group('rg-race'), {
+            replace: { twakeMembershipRule: JSON.stringify(onlyIn(admins)) },
+          });
+          listed = true;
+        }
+        return groups;
+      };
+      try {
+        await server.ldap.rename(hr, renamedHr);
+        await waitFor(async () => listed, {
+          what: 'the rename to be followed',
+        });
+        await server.hookBus.settled();
+      } finally {
+        internals.ruleGroups = list;
+      }
+      expect(await ruleOf('rg-race')).to.deep.equal(onlyIn(admins));
     });
   });
 
