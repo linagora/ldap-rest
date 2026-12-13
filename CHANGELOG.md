@@ -4,6 +4,10 @@
 
 ### Fixed
 
+- Organization move: rule groups are recomputed once the subtree is followed,
+  not one account at a time; they are no longer emptied meanwhile, and a
+  retry repairs them (#953,
+  [details](docs/usage/plugins/ldap/rule-groups.md#members-kept-by-the-server)).
 - Trash: a restore no longer gives back rule groups whose rule no longer
   selects the entry (#952,
   [details](docs/usage/plugins/ldap/trash.md#listing-restoring-and-purging)).
