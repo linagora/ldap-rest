@@ -48,6 +48,11 @@ export interface Refusal {
   attribute?: string;
   /** The value refused */
   value?: string;
+  /**
+   * The entry in the trash holding the value, as the trash API names it, for
+   * `unique`: only to a caller who may restore or purge it there
+   */
+  trashId?: string;
   /** The authorised mail domains, for `mailDomain` */
   domains?: string[];
   /** The condition of the rule at fault, counted from 1, for `invalidRule` */

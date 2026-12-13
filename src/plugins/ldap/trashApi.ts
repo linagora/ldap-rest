@@ -50,6 +50,7 @@ import {
 } from '../../lib/trashSnapshot.js';
 import {
   entryKind,
+  escapeLdapFilter,
   getRdn,
   normalizeDn,
   organizationLink,
@@ -82,6 +83,14 @@ export const TrashListQuery = Type.Object({
     Type.Number({
       minimum: 1,
       description: 'The most entries to return (default 200).',
+    })
+  ),
+  mail: Type.Optional(
+    Type.String({
+      minLength: 1,
+      description:
+        'Keep only entries holding this address, as their mail or one of ' +
+        'their aliases.',
     })
   ),
 });
@@ -201,7 +210,9 @@ export default class TrashApi extends DmPlugin {
       summary: 'List trashed entries the caller may manage',
       tags: ['Trash'],
       handler: async ({ req, query, res }) => {
-        res.json(await this.list(req, query.organization, query.limit));
+        res.json(
+          await this.list(req, query.organization, query.limit, query.mail)
+        );
       },
     });
 
@@ -363,10 +374,51 @@ export default class TrashApi extends DmPlugin {
     }
   }
 
+  /**
+   * The id of a trashed entry, when the caller of a request may manage it,
+   * as the listing would give it to them; nothing otherwise. What a refusal
+   * on a value the entry holds may tell, so that the caller can restore or
+   * purge it, without telling anyone else where the value is held.
+   *
+   * @param trashDn the entry, in the trash
+   * @param req the request refused
+   * @returns its id, or undefined
+   */
+  async manageableId(
+    trashDn: string,
+    req: Request
+  ): Promise<string | undefined> {
+    const id = trashSlotId(trashDn, this.trashBase);
+    if (id === undefined) return undefined;
+    try {
+      const entry = await this.readTrashEntry(trashDn);
+      const originalDn = entry && this.originalDnOf(entry, trashDn);
+      if (!entry || !originalDn) return undefined;
+      return (await this.mayManage(originalDn, entry, req)) ? id : undefined;
+    } catch (error) {
+      // A hint, never a reason to fail the refusal it adds to
+      this.logger.warn(`Trash: could not judge ${trashDn}: ${String(error)}`);
+      return undefined;
+    }
+  }
+
+  /** The filter matching an address as a mail or an alias. */
+  private mailFilter(mail: string): string {
+    const attributes = [
+      this.config.mail_attribute || 'mail',
+      this.config.alias_attribute,
+    ].filter((a): a is string => Boolean(a));
+    const terms = attributes
+      .map(a => `(${a}=${escapeLdapFilter(mail)})`)
+      .join('');
+    return attributes.length > 1 ? `(|${terms})` : terms;
+  }
+
   private async list(
     req: Request,
     organization: string | undefined,
-    limit: number | undefined
+    limit: number | undefined,
+    mail?: string
   ): Promise<{
     entries: TrashSnapshotView[];
     truncated: boolean;
@@ -380,6 +432,7 @@ export default class TrashApi extends DmPlugin {
           paged: false,
           scope: 'sub',
           attributes: ['*', TRASHED_AT_ATTRIBUTE],
+          ...(mail ? { filter: this.mailFilter(mail) } : {}),
         },
         this.trashBase
       )) as SearchResult;

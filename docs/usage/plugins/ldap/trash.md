@@ -84,6 +84,30 @@ the trash) always sees it. Code searching across the base asks for the trash
 with `includeTrash: true` in the search options when it maintains entries
 rather than looks one up.
 
+### A value held by a trashed entry
+
+A trashed entry keeps its unique values (mail, aliases, employee id) until it
+is purged. Its mailbox stays in James meanwhile, so freeing the address
+earlier would hand a new holder the mail of the previous one, and the
+entry's restore would meet a clash.
+
+Creating an entry with such a value is refused with `409`, code `unique`.
+When the caller may restore or purge the trashed holder, the answer also
+gives its `trashId`, and the message says that it is in the trash. A caller
+who may not manage it learns only that the value is taken.
+`GET /api/v1/trash?mail=<address>` finds the holder as well.
+
+The administrator then chooses:
+
+- **restore it** (`POST /api/v1/trash/:id/restore`) when the delete was a
+  mistake: the entry comes back with its memberships;
+- **purge it** (`DELETE /api/v1/trash/:id`) to free the value at once. The
+  mail data stays in James: ldap-rest never erases it on its own. When the
+  address goes to someone else, erase it through James WebAdmin
+  (`POST /users/{mail}?action=deleteData`) before the purge. James refuses
+  this for a user it no longer finds in the directory; whether it still
+  finds a trashed one depends on the user base it is configured with.
+
 ### DN Transformation
 
 The entry keeps its RDN and is filed under a container named after its
@@ -126,7 +150,8 @@ itself refuses a non-leaf organization and the API answers `500`.
 `uid=john,ou=4b0e…` (`uid=john` for an entry filed flat). Anything else is
 refused with a 400. `GET /api/v1/trash`
 accepts `?organization=<dn>` to keep only entries deleted from one
-organization, and `?limit=<n>`. `POST …/restore` accepts
+organization, `?mail=<address>` to keep only entries holding that address as
+their mail or one of their aliases, and `?limit=<n>`. `POST …/restore` accepts
 `{ "organization": "<dn>" }` to attach the entry to another organization. It
 is required when the organization the entry links is gone: without it, the
 restore is refused with `409`.

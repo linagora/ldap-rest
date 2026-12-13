@@ -232,6 +232,7 @@ interface BulkImportResult {
  *               caller may not write the row.
  *           attribute: { type: string }
  *           value: { type: string }
+ *           trashId: { type: string }
  *           domains:
  *             type: array
  *             items: { type: string }

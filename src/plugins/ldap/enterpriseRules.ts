@@ -76,6 +76,7 @@ import type { ChangeContext } from '../../lib/changeContext.js';
 import { BadRequestError, ConflictError } from '../../lib/errors.js';
 import { extractLdapCode } from '../../lib/ldapCodes.js';
 import { currentOperation } from '../../lib/operation.js';
+import { currentRequest } from '../../lib/requestContext.js';
 
 /** One entity the rules apply to: its branch and the schema describing it. */
 interface EntityBinding {
@@ -372,6 +373,7 @@ import {
   type EnterpriseRulesOptions,
   type OrganizationOptions,
 } from './ldap.options.js';
+import type TrashApi from './trashApi.js';
 
 export default class LdapEnterpriseRules extends DmPlugin {
   static optionDefinitions = enterpriseRulesOptions;
@@ -546,7 +548,7 @@ export default class LdapEnterpriseRules extends DmPlugin {
       const entity = this.resolveEntity(dn);
       if (entity) {
         respell(entity.schema, entry);
-        await this.runChecks(entity, dn, entry, null);
+        await this.runChecks(entity, dn, entry, null, req);
         await this.runTransformations(entity, dn, entry, true);
       } else if (req) {
         // The server's own bookkeeping — the copy another plugin keeps of an
@@ -604,7 +606,7 @@ export default class LdapEnterpriseRules extends DmPlugin {
         }
       }
 
-      await this.runChecks(entity, dn, toCheck, current);
+      await this.runChecks(entity, dn, toCheck, current, req);
       await this.runTransformations(entity, dn, submitted, false);
 
       // Write the transformed values back where they came from.
@@ -650,12 +652,14 @@ export default class LdapEnterpriseRules extends DmPlugin {
    * @param dn entry being written; excluded from uniqueness searches
    * @param values attributes as submitted
    * @param current entry as currently stored, on a modification
+   * @param req request the write came from, judged for what a refusal tells
    */
   private async runChecks(
     entity: EntityBinding,
     dn: string,
     values: AttributesList,
-    current: AttributesList | null
+    current: AttributesList | null,
+    req?: Request
   ): Promise<void> {
     const names = Object.keys(entity.schema.attributes);
     const unique: { name: string; attr: SchemaAttribute; list: string[] }[] =
@@ -690,7 +694,9 @@ export default class LdapEnterpriseRules extends DmPlugin {
     ].sort();
     if (keys.length > 0) await this.lockUnique(keys);
     for (const { name, attr, list } of unique) {
-      await this.checkUnique(entity, name, attr, list, dn, current);
+      await this.checkUnique(entity, name, attr, list, dn, current, {
+        req,
+      });
     }
   }
 
@@ -820,7 +826,7 @@ export default class LdapEnterpriseRules extends DmPlugin {
       : undefined;
     try {
       for (const { name, attr, list } of unique)
-        await this.checkUnique(entity, name, attr, list, dn, null, ignore);
+        await this.checkUnique(entity, name, attr, list, dn, null, { ignore });
     } catch (error) {
       release();
       throw error;
@@ -1039,6 +1045,23 @@ export default class LdapEnterpriseRules extends DmPlugin {
   }
 
   /**
+   * The trash id of the entry holding a value, when it is in the trash and
+   * the caller may manage it there: the one holder a refusal names, so that
+   * an administrator can restore or purge it rather than look for an entry
+   * no search shows. Nothing for any other holder or caller.
+   */
+  private async manageableTrashId(
+    holder: string,
+    req: Request | undefined
+  ): Promise<string | undefined> {
+    const trash = this.config.trash_base;
+    const api = this.server.loadedPlugins.trashApi as TrashApi | undefined;
+    if (!trash || !api || !req || !isDnInBranch(holder, trash))
+      return undefined;
+    return api.manageableId(holder, req);
+  }
+
+  /**
    * Refuse a value already used elsewhere.
    *
    * Two things the rule this replaces got wrong are fixed here: values are
@@ -1058,8 +1081,12 @@ export default class LdapEnterpriseRules extends DmPlugin {
    * @param values values submitted for it
    * @param dn entry being written
    * @param current entry as stored, on a modification; its DN is excluded
-   * @param ignore holders this predicate accepts do not count as a clash
-   * @throws ConflictError naming the entry that already holds the value
+   * @param options.ignore holders this predicate accepts do not count as a
+   *   clash
+   * @param options.req request the write came from, judged for what the
+   *   refusal tells; the one being served when none is given
+   * @throws ConflictError, naming a trashed holder only to a caller who may
+   *   manage it
    */
   private async checkUnique(
     entity: EntityBinding,
@@ -1068,7 +1095,10 @@ export default class LdapEnterpriseRules extends DmPlugin {
     values: string[],
     dn: string,
     current: AttributesList | null,
-    ignore?: (foundDn: string) => boolean
+    {
+      ignore,
+      req = currentRequest(),
+    }: { ignore?: (foundDn: string) => boolean; req?: Request } = {}
   ): Promise<void> {
     const { attributes, toCheck, bases, selfDn, constraintFilter } =
       this.uniquePlan(entity, name, attr, values, dn, current);
@@ -1108,9 +1138,16 @@ export default class LdapEnterpriseRules extends DmPlugin {
           this.logger.warn(
             `${name}="${value}" refused for ${selfDn || 'a new entry'}: already held by ${foundDn}`
           );
+          const trashId = await this.manageableTrashId(foundDn, req);
           throw new ConflictError(
-            `${entity.label}: "${value}" is already used (${name} must be unique)`,
-            { code: 'unique', attribute: name, value }
+            `${entity.label}: "${value}" is already used (${name} must be unique)` +
+              (trashId ? `, by an entry in the trash` : ''),
+            {
+              code: 'unique',
+              attribute: name,
+              value,
+              ...(trashId && { trashId }),
+            }
           );
         }
       }

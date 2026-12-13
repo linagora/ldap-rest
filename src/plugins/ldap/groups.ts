@@ -179,6 +179,11 @@ export type postModify = ModifyRequest;
  *       description: |
  *         The value refused, for `unique`, `mailDomain` and `invalidRule`,
  *         and for `invalidState` when it is a single value.
+ *     trashId:
+ *       type: string
+ *       description: |
+ *         For `unique`, when the value is held by an entry in the trash
+ *         that the caller may restore or purge: its id in the trash API.
  *     domains:
  *       type: array
  *       items: { type: string }

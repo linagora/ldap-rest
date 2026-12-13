@@ -1375,6 +1375,7 @@ interface Refusal {
     condition?: number;
     domains?: string[];
     field?: string;
+    trashId?: string;
     value?: string;
 }
 
