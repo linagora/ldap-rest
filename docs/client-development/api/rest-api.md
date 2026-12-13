@@ -1156,7 +1156,7 @@ for the client to say it in its own words and next to the field at fault.
 
 | `code`             | Status | Refusal                                                                                     | Other fields                                  |
 | ------------------ | ------ | ------------------------------------------------------------------------------------------- | --------------------------------------------- |
-| `unique`           | 409    | A value another entry already holds                                                         | `attribute`, `value`                          |
+| `unique`           | 409    | A value another entry already holds                                                         | `attribute`, `value`, `trashId` (below)       |
 | `mailDomain`       | 409    | An address outside the mail domains its organization may use                                | `attribute`, `value`, `domains`               |
 | `forbidden`        | 403    | The caller may not act on this branch                                                       | none: the branch is not named                 |
 | `readOnly`         | 400    | An attribute the schema declares read-only                                                  | `attribute`                                   |
@@ -1168,6 +1168,11 @@ for the client to say it in its own words and next to the field at fault.
 
 `attribute` names the attribute as the schema declares it, whatever spelling
 the request used.
+
+A value held by an entry in the [trash](../../usage/plugins/ldap/trash.md#a-value-held-by-a-trashed-entry)
+stays taken until that entry is purged. When the caller may restore or purge
+that entry, the `unique` refusal says so and gives its `trashId`, the id the
+trash API takes; any other caller is told only that the value is taken.
 
 Any other refusal has no `code`, and only its message says what it is. The
 bulk import reports the same fields on each refused row.

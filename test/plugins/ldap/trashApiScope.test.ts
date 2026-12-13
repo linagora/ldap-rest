@@ -375,4 +375,94 @@ describe('Trash API scope (by organization)', function () {
     const a = await request.get('/api/v1/trash').set(as(ADMIN_A));
     expect(ids(a)).to.not.include(idOf(LOOSE));
   });
+
+  describe('a value a trashed entry holds', () => {
+    const held = `${tag}.held`;
+    const heldMail = `${held}@example.com`;
+    const alias = `${tag}.heldalias@example.com`;
+    const create = (uid: string, admin: string, mail = heldMail) =>
+      request
+        .post('/api/v1/ldap/users')
+        .set(as(admin))
+        .type('json')
+        // The server computes the uid, from the mail
+        .send({
+          cn: uid,
+          employeeNumber: `EMP-${uid}`,
+          sn: 'Held',
+          givenName: 'Test',
+          displayName: 'Test Held',
+          mail,
+          twakeDepartmentLink: admin === ADMIN_A ? orgA : orgB,
+        });
+
+    before(async () => {
+      await server.ldap.add(dnOf(held), {
+        objectClass: ['top', 'twakeAccount', 'twakeWhitePages'],
+        uid: held,
+        cn: held,
+        sn: 'Held',
+        givenName: 'Test',
+        displayName: 'Test Held',
+        mail: heldMail,
+        mailAlternateAddress: alias,
+        twakeDepartmentLink: orgA,
+        twakeDepartmentPath: tag,
+      });
+      await server.ldap.delete(dnOf(held));
+    });
+
+    after(async () => {
+      for (const uid of [held, `${tag}.retake`, `${tag}.other`]) {
+        await server.ldap.delete(dnOf(uid)).catch(() => undefined);
+        await server.ldap.delete(trashDnOf(uid)).catch(() => undefined);
+      }
+    });
+
+    it('stays held, and the refusal names the trashed holder to whoever may manage it', async () => {
+      const res = await create(`${tag}.retake`, ADMIN_A);
+      expect(res.status, JSON.stringify(res.body)).to.equal(409);
+      expect(res.body).to.include({
+        code: 'unique',
+        attribute: 'mail',
+        value: heldMail,
+        trashId: idOf(held),
+      });
+      expect(res.body.error).to.match(/by an entry in the trash/);
+    });
+
+    it('tells nothing more to a caller who may not manage the holder', async () => {
+      const res = await create(`${tag}.other`, ADMIN_B);
+      expect(res.status, JSON.stringify(res.body)).to.equal(409);
+      expect(res.body).to.include({ code: 'unique', value: heldMail });
+      expect(res.body).to.not.have.property('trashId');
+      expect(res.body.error).to.not.match(/trash/);
+    });
+
+    it('finds the holder by its mail or one of its aliases', async () => {
+      for (const mail of [heldMail, alias.toUpperCase()]) {
+        const res = await request
+          .get('/api/v1/trash')
+          .query({ mail })
+          .set(as(ADMIN_A));
+        expect(res.status).to.equal(200);
+        expect(ids(res)).to.deep.equal([idOf(held)]);
+      }
+      // Scoped as the whole listing
+      const b = await request
+        .get('/api/v1/trash')
+        .query({ mail: heldMail })
+        .set(as(ADMIN_B));
+      expect(ids(b)).to.deep.equal([]);
+    });
+
+    it('frees the value once the holder is purged', async () => {
+      const purge = await request
+        .delete(`/api/v1/trash/${idOf(held)}`)
+        .set(as(ADMIN_A));
+      expect(purge.status).to.equal(200);
+      const res = await create(`${tag}.retake`, ADMIN_A);
+      expect(res.status, JSON.stringify(res.body)).to.be.oneOf([200, 201]);
+    });
+  });
 });

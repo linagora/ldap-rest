@@ -4301,6 +4301,17 @@
               "type": "number"
             },
             "description": "The most entries to return (default 200)."
+          },
+          {
+            "name": "mail",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "minLength": 1,
+              "description": "Keep only entries holding this address, as their mail or one of their aliases.",
+              "type": "string"
+            },
+            "description": "Keep only entries holding this address, as their mail or one of their aliases."
           }
         ],
         "responses": {
@@ -9660,6 +9671,9 @@
                 "value": {
                   "type": "string"
                 },
+                "trashId": {
+                  "type": "string"
+                },
                 "domains": {
                   "type": "array",
                   "items": {
@@ -9800,6 +9814,10 @@
           "value": {
             "type": "string",
             "description": "The value refused, for `unique`, `mailDomain` and `invalidRule`,\nand for `invalidState` when it is a single value.\n"
+          },
+          "trashId": {
+            "type": "string",
+            "description": "For `unique`, when the value is held by an entry in the trash\nthat the caller may restore or purge: its id in the trash API.\n"
           },
           "domains": {
             "type": "array",

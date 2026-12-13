@@ -4,6 +4,9 @@
 
 ### Added
 
+- Trash: a `unique` refusal gives the `trashId` of a trashed holder to a
+  caller who may restore or purge it; `GET /api/v1/trash?mail=`
+  ([details](docs/usage/plugins/ldap/trash.md#a-value-held-by-a-trashed-entry), #942).
 - Refusals of read-only and computed attributes, and of an undeclared state
   at creation, carry a `code` (`readOnly`, `generated`, `invalidState`)
   ([details](docs/client-development/api/rest-api.md#error-response-format), #938).
