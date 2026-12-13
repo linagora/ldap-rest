@@ -228,8 +228,9 @@ export default class TrashApi extends DmPlugin {
         409: {
           schema: TrashError,
           description:
-            'Identifier or mail retaken, or the original organization is ' +
-            'gone and no organization was given',
+            'Identifier or mail retaken, the original organization is ' +
+            'gone and no organization was given, or a restricted link ' +
+            'names an entry gone meanwhile (code missingTarget)',
         },
         503: {
           schema: TrashError,
@@ -524,6 +525,13 @@ export default class TrashApi extends DmPlugin {
       );
     else await this.assertOrganizationKept(originalDn, entry);
 
+    // A link replaced above is not the entry's to keep
+    const missing = await this.missingTargets(
+      originalDn,
+      entry,
+      organization ? linkAttr : undefined
+    );
+
     // Held until the entry is back in place, so a concurrent restore or write
     // cannot take a value this one just found free (the move enforces none).
     const releaseUnique = await this.assertFree(originalDn, entry);
@@ -550,6 +558,8 @@ export default class TrashApi extends DmPlugin {
         );
 
       await this.stripTrashMetadata(originalDn, entry, context);
+
+      await this.dropMissingTargets(originalDn, missing, context);
 
       if (snapshot) await this.reapplyReferences(snapshot, originalDn, context);
 
@@ -686,6 +696,85 @@ export default class TrashApi extends DmPlugin {
    * @throws ServiceUnavailableError when the uniqueness check cannot run (503):
    * running as the server, an unverifiable restore is refused, not let through
    */
+  /**
+   * The pointers of the entry naming an entry gone while it was in the
+   * trash, as `core/ldap/enterpriseRules` reads its schema. A `restrict` one
+   * refuses the restore: the entry would come back naming nothing, which a
+   * delete of the target would have been refused for. The `remove` ones are
+   * returned, to drop once the entry is back. Nothing without that plugin.
+   *
+   * @param originalDn where the entry is restored
+   * @param entry the entry, as read in the trash
+   * @param replaced an attribute the restore rewrites, left out
+   * @returns the values to drop, per attribute
+   * @throws ConflictError `missingTarget` naming the attribute and the value
+   * @throws ServiceUnavailableError when the targets could not be checked
+   */
+  private async missingTargets(
+    originalDn: string,
+    entry: AttributesList,
+    replaced: string | undefined
+  ): Promise<[string, string[]][]> {
+    const rules = this.requirePlugin<LdapEnterpriseRules>(
+      'ldapEnterpriseRules'
+    );
+    if (!rules) return [];
+    let missing: Awaited<ReturnType<LdapEnterpriseRules['missingTargets']>>;
+    try {
+      missing = await rules.missingTargets(originalDn, entry);
+    } catch (error) {
+      this.logger.warn(
+        `Trash: refusing restore of ${originalDn}, its links could not be checked: ${String(error)}`
+      );
+      throw new ServiceUnavailableError(
+        'could not check what the entry links to, restore refused'
+      );
+    }
+    const kept = ([name]: [string, string[]]): boolean =>
+      !replaced || name.toLowerCase() !== replaced.toLowerCase();
+    const refused = missing.restrict.find(kept);
+    if (refused) {
+      const [attribute, [value]] = refused;
+      throw new ConflictError(
+        `Cannot restore ${originalDn}: its ${attribute} names ${value}, which is gone`,
+        { code: 'missingTarget', attribute, value }
+      );
+    }
+    return missing.remove.filter(kept);
+  }
+
+  /**
+   * Take out of the restored entry the `remove` links naming an entry gone
+   * while it was in the trash, as the delete of that entry would have done.
+   * A failure is logged: the entry is back, and a stale link is not a reason
+   * to undo that.
+   */
+  private async dropMissingTargets(
+    dn: string,
+    missing: [string, string[]][],
+    context: ChangeContext
+  ): Promise<void> {
+    for (const [attribute, values] of missing) {
+      try {
+        // As the server: the restore was judged, these are its bookkeeping
+        await this.server.ldap.system.modify(
+          dn,
+          { delete: { [attribute]: values } },
+          undefined,
+          { context }
+        );
+        this.logger.info(
+          `Trash: dropped from ${attribute} of ${dn} what was deleted meanwhile: ${values.join('; ')}`
+        );
+      } catch (error) {
+        if (extractLdapCode(error) === 16) continue;
+        this.logger.error(
+          `Trash: could not drop from ${attribute} of ${dn} what was deleted meanwhile: ${String(error)}`
+        );
+      }
+    }
+  }
+
   private async assertFree(
     originalDn: string,
     entry: AttributesList

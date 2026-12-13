@@ -1165,6 +1165,7 @@ for the client to say it in its own words and next to the field at fault.
 | `invalidRule`      | 400    | A membership rule refused ([rule groups](../../usage/plugins/ldap/rule-groups.md#the-rule)) | `condition`, `field`, `value`, when there are |
 | `ruleMatchesNone`  | 400    | A rule selecting no account, for a group that cannot be empty                               | none                                          |
 | `ruleGroupMembers` | 409    | A hand edit of a rule group's members                                                       | `attribute`                                   |
+| `missingTarget`    | 409    | A restore from the trash of an entry whose `restrict` link names an entry gone meanwhile    | `attribute`, `value`                          |
 
 `attribute` names the attribute as the schema declares it, whatever spelling
 the request used.

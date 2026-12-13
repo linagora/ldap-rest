@@ -770,6 +770,88 @@ export default class LdapEnterpriseRules extends DmPlugin {
   }
 
   /**
+   * The pointers of an entry about to come back from the trash that name an
+   * entry deleted, or renamed, while it was there. Nothing maintained them
+   * meanwhile: the delete guard and the removal of a deleted DN search the
+   * entity branches, and the trash lies beside them.
+   *
+   * Only what the entry's schema declares is looked at, as on a delete:
+   * - a `pointer` whose target is gone: its target had to exist when it was
+   *   written, so a DN that no longer resolves names an entry that is gone;
+   * - a `members` or `owners` list: only the DNs under a loaded entity's
+   *   branch, as a group may hold an external member that has no entry, and
+   *   never the placeholder member. A `members` list counts as `remove`
+   *   when it declares nothing, as a delete takes a member out of its
+   *   groups.
+   *
+   * @param dn DN the entry will have once restored
+   * @param values its attributes, as read in the trash
+   * @returns the values to refuse (`restrict` pointers) and to drop
+   *   (`remove`), per attribute; empty when the entry is not an entity's
+   * @throws when the directory cannot say whether a target exists: a restore
+   *   is refused rather than made on a guess
+   */
+  async missingTargets(
+    dn: string,
+    values: AttributesList
+  ): Promise<{ restrict: [string, string[]][]; remove: [string, string[]][] }> {
+    const found = { restrict: [], remove: [] } as {
+      restrict: [string, string[]][];
+      remove: [string, string[]][];
+    };
+    const entity = this.resolveEntity(dn);
+    if (!entity) return found;
+    const managed = this.bindings().map(b => b.base);
+    for (const [key, value] of Object.entries(values)) {
+      const name = Object.keys(entity.schema.attributes).find(n =>
+        spells(key, n)
+      );
+      if (!name) continue;
+      const attr = entity.schema.attributes[name];
+      // A deleted entry leaves the groups it was a member of whatever the
+      // schema says: the groups plugin takes it out of every one
+      const integrity =
+        attr.referentialIntegrity ??
+        (hasRole(attr, 'members') ? 'remove' : undefined);
+      if (integrity !== 'restrict' && integrity !== 'remove') continue;
+      const pointer = attr.type === 'pointer' || attr.items?.type === 'pointer';
+      const byRole = hasRole(attr, 'members') || hasRole(attr, 'owners');
+      // `restrict` applies to pointers only, as on a delete
+      if (!pointer && (integrity === 'restrict' || !byRole)) continue;
+      const targets = valueList(value).filter(
+        target =>
+          pointer ||
+          (!isDummyMemberDn(target, this.dummyMember) &&
+            managed.some(base => isDnInBranch(target, base)))
+      );
+      const gone: string[] = [];
+      for (const target of targets)
+        if (!(await this.exists(target))) gone.push(target);
+      if (gone.length > 0) found[integrity].push([name, gone]);
+    }
+    return found;
+  }
+
+  /**
+   * Whether an entry exists, as the server sees the directory.
+   *
+   * @throws when the directory cannot answer, rather than say no
+   */
+  private async exists(dn: string): Promise<boolean> {
+    try {
+      // As the server: whether a target exists, whoever may read it
+      const result = (await this.server.ldap.system.search(
+        { paged: false, scope: 'base', attributes: ['1.1'] },
+        dn
+      )) as SearchResult;
+      return (result.searchEntries?.length ?? 0) > 0;
+    } catch (err) {
+      if (extractLdapCode(err) === 32) return false;
+      throw err;
+    }
+  }
+
+  /**
    * Check an entry against the schema's uniqueness constraints alone — not the
    * domain or date rules — taking the same cross-attribute locks the write
    * path takes and holding them until the returned function is called.

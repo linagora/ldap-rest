@@ -22,6 +22,9 @@
 
 ### Fixed
 
+- A restore from the trash drops the links to entries deleted meanwhile, and
+  refuses one whose `restrict` link is gone (`missingTarget`)
+  ([details](docs/usage/plugins/ldap/trash.md#a-trashed-entry-is-no-one), #946).
 - A trashed entry is no longer taken for a live one sharing its `uid` or
   address: caller identity, account services, `quota-usage`, mail migration
   status, applicative accounts, Workplace instances
