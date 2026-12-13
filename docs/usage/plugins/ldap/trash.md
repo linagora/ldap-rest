@@ -207,9 +207,9 @@ delegations, administrator roles, managers — otherwise a narrower built-in
 set. Restore puts them all back, skipping any already present and those a
 plugin computes: the members of a
 [rule group](rule-groups.md#members-kept-by-the-server) follow its rule, which
-the restored entry joins as any arriving one, as it now is. Restore also takes
-the trash's line back out of `description`. Without `core/storage` loaded an entry
-is still trashed and restored, but those cannot be recovered;
+the restored entry joins as it now is. Restore also takes the trash's line
+back out of `description`. Without `core/storage` loaded an entry is still
+trashed and restored, but those cannot be recovered;
 `GET /api/v1/config` reports this as `features.trash.membershipRestore`.
 
 **Which deletes are trashed.** `GET /api/v1/config` also reports

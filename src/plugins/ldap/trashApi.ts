@@ -823,9 +823,8 @@ export default class TrashApi extends DmPlugin {
   }
 
   /**
-   * Put back the links the snapshot recorded, skipping any already present,
-   * and those a plugin computes (`computesReference`): those follow the
-   * restored entry as it now is, not as it was.
+   * Put back the links the snapshot recorded, skipping any already present
+   * and those a plugin computes (`DmPlugin.computesReference`).
    */
   private async reapplyReferences(
     snapshot: TrashSnapshot,
