@@ -145,6 +145,50 @@ describe('membershipRule', () => {
       ).to.match(/at most 20 conditions/);
     });
 
+    it('tells a client the condition, field and value at fault', () => {
+      const refusal = (input: unknown): unknown => {
+        try {
+          parseRule(input, context);
+        } catch (err) {
+          return (err as BadRequestError).refusal;
+        }
+        throw new Error('accepted');
+      };
+      expect(refusal('not json')).to.deep.equal({ code: 'invalidRule' });
+      expect(
+        refusal({
+          match: 'all',
+          conditions: [
+            { field: 'state', value: 'enabled' },
+            { field: 'uid', value: 'x' },
+          ],
+        })
+      ).to.deep.equal({ code: 'invalidRule', condition: 2 });
+      expect(
+        refusal({
+          match: 'all',
+          conditions: [{ field: 'state', value: 'gone' }],
+        })
+      ).to.deep.equal({
+        code: 'invalidRule',
+        condition: 1,
+        field: 'state',
+        value: 'gone',
+      });
+      const elsewhere = 'uid=x,ou=elsewhere,dc=example,dc=com';
+      expect(
+        refusal({
+          match: 'all',
+          conditions: [{ field: 'state', value: 'enabled' }],
+          exclude: [elsewhere],
+        })
+      ).to.deep.equal({
+        code: 'invalidRule',
+        field: 'exclude',
+        value: elsewhere,
+      });
+    });
+
     it('refuses a field the account schema declares no role for', () => {
       expect(
         refused(

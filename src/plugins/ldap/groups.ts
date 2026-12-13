@@ -159,19 +159,35 @@ export type postModify = ModifyRequest;
  *         For a client to explain the refusal in its own words, when there
  *         is one: `unique` (a value already used), `mailDomain` (an address
  *         outside the authorised mail domains), `forbidden` (the caller may
- *         not act on this branch). Absent for any other refusal, which only
- *         `error` describes. The Twake groups API answers its own codes
+ *         not act on this branch), `ruleGroupMembers` (the members of a rule
+ *         group are the server's to compute), `invalidRule` (a membership
+ *         rule refused), `ruleMatchesNone` (a rule selecting no account for
+ *         a group that cannot be empty). Absent for any other refusal, which
+ *         only `error` describes. The Twake groups API answers its own codes
  *         (`INVALID_INPUT`, `REFUSED`…).
  *     attribute:
  *       type: string
- *       description: The attribute refused, for `unique` and `mailDomain`.
+ *       description: |
+ *         The attribute refused, for `unique`, `mailDomain`,
+ *         `ruleGroupMembers` and `invalidRule`.
  *     value:
  *       type: string
- *       description: The value refused, for `unique` and `mailDomain`.
+ *       description: |
+ *         The value refused, for `unique`, `mailDomain` and `invalidRule`.
  *     domains:
  *       type: array
  *       items: { type: string }
  *       description: The authorised mail domains, for `mailDomain`.
+ *     condition:
+ *       type: integer
+ *       description: |
+ *         The condition of the rule at fault, counted from 1, for
+ *         `invalidRule`.
+ *     field:
+ *       type: string
+ *       description: |
+ *         The field of the condition at fault (`organization`, `state`…),
+ *         or `include` / `exclude`, for `invalidRule`.
  *   example:
  *     error: 'entity: "value" is already used (attribute must be unique)'
  *     code: unique

@@ -307,19 +307,34 @@ describe('LdapRuleGroups', function () {
     });
 
     it('refuses an invalid rule with 400', async () => {
-      for (const rule of [
-        'not json',
-        { match: 'all', conditions: [{ field: 'uid', value: 'x' }] },
-        {
-          match: 'all',
-          conditions: [{ field: 'state', value: 'enabled' }],
-          filter: '(uid=*)',
-        },
-        {
-          match: 'all',
-          conditions: [{ field: 'organization', value: `ou=RgNowhere,${top}` }],
-        },
-      ]) {
+      for (const [rule, refusal] of [
+        ['not json', {}],
+        [
+          { match: 'all', conditions: [{ field: 'uid', value: 'x' }] },
+          { condition: 1 },
+        ],
+        [
+          {
+            match: 'all',
+            conditions: [{ field: 'state', value: 'enabled' }],
+            filter: '(uid=*)',
+          },
+          {},
+        ],
+        [
+          {
+            match: 'all',
+            conditions: [
+              { field: 'organization', value: `ou=RgNowhere,${top}` },
+            ],
+          },
+          {
+            condition: 1,
+            field: 'organization',
+            value: `ou=RgNowhere,${top}`,
+          },
+        ],
+      ] as [unknown, Record<string, unknown>][]) {
         const res = await request
           .put(`/api/v1/ldap/groups/rg-sales`)
           .set(as('rg.global'))
@@ -330,8 +345,41 @@ describe('LdapRuleGroups', function () {
             },
           });
         expect(res.status, JSON.stringify(res.body)).to.equal(400);
+        const { error, ...rest } = res.body as Record<string, unknown>;
+        expect(error).to.match(/^Invalid membership rule: /);
+        expect(rest).to.deep.equal({ code: 'invalidRule', ...refusal });
       }
       expect(await ruleOf('rg-sales')).to.deep.equal(inSales());
+    });
+  });
+
+  describe('a rule selecting no account', () => {
+    it('is refused with ruleMatchesNone when a group cannot be empty', async () => {
+      expect(
+        (await createGroup('rg.global', 'rg-matches-none', top)).status
+      ).to.equal(200);
+      const previous = server.config.group_dummy_user;
+      // Read by this plugin on each write: none left to keep the group
+      server.config.group_dummy_user = '';
+      try {
+        const res = await request
+          .put('/api/v1/ldap/groups/rg-matches-none')
+          .set(as('rg.global'))
+          .send({
+            replace: {
+              twakeMembershipRule: JSON.stringify({
+                match: 'all',
+                conditions: [
+                  { field: 'mailDomain', value: 'nobody.example.org' },
+                ],
+              }),
+            },
+          });
+        expect(res.status, JSON.stringify(res.body)).to.equal(400);
+        expect(res.body).to.include({ code: 'ruleMatchesNone' });
+      } finally {
+        server.config.group_dummy_user = previous;
+      }
     });
   });
 
@@ -374,6 +422,11 @@ describe('LdapRuleGroups', function () {
         inSales({ include: [user('carol')] })
       );
       expect(hidden.status, JSON.stringify(hidden.body)).to.equal(400);
+      expect(hidden.body).to.include({
+        code: 'invalidRule',
+        field: 'include',
+        value: user('carol'),
+      });
       const preview = await request
         .post('/api/v1/ldap/groups/rule-preview')
         .set(as('rg.sales'))
@@ -416,18 +469,22 @@ describe('LdapRuleGroups', function () {
   });
 
   describe('hand edits', () => {
+    const computed = { code: 'ruleGroupMembers', attribute: 'member' };
+
     it('refuses adding or removing a member of a rule group with 409', async () => {
       const add = await request
         .post('/api/v1/ldap/groups/rg-sales/members')
         .set(as('rg.global'))
         .send({ member: user('carol') });
       expect(add.status, JSON.stringify(add.body)).to.equal(409);
+      expect(add.body).to.include(computed);
       const remove = await request
         .delete(
           `/api/v1/ldap/groups/rg-sales/members/${encodeURIComponent(user('alice'))}`
         )
         .set(as('rg.sales'));
       expect(remove.status, JSON.stringify(remove.body)).to.equal(409);
+      expect(remove.body).to.include(computed);
       expect(await membersOf('rg-sales')).to.deep.equal(['alice', 'bob']);
     });
 
@@ -442,6 +499,7 @@ describe('LdapRuleGroups', function () {
         }
       );
       expect(res.status, JSON.stringify(res.body)).to.equal(409);
+      expect(res.body).to.include(computed);
     });
 
     it('still lets members of a static group be edited', async () => {
@@ -555,6 +613,7 @@ describe('LdapRuleGroups', function () {
           rule: { match: 'all', conditions: [{ field: 'x', value: 'y' }] },
         });
       expect(res.status).to.equal(400);
+      expect(res.body).to.include({ code: 'invalidRule', condition: 1 });
     });
   });
 

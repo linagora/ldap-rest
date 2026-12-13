@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Rule groups: refusals carry a `code` (`invalidRule`, `ruleMatchesNone`,
+  `ruleGroupMembers`)
+  ([details](docs/usage/plugins/ldap/rule-groups.md#the-rule), #934).
+
 ## v2.12.0 (2026-12-12)
 
 ### Added
