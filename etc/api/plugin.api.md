@@ -1321,7 +1321,7 @@ type OptionType = 'string' | 'number' | 'boolean' | 'array' | 'json';
 // @public
 interface Refusal {
     attribute?: string;
-    code: 'unique' | 'mailDomain' | 'forbidden' | 'ruleGroupMembers' | 'invalidRule' | 'ruleMatchesNone' | 'readOnly' | 'generated' | 'invalidState' | 'referenced';
+    code: 'unique' | 'mailDomain' | 'forbidden' | 'ruleGroupMembers' | 'invalidRule' | 'ruleMatchesNone' | 'readOnly' | 'generated' | 'invalidState' | 'referenced' | 'missingTarget';
     condition?: number;
     domains?: string[];
     field?: string;

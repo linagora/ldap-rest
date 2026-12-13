@@ -97,6 +97,8 @@ describe('Trash API scope (by organization)', function () {
 
     dir = mkdtempSync(join(tmpdir(), 'trashscope-'));
     set('DM_LDAP_FLAT_SCHEMA', './static/schemas/twake/users.json');
+    // Another suite may have left it empty
+    set('DM_GROUP_SCHEMA', './static/schemas/twake/groups.json');
     set('DM_STORAGE_BACKEND', 'file');
     set('DM_STORAGE_FILE_DIRECTORY', dir);
     set('DM_STORAGE_SWEEP_INTERVAL', '0');
@@ -463,6 +465,107 @@ describe('Trash API scope (by organization)', function () {
       expect(purge.status).to.equal(200);
       const res = await create(`${tag}.retake`, ADMIN_A);
       expect(res.status, JSON.stringify(res.body)).to.be.oneOf([200, 201]);
+    });
+  });
+
+  describe('links to entries gone while it was in the trash', () => {
+    const account = (uid: string, extra: AttributesList): AttributesList => ({
+      objectClass: ['top', 'twakeAccount', 'twakeWhitePages'],
+      uid,
+      cn: uid,
+      sn: 'Gone',
+      givenName: 'Test',
+      displayName: 'Test Gone',
+      mail: `${uid}@example.com`,
+      twakeDepartmentLink: orgA,
+      twakeDepartmentPath: tag,
+      ...extra,
+    });
+    const read = async (dn: string, attribute: string): Promise<unknown> =>
+      (
+        (await server.ldap.system.search(
+          { paged: false, scope: 'base', attributes: [attribute] },
+          dn
+        )) as { searchEntries: AttributesList[] }
+      ).searchEntries[0]?.[attribute];
+    const cleanup: string[] = [];
+    after(async () => {
+      for (const dn of cleanup) {
+        await server.ldap.system.delete(dn).catch(() => undefined);
+        await server.ldap.system
+          .delete(trashDnFor(dn, trashBase))
+          .catch(() => undefined);
+      }
+    });
+
+    it('drops a removable link to an entry deleted meanwhile', async () => {
+      const holder = `${tag}.delegating`;
+      const delegate = `${tag}.delegate`;
+      cleanup.push(dnOf(holder), dnOf(delegate));
+      await server.ldap.add(dnOf(delegate), account(delegate, {}));
+      await server.ldap.add(
+        dnOf(holder),
+        account(holder, { twakeDelegatedUsers: dnOf(delegate) })
+      );
+      await server.ldap.delete(dnOf(holder));
+      // Not taken out of the trashed holder: the trash is beside ou=users
+      await server.ldap.delete(dnOf(delegate));
+      expect(await read(trashDnOf(holder), 'twakeDelegatedUsers')).to.equal(
+        dnOf(delegate)
+      );
+
+      const res = await request
+        .post(`/api/v1/trash/${idOf(holder)}/restore`)
+        .set(as(ADMIN_A));
+      expect(res.status, JSON.stringify(res.body)).to.equal(200);
+      // Absent: read back as no value at all
+      expect(
+        [await read(dnOf(holder), 'twakeDelegatedUsers')].flat().filter(Boolean)
+      ).to.deep.equal([]);
+    });
+
+    it('refuses to restore an entry whose restricted link is gone', async () => {
+      const holder = `${tag}.titled`;
+      const position = `cn=Gone ${tag},ou=positions,${base}`;
+      cleanup.push(dnOf(holder), position);
+      await server.ldap.add(position, {
+        objectClass: ['top', 'twakePosition'],
+        cn: `Gone ${tag}`,
+      });
+      await server.ldap.add(dnOf(holder), account(holder, { title: position }));
+      await server.ldap.delete(dnOf(holder));
+      // Allowed: the trashed holder is not seen from ou=users
+      await server.ldap.delete(position);
+
+      const res = await request
+        .post(`/api/v1/trash/${idOf(holder)}/restore`)
+        .set(as(ADMIN_A));
+      expect(res.status, JSON.stringify(res.body)).to.equal(409);
+      expect(res.body).to.include({
+        code: 'missingTarget',
+        attribute: 'title',
+        value: position,
+      });
+      const still = await request.get('/api/v1/trash').set(as(ADMIN_A));
+      expect(ids(still)).to.include(idOf(holder));
+    });
+
+    it('drops only the members that were entries of the directory', async () => {
+      const rules = server.loadedPlugins[
+        'ldapEnterpriseRules'
+      ] as LdapEnterpriseRules;
+      const groupBase = process.env.DM_LDAP_GROUP_BASE as string;
+      const gone = dnOf(`${tag}.nobody`);
+      const external = `mail=someone@elsewhere.org,ou=external,${base}`;
+      const missing = await rules.missingTargets(`cn=${tag},${groupBase}`, {
+        objectClass: ['top', 'groupOfNames'],
+        cn: tag,
+        member: [dnOf(ADMIN_A), gone, external],
+      });
+      expect(missing).to.deep.equal({
+        restrict: [],
+        remove: [['member', [gone]]],
+      });
     });
   });
 });

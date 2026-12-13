@@ -166,8 +166,9 @@ export type postModify = ModifyRequest;
  *         declares read-only), `generated` (an attribute the server
  *         computes), `invalidState` (an account created in a state the
  *         schema does not declare), `referenced` (an entry another one still
- *         points to, under `referentialIntegrity: restrict`). Absent for any
- *         other refusal, which
+ *         points to, under `referentialIntegrity: restrict`), `missingTarget`
+ *         (a restored entry whose restricted link names an entry gone while
+ *         it was in the trash). Absent for any other refusal, which
  *         only `error` describes. The Twake groups API answers its own codes
  *         (`INVALID_INPUT`, `REFUSED`…).
  *     attribute:
@@ -175,12 +176,13 @@ export type postModify = ModifyRequest;
  *       description: |
  *         The attribute refused, for `unique`, `mailDomain`,
  *         `ruleGroupMembers`, `invalidRule`, `readOnly`, `generated`,
- *         `invalidState` and `referenced`, as the schema names it.
+ *         `invalidState`, `referenced` and `missingTarget`, as the schema
+ *         names it.
  *     value:
  *       type: string
  *       description: |
- *         The value refused, for `unique`, `mailDomain` and `invalidRule`,
- *         and for `invalidState` when it is a single value.
+ *         The value refused, for `unique`, `mailDomain`, `invalidRule` and
+ *         `missingTarget`, and for `invalidState` when it is a single value.
  *     trashId:
  *       type: string
  *       description: |

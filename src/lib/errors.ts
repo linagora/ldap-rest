@@ -32,8 +32,10 @@ export interface Refusal {
    * (a rule selecting no account, for a group that cannot be empty),
    * `readOnly` (an attribute the schema declares read-only), `generated` (an
    * attribute the server computes), `invalidState` (an account created in
-   * a state the schema does not declare) or `referenced` (an entry another
-   * one still points to under `referentialIntegrity: restrict`)
+   * a state the schema does not declare), `referenced` (an entry another
+   * one still points to under `referentialIntegrity: restrict`) or
+   * `missingTarget` (a restored entry pointing, under `referentialIntegrity:
+   * restrict`, to an entry deleted while it was in the trash)
    */
   code:
     | 'unique'
@@ -45,7 +47,8 @@ export interface Refusal {
     | 'readOnly'
     | 'generated'
     | 'invalidState'
-    | 'referenced';
+    | 'referenced'
+    | 'missingTarget';
   /** The attribute refused */
   attribute?: string;
   /** The value refused */

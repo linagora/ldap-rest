@@ -1166,6 +1166,7 @@ for the client to say it in its own words and next to the field at fault.
 | `ruleMatchesNone`  | 400    | A rule selecting no account, for a group that cannot be empty                               | none                                               |
 | `ruleGroupMembers` | 409    | A hand edit of a rule group's members                                                       | `attribute`                                        |
 | `referenced`       | 409    | A delete of an entry another one still points to (`referentialIntegrity: restrict`)         | `attribute`: the pointer, not the entry holding it |
+| `missingTarget`    | 409    | A restore from the trash of an entry whose `restrict` link names an entry gone meanwhile    | `attribute`, `value`                               |
 
 `attribute` names the attribute as the schema declares it, whatever spelling
 the request used.

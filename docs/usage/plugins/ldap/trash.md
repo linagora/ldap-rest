@@ -75,9 +75,26 @@ consistent still sees the trashed entries under the branch it searches:
 
 That work searches the branches it maintains. With the trash beside them
 (`ou=trash` next to `ou=users` and `ou=groups`, the usual layout), a trashed
-group or organization is outside them: its links are neither taken out nor
-rewritten while it is in the trash. Uniqueness checks a mail across the
-whole base, which holds the trash.
+entry is outside them: its links are neither taken out nor rewritten while
+it is in the trash. Uniqueness checks a mail across the whole base, which
+holds the trash.
+
+The restore catches up on the links that name an entry deleted, or renamed,
+while it was in the trash, with
+[`core/ldap/enterpriseRules`](enterprise-rules.md) loaded. It reads them from
+the entry's schema:
+
+- a `referentialIntegrity: remove` link, or a group member, is dropped, as
+  the delete of its target would have done. A group keeps the members that
+  were never entries of the directory (an external address, the placeholder
+  member);
+- a `referentialIntegrity: restrict` link refuses the restore with `409`,
+  code `missingTarget`, naming the attribute and the value: the entry would
+  come back naming nothing. Restore the target first, or give the link a
+  value that exists.
+
+A link to a renamed entry cannot be followed after the fact: it is dropped
+or refused as one to a deleted entry.
 
 A search reading one entry (`scope: base`) or the trash itself (its base in
 the trash) always sees it. Code searching across the base asks for the trash
