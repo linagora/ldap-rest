@@ -4,6 +4,18 @@ What to check before deploying, newest first. Only releases that need a
 decision or a configuration change appear here; see the
 [CHANGELOG](../../CHANGELOG.md) for everything else.
 
+## From 2.13.0
+
+### App accounts of accounts already in the trash
+
+**Who is affected:** a deployment loading `core/ldap/trash` and
+`twake/appAccountsConsistency`.
+
+An account moved to the trash now loses its applicative accounts. One trashed
+before the upgrade still has them, and its device passwords still work, until
+it is restored or purged. Purge those that should not come back. See
+[app accounts](plugins/integrations/app-accounts.md#an-account-in-the-trash).
+
 ## From 2.12.0
 
 ### Searches above the trash leave it out
