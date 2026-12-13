@@ -4,6 +4,20 @@ What to check before deploying, newest first. Only releases that need a
 decision or a configuration change appear here; see the
 [CHANGELOG](../../CHANGELOG.md) for everything else.
 
+## From 2.13.1
+
+### Hand-overs addressed to an organization moved before the upgrade
+
+**Who is affected:** a deployment loading `core/auth/authzLinid1` with
+`--authz-transit-branch` and `--authz-transit-target-attribute`.
+
+An organization DN that names nothing is now judged on the top organization.
+A hand-over addressed to an organization moved before the upgrade still names
+its former DN: only an administrator of the whole tree claims it. Re-address
+those entries to the organization where it now is. Moves made after the
+upgrade take the addressee along, with `core/ldap/enterpriseRules`. See
+[an organization that names nothing](plugins/auth/authz-linid1.md#an-organization-that-names-nothing).
+
 ## From 2.13.0
 
 ### App accounts of accounts already in the trash

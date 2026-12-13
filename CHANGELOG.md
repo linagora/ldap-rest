@@ -1,6 +1,17 @@
 # Changelog
 
-## Unreleased
+## v2.14.0 (2026-12-13)
+
+### Added
+
+- Plugins: hook `onOrganizationMoved`, `organizationPointers`,
+  `computesReference`
+  ([details](docs/plugin-development/README.md), [hooks](docs/plugin-development/hooks.md)).
+
+### Changed
+
+- The writes following an organization move are attributed to its author in
+  the audit (#953).
 
 ### Fixed
 
@@ -21,7 +32,8 @@
 
 - `authzLinid1`: an organization DN that names nothing, in a link or a
   hand-over's addressee, is judged on the top organization
-  ([details](docs/usage/plugins/auth/authz-linid1.md#an-organization-that-names-nothing)).
+  ([upgrade note](docs/usage/upgrading.md#hand-overs-addressed-to-an-organization-moved-before-the-upgrade),
+  [GHSA-qw3g-j8mc-67f2](https://github.com/linagora/ldap-rest/security/advisories/GHSA-qw3g-j8mc-67f2)).
 
 ## v2.13.1 (2026-12-13)
 
