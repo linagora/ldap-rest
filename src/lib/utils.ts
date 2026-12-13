@@ -1381,15 +1381,25 @@ export function movedToTrash(
 }
 
 /**
- * Tell whether an entry lies in the trash branch: a deleted entry, which
- * keeps its `uid` there while a live account may take the same one.
+ * The entries a lookup may answer: those outside the trash branch.
  *
- * @param dn DN of the entry
+ * Outside the trash's own API, no lookup sees the trash. A deleted entry is
+ * no one, and keeps its `uid` and address there while a live one may take
+ * them: seen, it would answer for the live one, or make one identity read
+ * as two.
+ *
+ * @param entries the entries a search found, each with its `dn`
  * @param trashBase the `--trash-base`, if any
- * @returns true when there is a trash branch and `dn` lies in it
+ * @returns the entries outside the trash, in their order
  */
-export function isInTrash(dn: string, trashBase: string | undefined): boolean {
-  return !!trashBase && isDnInBranch(dn, trashBase);
+export function outsideTrash<T extends object>(
+  entries: T[],
+  trashBase: string | undefined
+): T[] {
+  if (!trashBase) return entries;
+  return entries.filter(
+    entry => !isDnInBranch(String((entry as { dn?: unknown }).dn), trashBase)
+  );
 }
 
 /**

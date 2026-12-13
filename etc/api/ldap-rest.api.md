@@ -868,6 +868,7 @@ abstract class DmPlugin {
     // (undocumented)
     dependencies?: Record<string, string>;
     protected fetch(url: Parameters<typeof globalThis.fetch>[0], init?: RequestInit): Promise<Response>;
+    protected findReadableUser(username: string, req: Request_2, attributes?: string[]): Promise<AttributesList | null>;
     followedOperationalAttributes?: string[];
     // (undocumented)
     getConfigApiData?(): MaybePromise<Record<string, unknown> | undefined>;
@@ -1122,9 +1123,6 @@ export function isDnSyntax(dn: string): boolean;
 export function isDummyMemberDn(member: unknown, dummy: string | undefined): boolean;
 
 // @public
-export function isInTrash(dn: string, trashBase: string | undefined): boolean;
-
-// @public
 export function knownAttributeName(type: string): string | undefined;
 
 // @public (undocumented)
@@ -1346,6 +1344,9 @@ export function organizationOfEntry(entry: Record<string, AttributeValue | undef
     linkAttr?: string;
     topOrg?: string;
 }): string | undefined;
+
+// @public
+export function outsideTrash<T extends object>(entries: T[], trashBase: string | undefined): T[];
 
 // @public
 export function parseDirectoryDate(raw: AttributeValue): Date | null;

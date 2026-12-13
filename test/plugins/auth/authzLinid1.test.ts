@@ -131,6 +131,35 @@ describe('AuthzLinid1 Plugin', () => {
         await dm.ldap.delete(homonymDn).catch(() => undefined);
       }
     });
+
+    it('takes no one in the trash for a caller', async () => {
+      const trash = `ou=trash-authz-${Date.now()},${process.env.DM_LDAP_BASE}`;
+      const trashedDn = `uid=testadmin,${trash}`;
+      const entry = {
+        objectClass: ['top', 'inetOrgPerson'],
+        uid: 'testadmin',
+        sn: 'Admin',
+        cn: 'Test Admin',
+      };
+      const previous = dm.config.trash_base;
+      dm.config.trash_base = trash;
+      await dm.ldap.add(trash, {
+        objectClass: ['top', 'organizationalUnit'],
+        ou: trash.split(',')[0].slice(3),
+      });
+      await dm.ldap.add(trashedDn, entry);
+      try {
+        // A deleted account resolves to no one
+        expect(await authz.getUserDn('testadmin')).to.be.null;
+        // A live one taking its uid is not ambiguous
+        await dm.ldap.add(getTestUserDn(), entry);
+        expect(await authz.getUserDn('testadmin')).to.equal(getTestUserDn());
+      } finally {
+        dm.config.trash_base = previous;
+        await dm.ldap.delete(trashedDn).catch(() => undefined);
+        await dm.ldap.delete(trash).catch(() => undefined);
+      }
+    });
   });
 
   describe('getUserPermissions', () => {

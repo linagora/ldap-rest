@@ -46,6 +46,17 @@ When a delete operation occurs:
 
 Entries are purged once past their retention; see [Retention](#listing-restoring-and-purging).
 
+### A trashed entry is no one
+
+Outside the trash's own API, no lookup sees the trash, even when it lies under
+`--ldap-base`: a trashed entry keeps its `uid` and address, which a live
+entry may take. So the caller's identity, an account looked up by `uid` (the
+account services, `quota-usage`, the mail migration status), the principal
+of the applicative accounts and the account a Workplace instance is for are
+found among live entries only. A caller whose account was deleted resolves to
+no one, as after a plain delete. Code doing such a lookup filters its result
+with `outsideTrash()` (`src/lib/utils.ts`).
+
 ### DN Transformation
 
 The entry keeps its RDN and is filed under a container named after its

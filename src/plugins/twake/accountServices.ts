@@ -18,7 +18,6 @@ import DmPlugin, {
 } from '../../abstract/plugin.js';
 import { BadRequestError, HttpError, NotFoundError } from '../../lib/errors.js';
 import type { AttributesList, SearchResult } from '../../lib/ldapActions.js';
-import { escapeLdapFilter, isInTrash } from '../../lib/utils.js';
 
 import {
   accountServicesOptions,
@@ -366,32 +365,17 @@ export default class AccountServices
   }
 
   /**
-   * The account by its uid, across the directory, as `quota-usage` finds
-   * it: the first entry the caller may read, or a 404, so that an account
-   * the caller cannot read answers as one that is not there. The trash is
-   * left out: a deleted account keeps its `uid` there, which a live one may
-   * have taken since, and a setup must never reach the deleted one.
+   * The account by its uid, as `quota-usage` finds it
+   * ({@link findReadableUser}): the trash left out, so that a setup never
+   * reaches a deleted account, and a 404 for one the caller cannot read.
    */
   private async findAccount(
     uid: string,
     req: Request
   ): Promise<ServiceAccount> {
-    // As the server: found across branches, then answered only if the
-    // caller can read it
-    const found = (await this.server.ldap.system.search(
-      {
-        scope: 'sub',
-        filter: `(uid=${escapeLdapFilter(uid)})`,
-        paged: false,
-      },
-      this.config.ldap_base
-    )) as SearchResult;
-    for (const entry of found.searchEntries ?? []) {
-      const dn = String(entry.dn);
-      if (isInTrash(dn, this.config.trash_base)) continue;
-      if (await this.server.ldap.readableBy(dn, req)) return { dn, entry };
-    }
-    throw new NotFoundError(`No account ${uid}`);
+    const entry = await this.findReadableUser(uid, req);
+    if (!entry) throw new NotFoundError(`No account ${uid}`);
+    return { dn: String(entry.dn), entry };
   }
 
   private async read(dn: string): Promise<ServiceAccount | undefined> {

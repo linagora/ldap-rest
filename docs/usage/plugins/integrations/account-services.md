@@ -14,9 +14,8 @@ with none of them answers an empty list and advertises nothing.
 ### `GET /api/v1/users/:id/services`
 
 The account is found by `uid` across the directory, as
-`/api/v1/users/:user/quota-usage` finds it, the trash (`--trash-base`) left
-out: a deleted account keeps its `uid` there, which a live one may have
-taken since. One status per service loaded
+`/api/v1/users/:user/quota-usage` finds it, the trash left out
+([a trashed entry is no one](../ldap/trash.md#a-trashed-entry-is-no-one)). One status per service loaded
 that the account is meant to have, in the order mail, calendar, workplace:
 
 ```json

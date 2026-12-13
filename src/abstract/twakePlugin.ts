@@ -3,13 +3,11 @@
  * Provides common HTTP request handling, concurrency control, and LDAP utilities
  * @author Xavier Guimard <xguimard@linagora.com>
  */
-import type { Request } from 'express';
 import pLimit from 'p-limit';
 
 import type { DM } from '../bin/index.js';
 import { PROBE_TIMEOUT_MS, type HealthStatus } from '../lib/health.js';
 import type { AttributesList, SearchResult } from '../lib/ldapActions.js';
-import { escapeLdapFilter, isInTrash } from '../lib/utils.js';
 
 import DmPlugin, { type Role } from './plugin.js';
 
@@ -273,37 +271,6 @@ export abstract class TwakePlugin extends DmPlugin {
     } catch {
       return 'degraded';
     }
-  }
-
-  /**
-   * The user a route is asked about, by `uid` across the directory, with
-   * `attributes`; null when there is none the caller may read, so that a
-   * user the caller cannot read gets the answer a user that is not there
-   * gets. The trash is left out: a deleted account keeps its `uid` there,
-   * which a live one may have taken since.
-   */
-  protected async findReadableUser(
-    username: string,
-    req: Request,
-    attributes: string[]
-  ): Promise<AttributesList | null> {
-    // As the server: found across branches, then answered only if the
-    // caller can read it
-    const found = (await this.server.ldap.system.search(
-      {
-        scope: 'sub',
-        filter: `(uid=${escapeLdapFilter(username)})`,
-        paged: false,
-        attributes,
-      },
-      this.config.ldap_base || ''
-    )) as SearchResult;
-    for (const entry of found.searchEntries ?? []) {
-      const dn = String(entry.dn);
-      if (isInTrash(dn, this.config.trash_base)) continue;
-      if (await this.server.ldap.readableBy(dn, req)) return entry;
-    }
-    return null;
   }
 
   /**

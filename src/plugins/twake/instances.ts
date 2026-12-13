@@ -47,6 +47,7 @@ import {
   escapeLdapFilter,
   isChildOf,
   isDirectChildOf,
+  outsideTrash,
   normalizeDn,
   rdnTypes,
   rdnValue,
@@ -1372,6 +1373,8 @@ export default class TwakeInstances extends DmPlugin {
       this.config.ldap_base,
       req
     )) as SearchResult;
-    return res.searchEntries.find(e => this.match(e.dn as string));
+    return outsideTrash(res.searchEntries, this.config.trash_base).find(e =>
+      this.match(e.dn as string)
+    );
   }
 }

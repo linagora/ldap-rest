@@ -2,7 +2,7 @@
  * Abstract class for plugins
  * @author Xavier Guimard <xguimard@linagora.com>
  */
-import type { Express } from 'express';
+import type { Express, Request } from 'express';
 import type winston from 'winston';
 
 import type { Config, DM } from '../bin/index.js';
@@ -29,6 +29,8 @@ import {
 } from '../config/options.js';
 import configArgs from '../config/args.js';
 import { SECRET_ATTRIBUTES } from '../lib/secretAttributes.js';
+import type { AttributesList, SearchResult } from '../lib/ldapActions.js';
+import { escapeLdapFilter, outsideTrash } from '../lib/utils.js';
 
 const parsedOptionKeys = new Set(
   configArgs.map(entry => entry[0].replace(/^--?/, '').replace(/-/g, '_'))
@@ -385,6 +387,38 @@ export default abstract class DmPlugin {
         `${this.name}: required plugin '${name}' is not loaded — its features will be skipped`
       );
     }
+    return null;
+  }
+
+  /**
+   * The user a route is asked about, by `uid` across the directory, with
+   * `attributes` (all when none are given): the first entry the caller may
+   * read, or null, so that a user the caller cannot read gets the answer a
+   * user that is not there gets. The trash is left out
+   * ({@link outsideTrash}).
+   */
+  protected async findReadableUser(
+    username: string,
+    req: Request,
+    attributes?: string[]
+  ): Promise<AttributesList | null> {
+    // As the server: found across branches, then answered only if the
+    // caller can read it
+    const found = (await this.server.ldap.system.search(
+      {
+        scope: 'sub',
+        filter: `(uid=${escapeLdapFilter(username)})`,
+        paged: false,
+        ...(attributes ? { attributes } : {}),
+      },
+      this.config.ldap_base || ''
+    )) as SearchResult;
+    for (const entry of outsideTrash(
+      found.searchEntries ?? [],
+      this.config.trash_base
+    ))
+      if (await this.server.ldap.readableBy(String(entry.dn), req))
+        return entry;
     return null;
   }
 }

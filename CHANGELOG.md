@@ -4,8 +4,10 @@
 
 ### Fixed
 
-- Account services, `quota-usage`, mail migration status: a trashed account
-  sharing the `uid` is no longer taken for the live one (#933).
+- A trashed entry is no longer taken for a live one sharing its `uid` or
+  address: caller identity, account services, `quota-usage`, mail migration
+  status, applicative accounts, Workplace instances
+  ([details](docs/usage/plugins/ldap/trash.md#a-trashed-entry-is-no-one), #933).
 
 ## v2.12.0 (2026-12-12)
 

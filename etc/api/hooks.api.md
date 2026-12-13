@@ -878,9 +878,6 @@ function isDnSyntax(dn: string): boolean;
 function isDummyMemberDn(member: unknown, dummy: string | undefined): boolean;
 
 // @public
-function isInTrash(dn: string, trashBase: string | undefined): boolean;
-
-// @public
 function knownAttributeName(type: string): string | undefined;
 
 // @public (undocumented)
@@ -972,6 +969,9 @@ function organizationOfEntry(entry: Record<string, AttributeValue | undefined> &
     linkAttr?: string;
     topOrg?: string;
 }): string | undefined;
+
+// @public
+function outsideTrash<T extends object>(entries: T[], trashBase: string | undefined): T[];
 
 // @public
 function parseDirectoryDate(raw: AttributeValue): Date | null;
@@ -1178,7 +1178,7 @@ declare namespace utils {
         entryKind,
         isDnInBranch,
         movedToTrash,
-        isInTrash,
+        outsideTrash,
         parseDirectoryDate,
         hookOwner,
         recordHookOwner,

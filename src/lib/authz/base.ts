@@ -34,6 +34,7 @@ import {
   getParentDn,
   getRdn,
   isDnInBranch,
+  outsideTrash,
   normalizeDn,
   organizationLink,
   parseDn,
@@ -981,6 +982,9 @@ export default abstract class AuthzBase extends DmPlugin {
    * Searched under `server.ldap.base`, the base every other search uses:
    * `--ldap-base`, which the server refuses to start without.
    *
+   * The trash is left out: a deleted account is no one, and a live one may
+   * have taken its identity since, which would otherwise read as two.
+   *
    * More than one entry is a refusal, not a pick: which one comes first is
    * the server's business, and differs between replicas. A failed search
    * propagates rather than reading as "no such user", so a caller that
@@ -1000,7 +1004,10 @@ export default abstract class AuthzBase extends DmPlugin {
       },
       this.server.ldap.base
     )) as SearchResult;
-    const entries = result.searchEntries ?? [];
+    const entries = outsideTrash(
+      result.searchEntries ?? [],
+      this.config.trash_base
+    );
     if (entries.length > 1)
       throw new AmbiguousIdentityError(uid, entries.length);
     if (entries.length === 0) return null;

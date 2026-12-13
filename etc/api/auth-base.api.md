@@ -834,6 +834,7 @@ abstract class DmPlugin {
     // (undocumented)
     dependencies?: Record<string, string>;
     protected fetch(url: Parameters<typeof globalThis.fetch>[0], init?: RequestInit): Promise<Response>;
+    protected findReadableUser(username: string, req: Request_2, attributes?: string[]): Promise<AttributesList | null>;
     followedOperationalAttributes?: string[];
     // (undocumented)
     getConfigApiData?(): MaybePromise<Record<string, unknown> | undefined>;
