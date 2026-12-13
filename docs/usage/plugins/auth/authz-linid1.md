@@ -540,9 +540,10 @@ administrator of the whole tree may act on it, or read it in a listing.
 A move or a delete of an organization can leave such a DN behind: a rewrite
 that failed (a `207`), an organization deleted while an entry in transit was
 addressed to it, or one moved: the addressee does not follow it yet, so only
-an administrator of the whole tree claims those hand-overs. Judged as written, the former DN of a moved
-organization sits under its former parent, whose administrators would gain
-what it governs. A directory that cannot be read answers `503`.
+an administrator of the whole tree claims those hand-overs. Judged as
+written, the former DN of a moved organization sits under its former parent,
+whose administrators would gain what it governs. A directory that cannot be
+read answers `503`.
 
 ### Permission Inheritance
 
