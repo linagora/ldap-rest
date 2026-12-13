@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- App accounts: an account moved to the trash loses its applicative accounts,
+  and its restore is no longer refused as a duplicate mail
+  ([details](docs/usage/plugins/integrations/app-accounts.md#an-account-in-the-trash), #949).
+
 ## v2.13.0 (2026-12-13)
 
 ### Added

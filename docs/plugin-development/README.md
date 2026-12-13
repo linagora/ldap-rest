@@ -57,6 +57,11 @@ export default class MyPlugin extends DmPlugin {
 - **hooks** (optional): Callbacks for LDAP operations
 - **provides** (optional): Typed services this plugin offers, see
   [plugin services](services.md)
+- **derivedBranches** (optional): Branches whose entries the plugin derives
+  from other entries and keeps in step with them. The trash never keeps them,
+  and a restore does not count them as holding a value. Such a plugin follows
+  its entries into and out of the trash on `onLdapMove`, with `movedToTrash`
+  and `movedOutOfTrash`
 - **init()** (optional): Awaited before `api()` and the hooks are registered,
   for what the plugin needs before it serves and a constructor cannot wait
   for: a file to read, a connection to open. It is called once and not

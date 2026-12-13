@@ -324,6 +324,22 @@ sync-app-accounts --help
 5. Plugin deletes applicative account from LDAP
 6. Returns success (idempotent - no error if already deleted)
 
+### An account in the trash
+
+With [`core/ldap/trash`](../ldap/trash.md), deleting an account moves it to
+the trash. `twake/appAccountsConsistency` takes that move for the account's
+deletion: its principal account and its app accounts are deleted, so no
+device password opens the mailbox of a deleted account. They are deleted for
+good: the trash never keeps an entry of the applicative branch, and a revoked
+app account is not trashed either.
+
+A restore creates the principal account again, as a creation does. The app
+accounts do not come back: each device gets a new one.
+
+Releases up to 2.13.0 left the applicative accounts of a trashed account in
+place. The restore of such an account no longer counts them as holding its
+mail, and its purge deletes them.
+
 ### Authentication Flow
 
 Users can authenticate with:

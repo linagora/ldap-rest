@@ -19,6 +19,8 @@
  * principal applicative account entry in a separate branch (e.g., ou=applicative).
  *
  * When a user is deleted, all corresponding applicative accounts are also deleted.
+ * A move into the trash is a delete here: the applicative accounts go, and
+ * the restore creates the principal account again, as a creation does.
  *
  * When a user's mail changes, the principal account moves to the new address and
  * the app accounts are deleted: every client has to be reconfigured against the
@@ -34,10 +36,13 @@ import type {
   SearchResult,
 } from '../../lib/ldapActions.js';
 import { Hooks } from '../../hooks.js';
+import { parseTrashMetadata } from '../../lib/trashSnapshot.js';
 import {
   escapeDnValue,
   escapeLdapFilter,
   isDnInBranch,
+  movedOutOfTrash,
+  movedToTrash,
 } from '../../lib/utils.js';
 
 import {
@@ -70,6 +75,25 @@ function isNoSuchObject(err: unknown): boolean {
     name === 'NoSuchObjectError' ||
     (typeof message === 'string' && message.includes('Code: 0x20'))
   );
+}
+
+/**
+ * Drop the trash's own `description` line from a copy. The trash API moves
+ * an account out before it takes that line off, and the move is what
+ * creates the copy: read then, the account still carries it.
+ *
+ * @param attrs the attributes of the copy, changed in place
+ */
+function dropTrashLine(attrs: AttributesList): void {
+  for (const key of Object.keys(attrs)) {
+    if (key.toLowerCase() !== 'description') continue;
+    const value = attrs[key];
+    const kept = (Array.isArray(value) ? value : [value])
+      .map(String)
+      .filter(v => !parseTrashMetadata(v));
+    if (kept.length > 0) attrs[key] = kept;
+    else delete attrs[key];
+  }
 }
 
 export default class AppAccountsConsistency extends DmPlugin {
@@ -119,6 +143,8 @@ export default class AppAccountsConsistency extends DmPlugin {
         `${this.name}: applicative_account_base configuration is required`
       );
     }
+    // Copies of the accounts: deleted for good, never trashed
+    this.derivedBranches = [this.applicativeAccountBase];
 
     this.logger.info(
       `${this.name}: initialized with applicative_account_base=${this.applicativeAccountBase}`
@@ -280,6 +306,24 @@ export default class AppAccountsConsistency extends DmPlugin {
         );
       }
     },
+
+    /**
+     * The trash moves an account rather than deleting it, which changes no
+     * mail: a move in is the account's delete, a move out its creation.
+     * Otherwise its applicative passwords would still open its mailbox while
+     * it is in the trash, and their copy of its mail refuse its restore.
+     */
+    onLdapMove: async (oldDn, newDn, entry) => {
+      if (this.isInApplicativeBranch(oldDn)) return;
+      const value = entry[this.mailAttr];
+      const mail = Array.isArray(value) ? value[0] : value;
+      if (mail === undefined || mail === null || mail === '') return;
+      const trash = this.config.trash_base;
+      if (movedToTrash(trash, oldDn, newDn))
+        await this.deleteApplicativeAccount(String(mail));
+      else if (movedOutOfTrash(trash, oldDn, newDn))
+        await this.createApplicativeAccount(newDn, String(mail));
+    },
   };
 
   /**
@@ -313,6 +357,7 @@ export default class AppAccountsConsistency extends DmPlugin {
       // Create the applicative entry from the named subset of the user entry.
       // No password is set here: the app-account API issues one per device.
       const applicativeAttrs = this.pickCopiedAttributes(userEntry);
+      dropTrashLine(applicativeAttrs);
 
       // Update uid to mail
       applicativeAttrs.uid = mail;

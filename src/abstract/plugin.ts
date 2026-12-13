@@ -133,6 +133,14 @@ export default abstract class DmPlugin {
   followedOperationalAttributes?: string[];
 
   /**
+   * Branches whose entries this plugin derives from other entries and keeps
+   * in step with them, e.g. the applicative accounts copied from an account.
+   * A delete there is final: the trash never keeps such an entry. And a
+   * restore from the trash does not count one as holding a value.
+   */
+  derivedBranches?: string[];
+
+  /**
    * Awaited by `registerPlugin` once the plugin's dependencies are
    * registered, before its `api()` and hooks: what the plugin needs before
    * it serves and a constructor cannot wait for, a file to read or a

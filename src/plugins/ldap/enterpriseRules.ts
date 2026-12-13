@@ -863,8 +863,11 @@ export default class LdapEnterpriseRules extends DmPlugin {
    * it covers the alias attributes and cross-attribute groups the write path
    * covers and cannot drift from them. Entries under `ignoreBranch` do not
    * count as holders: the copy of the entry still sitting in the trash is not
-   * a clash with itself, nor is another trashed entry. The refusal names no
-   * holder, as {@link checkUnique} does not.
+   * a clash with itself, nor is another trashed entry. Nor do the copies a
+   * plugin derives from entries ({@link DmPlugin.derivedBranches}): one
+   * holding a value of the entry coming back is the entry's own, left behind
+   * when it went. The refusal names no holder, as {@link checkUnique} does
+   * not.
    *
    * @param dn DN the entry will have once written
    * @param values its attributes, as read
@@ -903,9 +906,9 @@ export default class LdapEnterpriseRules extends DmPlugin {
       ),
     ].sort();
     const release = await this.acquireUnique(keys);
-    const ignore = ignoreBranch
-      ? (found: string): boolean => isDnInBranch(found, ignoreBranch)
-      : undefined;
+    const ignore = (found: string): boolean =>
+      (!!ignoreBranch && isDnInBranch(found, ignoreBranch)) ||
+      this.server.isDerived(found);
     try {
       for (const { name, attr, list } of unique)
         await this.checkUnique(entity, name, attr, list, dn, null, { ignore });

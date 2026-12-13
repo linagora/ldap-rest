@@ -46,6 +46,12 @@ When a delete operation occurs:
 
 Entries are purged once past their retention; see [Retention](#listing-restoring-and-purging).
 
+A branch a plugin derives from other entries is never watched, whatever
+`--trash-watched-bases` says: a delete there is final. Kept in the trash, such
+a copy would still hold the values of its entry, and outlive its purge. The
+applicative accounts of [app accounts](../integrations/app-accounts.md#an-account-in-the-trash)
+are one.
+
 ### A trashed entry is no one
 
 A trashed entry keeps its `uid` and address, which a live entry may take. So
