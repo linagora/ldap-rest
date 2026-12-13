@@ -41,6 +41,8 @@ class TestAuthPlugin extends AuthBase {
 }
 
 const TARGET = 'twakeTransitTarget';
+// A string attribute the test schema allows on accounts
+const ORIGIN = 'departmentNumber';
 const LINK = 'twakeDepartmentLink';
 const tag = `stand${Date.now()}`;
 const G = `${tag}.world`;
@@ -50,8 +52,9 @@ const C = `${tag}.north`;
 const HANDED = `${tag}.handed`;
 const ORPHAN = `${tag}.orphan`;
 const GHOST = `${tag}.ghost`;
+const LEFT = `${tag}.left`;
 const admins = [G, A, B, C];
-const accounts = [HANDED, ORPHAN, GHOST];
+const accounts = [HANDED, ORPHAN, GHOST, LEFT];
 
 const as = (uid: string): Record<string, string> => ({
   'X-Test-User': uid,
@@ -129,6 +132,7 @@ describe('Authorization on an organization DN that names nothing', function () {
     for (const [key, value] of Object.entries({
       DM_AUTHZ_TRANSIT_BRANCH: transit,
       DM_AUTHZ_TRANSIT_TARGET_ATTRIBUTE: TARGET,
+      DM_AUTHZ_TRANSIT_ORIGIN_ATTRIBUTE: ORIGIN,
       DM_AUTHZ_TRANSIT_NOTE_ATTRIBUTE: 'twakeTransitNote',
       DM_LDAP_FLAT_SCHEMA: './static/schemas/twake/users.json',
     })) {
@@ -165,6 +169,7 @@ describe('Authorization on an organization DN that names nothing', function () {
       [B, industry],
       [C, north],
       [HANDED, europe],
+      [LEFT, industry],
       [ORPHAN, europe],
       // Linked to nothing, as a failed rewrite would leave it: written
       // before the plugins that would refuse it are loaded
@@ -221,6 +226,10 @@ describe('Authorization on an organization DN that names nothing', function () {
       transitTarget: rd,
     });
     expect(handed.status, JSON.stringify(handed.body)).to.equal(200);
+    // Put in transit from Industry: its origin names Industry
+    const left = await move(LEFT, B, { targetOrgDn: transit });
+    expect(left.status, JSON.stringify(left.body)).to.equal(200);
+    expect(await stored(dnOf(LEFT), ORIGIN)).to.deep.equal([industry]);
     await server.hookBus.settled();
     announced = [];
 
@@ -236,6 +245,9 @@ describe('Authorization on an organization DN that names nothing', function () {
     expect(
       (await stored(dnOf(HANDED), TARGET)).map(dn => dn.toLowerCase())
     ).to.deep.equal([`ou=${tag}RD,${movedIndustry}`.toLowerCase()]);
+    expect(
+      (await stored(dnOf(LEFT), ORIGIN)).map(dn => dn.toLowerCase())
+    ).to.deep.equal([movedIndustry.toLowerCase()]);
     // The same organization, renamed: no new hand-over to tell
     expect(announced).to.deep.equal([]);
 
