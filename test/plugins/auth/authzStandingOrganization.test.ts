@@ -1,7 +1,8 @@
 /**
  * An organization DN read in an entry — its link, the addressee of its
  * hand-over — grants nothing once it names no entry: what it governs is
- * judged on the top organization.
+ * judged on the top organization. With `core/ldap/enterpriseRules`, a
+ * move takes the hand-overs addressed to the moved organization along.
  *
  * The tree: World (G) > Europe (A) > Industry (B) > RD, and
  * World > Americas > North (C).
@@ -17,8 +18,10 @@ import type {
 } from '../../../src/lib/ldapActions';
 import AuthBase, { type DmRequest } from '../../../src/lib/auth/base';
 import type { Role } from '../../../src/abstract/plugin';
+import type { TransitHandOver } from '../../../src/hooks';
 import AuthzLinid1 from '../../../src/plugins/auth/authzLinid1';
 import LdapDepartmentSync from '../../../src/plugins/ldap/departmentSync';
+import LdapEnterpriseRules from '../../../src/plugins/ldap/enterpriseRules';
 import LdapFlatGeneric from '../../../src/plugins/ldap/flatGeneric';
 import LdapGroups from '../../../src/plugins/ldap/groups';
 import LdapOrganizations from '../../../src/plugins/ldap/organizations';
@@ -69,6 +72,10 @@ describe('Authorization on an organization DN that names nothing', function () {
   let transit: string;
   const saved: Record<string, string | undefined> = {};
 
+  let announced: TransitHandOver[] = [];
+  const listen = (handOver: TransitHandOver): void => {
+    announced.push(handOver);
+  };
   const dnOf = (uid: string): string => `uid=${uid},${userBranch}`;
   const stored = async (dn: string, attr: string): Promise<string[]> => {
     const res = (await server.ldap.search(
@@ -176,15 +183,21 @@ describe('Authorization on an organization DN that names nothing', function () {
       new LdapOrganizations(server)
     );
     await server.registerPlugin(
+      'ldapEnterpriseRules',
+      new LdapEnterpriseRules(server)
+    );
+    await server.registerPlugin(
       'ldapDepartmentSync',
       new LdapDepartmentSync(server)
     );
+    server.hookBus.subscribe('onTransitHandOver', listen);
     server.setupErrorMiddleware();
     request = supertest(server.app);
   });
 
   after(async function () {
     this.timeout(15000);
+    server?.hookBus.unsubscribe('onTransitHandOver', listen);
     for (const uid of [...admins, ...accounts])
       await server?.ldap.delete(dnOf(uid)).catch(() => undefined);
     // Leaves first, wherever the move put them
@@ -201,13 +214,15 @@ describe('Authorization on an organization DN that names nothing', function () {
       else process.env[key] = value;
   });
 
-  it('leaves a hand-over to an organization moved away to no one below the top', async function () {
+  it('takes a hand-over along when its organization moves', async function () {
     this.timeout(20000);
     const handed = await move(HANDED, A, {
       targetOrgDn: transit,
       transitTarget: rd,
     });
     expect(handed.status, JSON.stringify(handed.body)).to.equal(200);
+    await server.hookBus.settled();
+    announced = [];
 
     const moved = await request
       .post(`/api/v1/ldap/organizations/${encodeURIComponent(industry)}/move`)
@@ -215,12 +230,20 @@ describe('Authorization on an organization DN that names nothing', function () {
       .type('json')
       .send({ targetOrgDn: north });
     expect(moved.status, JSON.stringify(moved.body)).to.equal(200);
+    await server.hookBus.settled();
 
-    // The addressee kept the former DN, under Europe
-    expect(await stored(dnOf(HANDED), TARGET)).to.deep.equal([rd]);
-    const res = await move(HANDED, A, { targetOrgDn: europe });
-    expect(res.status).to.equal(403);
-    expect(await stored(dnOf(HANDED), LINK)).to.deep.equal([transit]);
+    const movedIndustry = `ou=${tag}Industry,${north}`;
+    expect(
+      (await stored(dnOf(HANDED), TARGET)).map(dn => dn.toLowerCase())
+    ).to.deep.equal([`ou=${tag}RD,${movedIndustry}`.toLowerCase()]);
+    // The same organization, renamed: no new hand-over to tell
+    expect(announced).to.deep.equal([]);
+
+    // The former parent no longer claims it, its new administrators do
+    const former = await move(HANDED, A, { targetOrgDn: europe });
+    expect(former.status).to.equal(403);
+    const claimed = await move(HANDED, B, { targetOrgDn: movedIndustry });
+    expect(claimed.status, JSON.stringify(claimed.body)).to.equal(200);
   });
 
   it('leaves a hand-over to an organization gone to no one below the top', async () => {

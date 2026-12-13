@@ -1591,8 +1591,37 @@ export default class LdapEnterpriseRules extends DmPlugin {
           multiValued: attr.type === 'array',
         });
       }
+      // The organization DNs plugins keep in attributes no schema declares
+      const top = this.config.ldap_top_organization;
+      if (!top || !isDnInBranch(dn, top)) continue;
+      const declared = Object.keys(binding.schema.attributes).map(name =>
+        name.toLowerCase()
+      );
+      for (const name of this.pluginPointers()) {
+        if (declared.includes(name.toLowerCase())) continue;
+        const pointer: SchemaAttribute = { type: 'pointer', branch: [top] };
+        out.push({
+          binding,
+          name,
+          attr: pointer,
+          pointer,
+          multiValued: false,
+        });
+      }
     }
     return out;
+  }
+
+  /**
+   * The attributes loaded plugins keep an organization DN in, outside any
+   * schema: see {@link DmPlugin.organizationPointers}.
+   */
+  private pluginPointers(): string[] {
+    const seen = new Map<string, string>();
+    for (const plugin of Object.values(this.server.loadedPlugins))
+      for (const name of plugin.organizationPointers ?? [])
+        if (!seen.has(name.toLowerCase())) seen.set(name.toLowerCase(), name);
+    return [...seen.values()];
   }
 
   /**
@@ -1750,6 +1779,15 @@ export default class LdapEnterpriseRules extends DmPlugin {
               context,
             }),
         };
+    // A plugin's own attributes are its bookkeeping, written as the server
+    // whoever renamed: the plugin keeps them, and judges them itself
+    const owned = new Set(this.pluginPointers().map(n => n.toLowerCase()));
+    const bookkeeping = {
+      modify: (dn: string, changes: ModifyRequest): Promise<boolean> =>
+        this.server.ldap.system.modify(dn, changes, undefined, {
+          context: { ...context, bookkeeping: true },
+        }),
+    };
 
     // What still names the old DN, and how the directory spells it now.
     const remaining = new Map<string, DnReference>();
@@ -1767,7 +1805,13 @@ export default class LdapEnterpriseRules extends DmPlugin {
       [...remaining.values()].map(reference =>
         this.server.ldap.queryLimit(async () => {
           try {
-            await this.applyRewrite(ldap, reference, stale, target, newDn);
+            await this.applyRewrite(
+              owned.has(reference.attribute.toLowerCase()) ? bookkeeping : ldap,
+              reference,
+              stale,
+              target,
+              newDn
+            );
             updated++;
           } catch (err) {
             // The operator needs both DNs and the attribute to finish by
