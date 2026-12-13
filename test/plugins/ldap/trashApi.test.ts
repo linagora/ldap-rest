@@ -185,19 +185,26 @@ describe('Trash API (list, restore, purge)', function () {
         holder === computedDn && attribute === 'member',
     } as unknown as DmPlugin;
     server.loadedPlugins.computing = computing;
+    const membersOf = async (dn: string): Promise<string[]> => {
+      const found = await server.ldap.search(
+        { paged: false, scope: 'base', attributes: ['member'] },
+        dn
+      );
+      // @ts-expect-error the search result is typed as a full entry
+      return ([] as string[]).concat(found.searchEntries[0].member);
+    };
     try {
       await server.ldap.delete(userDn);
+      // The group plugin strips the member from both once the entry is
+      // trashed, in a hook the delete does not wait for
+      await server.hookBus.settled();
+      expect(await membersOf(staticDn)).to.not.include(userDn);
+      expect(await membersOf(computedDn)).to.not.include(userDn);
+
       const res = await request.post(`/api/v1/trash/${trashId}/restore`);
       expect(res.status).to.equal(200);
+      await server.hookBus.settled();
 
-      const membersOf = async (dn: string): Promise<string[]> => {
-        const found = await server.ldap.search(
-          { paged: false, scope: 'base', attributes: ['member'] },
-          dn
-        );
-        // @ts-expect-error the search result is typed as a full entry
-        return ([] as string[]).concat(found.searchEntries[0].member);
-      };
       expect(await membersOf(staticDn)).to.include(userDn);
       expect(await membersOf(computedDn)).to.not.include(userDn);
     } finally {
