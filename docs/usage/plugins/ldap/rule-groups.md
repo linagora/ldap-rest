@@ -125,7 +125,9 @@ linked to that organization (see
   delete, trash and restore — the rule groups are read and each one the
   account enters or leaves gets that one member added or removed. A write that
   changes none of the attributes a rule reads costs nothing; only the groups
-  whose verdict changed are written.
+  whose verdict changed are written. A trash restore does not give back the
+  rule groups the account was in: their rules decide, on the account as it
+  now is.
 - **Periodically**, every `--rule-group-recompute-interval` seconds, every
   rule group is recomputed from the directory, catching what the hooks missed:
   a write made by another tool, a server down. The run is unreferenced and

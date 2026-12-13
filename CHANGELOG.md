@@ -4,6 +4,9 @@
 
 ### Fixed
 
+- Trash: a restore no longer gives back rule groups whose rule no longer
+  selects the entry (#952,
+  [details](docs/usage/plugins/ldap/trash.md#listing-restoring-and-purging)).
 - `ruleGroups`: two organization moves at once no longer overwrite each
   other's rule rewrite (#951,
   [details](docs/usage/plugins/ldap/rule-groups.md#members-kept-by-the-server)).

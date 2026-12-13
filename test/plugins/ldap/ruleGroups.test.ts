@@ -601,6 +601,17 @@ describe('LdapRuleGroups', function () {
     });
   });
 
+  describe('a trash restore', () => {
+    it('leaves the members of a rule group to the rule (#952)', async () => {
+      expect(await plugin.computesReference(group('rg-sales'), 'member')).to.be
+        .true;
+      expect(await plugin.computesReference(group('rg-sales'), 'owner')).to.be
+        .false;
+      expect(await plugin.computesReference(user('alice'), 'member')).to.be
+        .false;
+    });
+  });
+
   describe('the full recompute', () => {
     it('repairs what the hooks missed', async () => {
       // A write of the group itself: no account changed, so nothing follows

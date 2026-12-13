@@ -667,6 +667,11 @@ export default class LdapRuleGroups extends DmPlugin {
     return next;
   }
 
+  /** See {@link DmPlugin.computesReference}: the `member` of a rule group */
+  async computesReference(holder: string, attribute: string): Promise<boolean> {
+    return attribute.toLowerCase() === MEMBER && this.holdsRule(holder);
+  }
+
   private async holdsRule(dn: string): Promise<boolean> {
     try {
       // As the server: the write was judged first, this only shapes the answer
