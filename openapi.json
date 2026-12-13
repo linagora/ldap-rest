@@ -9791,15 +9791,15 @@
           },
           "code": {
             "type": "string",
-            "description": "For a client to explain the refusal in its own words, when there\nis one: `unique` (a value already used), `mailDomain` (an address\noutside the authorised mail domains), `forbidden` (the caller may\nnot act on this branch). Absent for any other refusal, which only\n`error` describes. The Twake groups API answers its own codes\n(`INVALID_INPUT`, `REFUSED`…).\n"
+            "description": "For a client to explain the refusal in its own words, when there\nis one: `unique` (a value already used), `mailDomain` (an address\noutside the authorised mail domains), `forbidden` (the caller may\nnot act on this branch), `ruleGroupMembers` (the members of a rule\ngroup are the server's to compute), `invalidRule` (a membership\nrule refused), `ruleMatchesNone` (a rule selecting no account for\na group that cannot be empty). Absent for any other refusal, which\nonly `error` describes. The Twake groups API answers its own codes\n(`INVALID_INPUT`, `REFUSED`…).\n"
           },
           "attribute": {
             "type": "string",
-            "description": "The attribute refused, for `unique` and `mailDomain`."
+            "description": "The attribute refused, for `unique`, `mailDomain`,\n`ruleGroupMembers` and `invalidRule`.\n"
           },
           "value": {
             "type": "string",
-            "description": "The value refused, for `unique` and `mailDomain`."
+            "description": "The value refused, for `unique`, `mailDomain` and `invalidRule`.\n"
           },
           "domains": {
             "type": "array",
@@ -9807,6 +9807,14 @@
               "type": "string"
             },
             "description": "The authorised mail domains, for `mailDomain`."
+          },
+          "condition": {
+            "type": "integer",
+            "description": "The condition of the rule at fault, counted from 1, for\n`invalidRule`.\n"
+          },
+          "field": {
+            "type": "string",
+            "description": "The field of the condition at fault (`organization`, `state`…),\nor `include` / `exclude`, for `invalidRule`.\n"
           }
         },
         "example": {

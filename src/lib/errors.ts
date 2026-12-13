@@ -26,23 +26,39 @@ export class HttpError extends Error {
 export interface Refusal {
   /**
    * `unique` (a value already used), `mailDomain` (an address outside the
-   * authorised domains) or `forbidden` (an authorization plugin refused)
+   * authorised domains), `forbidden` (an authorization plugin refused),
+   * `ruleGroupMembers` (the members of a rule group are the server's to
+   * compute), `invalidRule` (a membership rule refused) or `ruleMatchesNone`
+   * (a rule selecting no account, for a group that cannot be empty)
    */
-  code: 'unique' | 'mailDomain' | 'forbidden';
+  code:
+    | 'unique'
+    | 'mailDomain'
+    | 'forbidden'
+    | 'ruleGroupMembers'
+    | 'invalidRule'
+    | 'ruleMatchesNone';
   /** The attribute refused */
   attribute?: string;
   /** The value refused */
   value?: string;
   /** The authorised mail domains, for `mailDomain` */
   domains?: string[];
+  /** The condition of the rule at fault, counted from 1, for `invalidRule` */
+  condition?: number;
+  /**
+   * The field of the condition at fault (`organization`, `state`…), or
+   * `include` / `exclude`, for `invalidRule`
+   */
+  field?: string;
 }
 
 /**
  * Client errors (4xx)
  */
 export class BadRequestError extends HttpError {
-  constructor(message = 'Bad request') {
-    super(message, 400);
+  constructor(message = 'Bad request', refusal?: Refusal) {
+    super(message, 400, refusal);
     this.name = 'BadRequestError';
   }
 }

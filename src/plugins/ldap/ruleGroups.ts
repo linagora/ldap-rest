@@ -20,6 +20,7 @@ import {
   BadRequestError,
   ConflictError,
   isAuthzRefusal,
+  type Refusal,
 } from '../../lib/errors.js';
 import type {
   AttributesList,
@@ -30,6 +31,7 @@ import { extractLdapCode } from '../../lib/ldapCodes.js';
 import {
   confiningOrganizations,
   FIELD_ROLES,
+  invalidRule,
   matchesRule,
   parseRule,
   rebaseRule,
@@ -77,6 +79,15 @@ interface RuleGroup {
 }
 
 const MEMBER = 'member';
+
+/** The refusal of a hand edit of a rule group's members */
+const COMPUTED_MEMBERS: Refusal = {
+  code: 'ruleGroupMembers',
+  attribute: MEMBER,
+};
+
+/** The refusal of a rule selecting no account, the group left empty */
+const NO_MATCH: Refusal = { code: 'ruleMatchesNone' };
 const ROLE = 'membershipRule';
 /** Entries a preview lists when the caller names no limit */
 const PREVIEW_DEFAULT = 20;
@@ -459,7 +470,8 @@ export default class LdapRuleGroups extends DmPlugin {
     const base = this.groups()?.base as string;
     if (!inBranch(dn, base) || sameDn(dn, base))
       throw new BadRequestError(
-        `${this.attribute} is held by a group of ${base} only`
+        `${this.attribute} is held by a group of ${base} only`,
+        { code: 'invalidRule', attribute: this.attribute }
       );
   }
 
@@ -469,7 +481,10 @@ export default class LdapRuleGroups extends DmPlugin {
     req: Request
   ): Promise<MembershipRule> {
     if (raw.length !== 1)
-      throw new BadRequestError(`${this.attribute} holds one rule`);
+      throw new BadRequestError(`${this.attribute} holds one rule`, {
+        code: 'invalidRule',
+        attribute: this.attribute,
+      });
     const { context } = this.requireContext();
     const rule = parseRule(raw[0], context);
     await this.authorizeRule(rule, req);
@@ -513,13 +528,15 @@ export default class LdapRuleGroups extends DmPlugin {
     rule: MembershipRule,
     req: Request
   ): Promise<void> {
-    for (const c of rule.conditions) {
+    for (const [index, c] of rule.conditions.entries()) {
       if (!['organization', 'position', 'personalTitle'].includes(c.field))
         continue;
       if (!(await this.exists(c.value)))
-        throw new BadRequestError(
-          `Invalid membership rule: ${c.value} does not exist`
-        );
+        throw invalidRule(`${c.value} does not exist`, {
+          condition: index + 1,
+          field: c.field,
+          value: c.value,
+        });
     }
     for (const dn of rule.include ?? []) {
       let found = false;
@@ -535,9 +552,10 @@ export default class LdapRuleGroups extends DmPlugin {
         if (extractLdapCode(err) !== 32) throw err;
       }
       if (!found)
-        throw new BadRequestError(
-          `Invalid membership rule: account ${dn} not found`
-        );
+        throw invalidRule(`account ${dn} not found`, {
+          field: 'include',
+          value: dn,
+        });
     }
   }
 
@@ -572,7 +590,8 @@ export default class LdapRuleGroups extends DmPlugin {
     const sent = valuesOf(entry, MEMBER);
     if (sent.some(m => !isDummyMemberDn(m, placeholder)))
       throw new ConflictError(
-        `The members of a rule group are computed by the server: ${dn} cannot be created with members`
+        `The members of a rule group are computed by the server: ${dn} cannot be created with members`,
+        COMPUTED_MEMBERS
       );
     const member = [
       ...sent,
@@ -581,7 +600,8 @@ export default class LdapRuleGroups extends DmPlugin {
     if (member.length === 0) {
       if (!placeholder)
         throw new BadRequestError(
-          'No account matches the rule, and a group cannot be empty without --group-dummy-user'
+          'No account matches the rule, and a group cannot be empty without --group-dummy-user',
+          NO_MATCH
         );
       member.push(placeholder);
     }
@@ -609,14 +629,16 @@ export default class LdapRuleGroups extends DmPlugin {
     if (!rule.touched) {
       if (await this.holdsRule(dn))
         throw new ConflictError(
-          `The members of ${dn} are computed by the server from its rule`
+          `The members of ${dn} are computed by the server from its rule`,
+          COMPUTED_MEMBERS
         );
       return changes;
     }
     this.assertGroupDn(dn);
     if (members.touched)
       throw new ConflictError(
-        `The members of a rule group are computed by the server: ${dn} cannot be given members with its rule`
+        `The members of a rule group are computed by the server: ${dn} cannot be given members with its rule`,
+        COMPUTED_MEMBERS
       );
     const accepted = await this.acceptRule(rule.values, req);
     const current = await this.currentMembers(dn);
@@ -692,7 +714,8 @@ export default class LdapRuleGroups extends DmPlugin {
     if (held.size - remove.length + add.length === 0) {
       if (!placeholder)
         throw new BadRequestError(
-          'No account matches the rule, and a group cannot be empty without --group-dummy-user'
+          'No account matches the rule, and a group cannot be empty without --group-dummy-user',
+          NO_MATCH
         );
       add.push(placeholder);
     }

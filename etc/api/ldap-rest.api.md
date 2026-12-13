@@ -121,7 +121,7 @@ export class BadGatewayError extends HttpError {
 
 // @public
 export class BadRequestError extends HttpError {
-    constructor(message?: string);
+    constructor(message?: string, refusal?: Refusal);
 }
 
 // @public (undocumented)
@@ -1366,8 +1366,10 @@ export const recordHookOwner: (fn: HookFn, plugin: string, hook: string) => void
 // @public
 interface Refusal {
     attribute?: string;
-    code: 'unique' | 'mailDomain' | 'forbidden';
+    code: 'unique' | 'mailDomain' | 'forbidden' | 'ruleGroupMembers' | 'invalidRule' | 'ruleMatchesNone';
+    condition?: number;
     domains?: string[];
+    field?: string;
     value?: string;
 }
 

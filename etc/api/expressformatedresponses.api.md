@@ -66,8 +66,10 @@ export const payloadTooLarge: (res: Response_2, message?: string) => void;
 // @public
 interface Refusal {
     attribute?: string;
-    code: 'unique' | 'mailDomain' | 'forbidden';
+    code: 'unique' | 'mailDomain' | 'forbidden' | 'ruleGroupMembers' | 'invalidRule' | 'ruleMatchesNone';
+    condition?: number;
     domains?: string[];
+    field?: string;
     value?: string;
 }
 

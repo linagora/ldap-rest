@@ -81,6 +81,19 @@ or title that does not exist, or an included account the caller cannot read
 are refused with `400`. The rule is stored as the server rewrote it, in one
 spelling.
 
+A refusal carries a `code` besides its English `error`, for a client to say
+it in its own words without reading the sentence:
+
+| Status | `code`             | When                                                                                                 | Also                                                                                                                       |
+| ------ | ------------------ | ---------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| 400    | `invalidRule`      | The rule is refused                                                                                  | `condition` (counted from 1), `field` (a condition's field, or `include` / `exclude`) and `value` at fault, when there are |
+| 400    | `ruleMatchesNone`  | The rule selects no account, and a group cannot be empty without `--group-dummy-user`                |                                                                                                                            |
+| 409    | `ruleGroupMembers` | The members of a rule group are edited by hand, or sent with its rule ([below](#hand-edits-refused)) | `attribute`: `member`                                                                                                      |
+
+SCIM answers these refusals in its own error format, with their status but
+no `code`, as it does for `unique`; the Twake groups API answers its own codes
+(`INVALID_INPUT`, `REFUSED`).
+
 ## Saving a rule
 
 A rule is saved as any other attribute of the group, on creation
@@ -141,7 +154,8 @@ schema, say — is left as it is and logged at each pass.
 
 Members of a rule group cannot be added or removed by hand: whatever the
 route (`/groups/:cn/members`, SCIM, a raw write), the write is refused with
-`409`, as is a creation sending both a rule and members. The
+`409` and `code: ruleGroupMembers`, as is a creation sending both a rule and
+members. The
 server's own writes, and a deleted account leaving its groups, go through.
 
 ## Preview
@@ -166,7 +180,7 @@ saved.
 ```
 
 `entries` holds the first `limit` (1 to 100, 20 by default) by identifier.
-An invalid rule answers `400`.
+An invalid rule answers `400`, with `code: invalidRule`.
 
 ## Configuration API
 

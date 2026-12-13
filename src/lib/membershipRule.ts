@@ -7,7 +7,7 @@
  * `docs/usage/plugins/ldap/rule-groups.md`.
  * @group Libraries
  */
-import { BadRequestError } from './errors.js';
+import { BadRequestError, type Refusal } from './errors.js';
 import type { AttributeValue } from './ldapActions.js';
 import {
   escapeLdapFilter,
@@ -75,9 +75,24 @@ const DOMAIN =
   /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
 const DN_FIELDS: RuleField[] = ['organization', 'position', 'personalTitle'];
 
-function invalid(message: string): BadRequestError {
-  return new BadRequestError(`Invalid membership rule: ${message}`);
+/** What a refused rule tells a client besides its sentence */
+export type RuleFault = Pick<Refusal, 'condition' | 'field' | 'value'>;
+
+/**
+ * A refused rule: its sentence, and `invalidRule` with the condition, field
+ * and value at fault when there are, for a client to show next to them.
+ */
+export function invalidRule(
+  message: string,
+  fault: RuleFault = {}
+): BadRequestError {
+  return new BadRequestError(`Invalid membership rule: ${message}`, {
+    code: 'invalidRule',
+    ...fault,
+  });
 }
+
+const invalid = invalidRule;
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return (
@@ -91,10 +106,12 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 function onlyKeys(
   value: Record<string, unknown>,
   allowed: string[],
-  where: string
+  where: string,
+  fault?: RuleFault
 ): void {
   for (const key of Object.keys(value))
-    if (!allowed.includes(key)) throw invalid(`unknown key "${key}" ${where}`);
+    if (!allowed.includes(key))
+      throw invalid(`unknown key "${key}" ${where}`, fault);
 }
 
 /** Whether two values name the same thing: as DNs when both are, else caseless */
@@ -130,9 +147,14 @@ function accountList(
   context: RuleContext
 ): string[] | undefined {
   if (value === undefined) return undefined;
-  if (!Array.isArray(value)) throw invalid(`"${key}" must be an array of DNs`);
+  const field = { field: key };
+  if (!Array.isArray(value))
+    throw invalid(`"${key}" must be an array of DNs`, field);
   if (value.length > RULE_LIMITS.accounts)
-    throw invalid(`"${key}" holds at most ${RULE_LIMITS.accounts} accounts`);
+    throw invalid(
+      `"${key}" holds at most ${RULE_LIMITS.accounts} accounts`,
+      field
+    );
   const seen = new Map<string, string>();
   for (const dn of value) {
     if (
@@ -140,9 +162,12 @@ function accountList(
       dn.length > RULE_LIMITS.value ||
       !isDnSyntax(dn)
     )
-      throw invalid(`"${key}" holds a value that is not a DN`);
+      throw invalid(`"${key}" holds a value that is not a DN`, field);
     if (!inBranch(dn, context.accounts) || sameDn(dn, context.accounts))
-      throw invalid(`${dn} is not an account of ${context.accounts}`);
+      throw invalid(`${dn} is not an account of ${context.accounts}`, {
+        ...field,
+        value: dn,
+      });
     seen.set(normalizeDn(dn), dn);
   }
   return seen.size ? [...seen.values()] : undefined;
@@ -154,16 +179,22 @@ function condition(
   context: RuleContext
 ): RuleCondition {
   const where = `in condition ${index + 1}`;
+  const at: RuleFault = { condition: index + 1 };
   if (!isPlainObject(value))
-    throw invalid(`condition ${index + 1} is not an object`);
-  onlyKeys(value, ['field', 'value', 'subOrganizations'], where);
+    throw invalid(`condition ${index + 1} is not an object`, at);
+  onlyKeys(value, ['field', 'value', 'subOrganizations'], where, at);
   const field = value.field;
   if (typeof field !== 'string' || !RULE_FIELDS.includes(field as RuleField))
-    throw invalid(`"field" ${where} must be one of ${RULE_FIELDS.join(', ')}`);
+    throw invalid(
+      `"field" ${where} must be one of ${RULE_FIELDS.join(', ')}`,
+      at
+    );
   const name = field as RuleField;
+  at.field = name;
   if (!context.attributes[name])
     throw invalid(
-      `the accounts declare no attribute with the ${FIELD_ROLES[name]} role, "${name}" cannot be used`
+      `the accounts declare no attribute with the ${FIELD_ROLES[name]} role, "${name}" cannot be used`,
+      at
     );
   const given = value.value;
   if (
@@ -172,26 +203,36 @@ function condition(
     given.length > RULE_LIMITS.value
   )
     throw invalid(
-      `"value" ${where} must be a non-empty string of at most ${RULE_LIMITS.value} characters`
+      `"value" ${where} must be a non-empty string of at most ${RULE_LIMITS.value} characters`,
+      at
     );
   let text: string = given;
   if (value.subOrganizations !== undefined) {
     if (name !== 'organization')
-      throw invalid(`"subOrganizations" ${where} applies to organization only`);
+      throw invalid(
+        `"subOrganizations" ${where} applies to organization only`,
+        at
+      );
     if (typeof value.subOrganizations !== 'boolean')
-      throw invalid(`"subOrganizations" ${where} must be a boolean`);
+      throw invalid(`"subOrganizations" ${where} must be a boolean`, at);
   }
+  const atValue: RuleFault = { ...at, value: text };
   if (DN_FIELDS.includes(name) && !isDnSyntax(text))
-    throw invalid(`"value" ${where} must be a DN`);
+    throw invalid(`"value" ${where} must be a DN`, atValue);
   if (name === 'organization' && !inBranch(text, context.organizations))
-    throw invalid(`${text} is not an organization of ${context.organizations}`);
+    throw invalid(
+      `${text} is not an organization of ${context.organizations}`,
+      atValue
+    );
   if (name === 'state' && !Object.hasOwn(context.states, text))
     throw invalid(
-      `"${text}" is not a state; known: ${Object.keys(context.states).join(', ')}`
+      `"${text}" is not a state; known: ${Object.keys(context.states).join(', ')}`,
+      atValue
     );
   if (name === 'mailDomain') {
     text = text.toLowerCase();
-    if (!DOMAIN.test(text)) throw invalid(`"${text}" is not a domain name`);
+    if (!DOMAIN.test(text))
+      throw invalid(`"${text}" is not a domain name`, { ...at, value: text });
   }
   return {
     field: name,
