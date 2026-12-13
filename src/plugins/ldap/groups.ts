@@ -327,7 +327,10 @@ export default class LdapGroups extends DmPlugin {
 
     ldaprenamedone: async (oldDn, newDn) => {
       if (!movedToTrash(this.config.trash_base, oldDn, newDn)) return;
-      await this.deleteMemberFromAll(oldDn).catch(err => {
+      // The trash DN too: the refint overlay renames the members to it on
+      // its own, after the move has answered, before or after this runs.
+      // Left there, a restore would bring them back with the entry.
+      await this.deleteMemberFromAll(oldDn, newDn).catch(err => {
         this.logger.error(
           'Failed to process a move to the trash in groups:',
           err
@@ -1370,16 +1373,30 @@ export default class LdapGroups extends DmPlugin {
       });
   }
 
-  async deleteMemberFromAll(memberDn: string): Promise<void> {
+  /**
+   * Remove an entry from every group holding it.
+   *
+   * @param memberDn the entry's DN
+   * @param aliases other DNs it may be held under: the one the refint
+   *   overlay renames it to while this runs
+   */
+  async deleteMemberFromAll(
+    memberDn: string,
+    ...aliases: string[]
+  ): Promise<void> {
+    const dns = [memberDn, ...aliases];
+    const wanted = new Set(dns.map(dn => normalizeDn(dn)));
+    const filters = dns.map(dn => `(member=${escapeLdapFilter(dn)})`);
+    const filter = filters.length === 1 ? filters[0] : `(|${filters.join('')})`;
     // As the server: a deleted entry leaves every group, whoever deleted it,
     // trashed groups under the group base included: restored, one would hand
     // the membership to the next entry created with this DN
     const res = (await this.ldap.system
       .search(
         {
-          filter: `member=${escapeLdapFilter(memberDn)}`,
+          filter,
           paged: false,
-          attributes: [this.cn],
+          attributes: [this.cn, 'member'],
           includeTrash: true,
         },
         this.base as string
@@ -1391,20 +1408,48 @@ export default class LdapGroups extends DmPlugin {
         );
       })) as SearchResult;
 
+    const held = (entry: Record<string, unknown>): string[] =>
+      ([] as unknown[])
+        .concat(entry.member ?? [])
+        .map(String)
+        .filter(value => wanted.has(normalizeDn(value)));
+
     await Promise.all(
-      res.searchEntries.map(entry =>
-        this.removeMember(entry.dn, memberDn).catch(err => {
-          // A directory running the refint overlay removes the member on
-          // its own, after the delete has answered; a group deleted in the
-          // meantime has no member left to remove either.
-          const code = extractLdapCode(err);
-          if (code === 16 || code === 32) return;
-          this.logger.error(
-            `Failed to remove ${memberDn} from group ${entry.dn}:`,
-            err
-          );
-        })
-      )
+      res.searchEntries.map(async entry => {
+        for (const value of held(entry)) {
+          try {
+            await this.removeMember(entry.dn, value);
+          } catch (err) {
+            // A group deleted in the meantime has no member left to remove
+            const code = extractLdapCode(err);
+            if (code === 32) return;
+            // 16: refint removed or renamed it meanwhile; what it was
+            // renamed to is removed below, read again
+            if (code === 16) continue;
+            this.logger.error(
+              `Failed to remove ${value} from group ${entry.dn}:`,
+              err
+            );
+          }
+        }
+        if (aliases.length === 0) return;
+        // Renamed by refint between the search and the removal
+        const again = (await this.ldap.system
+          .search(
+            { paged: false, scope: 'base', attributes: ['member'] },
+            entry.dn
+          )
+          .catch(() => ({ searchEntries: [] }))) as SearchResult;
+        for (const value of held(again.searchEntries[0] ?? {}))
+          await this.removeMember(entry.dn, value).catch(err => {
+            const code = extractLdapCode(err);
+            if (code === 16 || code === 32) return;
+            this.logger.error(
+              `Failed to remove ${value} from group ${entry.dn}:`,
+              err
+            );
+          });
+      })
     );
   }
 

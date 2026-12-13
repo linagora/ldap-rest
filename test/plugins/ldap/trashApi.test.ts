@@ -193,13 +193,24 @@ describe('Trash API (list, restore, purge)', function () {
       // @ts-expect-error the search result is typed as a full entry
       return ([] as string[]).concat(found.searchEntries[0].member);
     };
+    // Late, as on a slow runner: the refint overlay renames the members to
+    // the trash DN first
+    const groups = server.loadedPlugins.ldapGroups as LdapGroups;
+    const strip = groups.deleteMemberFromAll.bind(groups);
+    groups.deleteMemberFromAll = async (...dns: [string, ...string[]]) => {
+      await new Promise(resolve => setTimeout(resolve, 1000));
+      return strip(...dns);
+    };
     try {
       await server.ldap.delete(userDn);
       // The group plugin strips the member from both once the entry is
       // trashed, in a hook the delete does not wait for
       await server.hookBus.settled();
-      expect(await membersOf(staticDn)).to.not.include(userDn);
-      expect(await membersOf(computedDn)).to.not.include(userDn);
+      for (const dn of [staticDn, computedDn]) {
+        const members = (await membersOf(dn)).map(m => m.toLowerCase());
+        expect(members).to.not.include(userDn.toLowerCase());
+        expect(members).to.not.include(trashDn.toLowerCase());
+      }
 
       const res = await request.post(`/api/v1/trash/${trashId}/restore`);
       expect(res.status).to.equal(200);
@@ -208,6 +219,7 @@ describe('Trash API (list, restore, purge)', function () {
       expect(await membersOf(staticDn)).to.include(userDn);
       expect(await membersOf(computedDn)).to.not.include(userDn);
     } finally {
+      groups.deleteMemberFromAll = strip;
       delete server.loadedPlugins.computing;
       await server.ldap.delete(computedDn).catch(() => undefined);
       await server.ldap.delete(staticDn).catch(() => undefined);
