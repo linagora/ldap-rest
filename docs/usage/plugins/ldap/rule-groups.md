@@ -90,6 +90,10 @@ it in its own words without reading the sentence:
 | 400    | `ruleMatchesNone`  | The rule selects no account, and a group cannot be empty without `--group-dummy-user`                |                                                                                                                            |
 | 409    | `ruleGroupMembers` | The members of a rule group are edited by hand, or sent with its rule ([below](#hand-edits-refused)) | `attribute`: `member`                                                                                                      |
 
+SCIM answers these refusals in its own error format, with their status but
+no `code`, as it does for `unique`; the Twake groups API answers its own codes
+(`INVALID_INPUT`, `REFUSED`).
+
 ## Saving a rule
 
 A rule is saved as any other attribute of the group, on creation
