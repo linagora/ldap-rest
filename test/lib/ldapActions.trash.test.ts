@@ -117,4 +117,74 @@ describe('ldapActions: the trash left out of searches', function () {
     }
     expect(seen).to.deep.equal([live()]);
   });
+
+  it('drops a trash nested under an entity base, from every ancestor', async () => {
+    const groups = process.env.DM_LDAP_GROUP_BASE as string;
+    const nested = `ou=trash-nested-${stamp},${groups}`;
+    const slot = `ou=slot,${nested}`;
+    const kept = `cn=trash-nested-${stamp},${slot}`;
+    const byName = `(cn=trash-nested-${stamp})`;
+    dm.config.trash_base = nested;
+    await dm.ldap.add(nested, {
+      objectClass: ['top', 'organizationalUnit'],
+      ou: `trash-nested-${stamp}`,
+    });
+    await dm.ldap.add(slot, {
+      objectClass: ['top', 'organizationalUnit'],
+      ou: 'slot',
+    });
+    await dm.ldap.add(kept, {
+      objectClass: ['top', 'groupOfNames'],
+      cn: `trash-nested-${stamp}`,
+      member: [live()],
+    });
+    try {
+      for (const from of [base(), groups]) {
+        expect(await dns({ filter: byName, paged: false }, from)).to.deep.equal(
+          []
+        );
+        const all = await dns({ paged: { pageSize: 50 } }, from);
+        expect(all.filter(dn => /trash-nested/i.test(dn))).to.deep.equal([]);
+      }
+      expect(await dns({ filter: byName, paged: false }, nested)).to.deep.equal(
+        [kept]
+      );
+    } finally {
+      dm.config.trash_base = trash();
+      await dm.ldap.delete(kept).catch(() => undefined);
+      await dm.ldap.delete(slot).catch(() => undefined);
+      await dm.ldap.delete(nested).catch(() => undefined);
+    }
+  });
+
+  it('reads includeTrash as the caller gave it, whatever the hooks do', async () => {
+    const seen: unknown[] = [];
+    const hook = (opts: Record<string, unknown>): Record<string, unknown> => {
+      seen.push(opts.includeTrash);
+      // A hook trying both ways: neither widens nor narrows the search
+      return { ...opts, includeTrash: !opts.includeTrash };
+    };
+    dm.hookBus.subscribe('ldapsearchopts', hook as never);
+    try {
+      expect(await dns({ filter, paged: false })).to.deep.equal([live()]);
+      expect(
+        await dns({ filter, paged: false, includeTrash: true })
+      ).to.deep.equal([live(), trashed()].sort());
+    } finally {
+      dm.hookBus.unsubscribe('ldapsearchopts', hook as never);
+    }
+    // The hooks are not told of it either
+    expect(seen).to.deep.equal([undefined, undefined]);
+  });
+
+  it('refuses to start with a trash base that is no DN', () => {
+    const saved = process.env.DM_TRASH_BASE;
+    process.env.DM_TRASH_BASE = 'not a dn';
+    try {
+      expect(() => new DM()).to.throw(/--trash-base "not a dn" is not a DN/);
+    } finally {
+      if (saved === undefined) delete process.env.DM_TRASH_BASE;
+      else process.env.DM_TRASH_BASE = saved;
+    }
+  });
 });

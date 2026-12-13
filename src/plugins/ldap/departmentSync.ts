@@ -412,8 +412,9 @@ export default class LdapDepartmentSync extends DmPlugin {
     );
 
     // As the server: the links to a renamed organization are kept in step whoever renamed it.
-    // The trash too: a trashed entry may be restored, and must come back
-    // linked to the organization as it is named now
+    // The trash too, where it lies under the base: a trashed entry may be
+    // restored, and must come back linked to the organization as it is
+    // named now
     const results = await this.server.ldap.system.search(
       {
         paged: true,
@@ -484,8 +485,9 @@ export default class LdapDepartmentSync extends DmPlugin {
     );
 
     // As the server: the links to a renamed organization are kept in step whoever renamed it.
-    // The trash too: a trashed entry may be restored, and must come back
-    // linked to the organization as it is named now
+    // The trash too, where it lies under the base: a trashed entry may be
+    // restored, and must come back linked to the organization as it is
+    // named now
     const results = await this.server.ldap.system.search(
       {
         paged: true,

@@ -530,6 +530,40 @@ describe('LdapRuleGroups', function () {
       });
     });
 
+    it('recomputes a rule group restored from the trash', async () => {
+      const trash = `ou=trash-rg,${base}`;
+      const trashed = `cn=rg-sales,${trash}`;
+      const previous = server.config.trash_base;
+      server.config.trash_base = trash;
+      await server.ldap.add(trash, {
+        objectClass: ['top', 'organizationalUnit'],
+        ou: 'trash-rg',
+      });
+      try {
+        await server.ldap.move(group('rg-sales'), trashed);
+        // Left as it was while in the trash
+        await server.ldap.modify(user('alice'), {
+          replace: { twakeDepartmentLink: hr },
+        });
+        await server.ldap.move(trashed, group('rg-sales'));
+        await waitFor(sameMembers('rg-sales', ['bob']), {
+          what: 'the restored group to be recomputed',
+        });
+      } finally {
+        await server.ldap
+          .move(trashed, group('rg-sales'))
+          .catch(() => undefined);
+        server.config.trash_base = previous;
+        await server.ldap.delete(trash).catch(() => undefined);
+        await server.ldap.modify(user('alice'), {
+          replace: { twakeDepartmentLink: sales },
+        });
+        await waitFor(sameMembers('rg-sales', ['alice', 'bob']), {
+          what: 'alice to come back',
+        });
+      }
+    });
+
     it('adds a new account of a sub-organization, and removes it once deleted', async () => {
       await server.ldap.add(user('dave'), account('dave', germany));
       await waitFor(sameMembers('rg-sales', ['alice', 'bob', 'dave']), {

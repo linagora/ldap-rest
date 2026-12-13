@@ -4,11 +4,7 @@
  */
 import type { Request } from 'express';
 import { Attribute, Change, Control } from 'ldapts';
-import type {
-  ClientOptions,
-  SearchResult,
-  SearchOptions as DriverSearchOptions,
-} from 'ldapts';
+import type { ClientOptions, SearchResult, SearchOptions } from 'ldapts';
 import type winston from 'winston';
 import pLimit from 'p-limit';
 
@@ -22,6 +18,7 @@ import {
   getRdn,
   hookOwner,
   isDnInBranch,
+  isDnSyntax,
   outsideTrash,
   rdnTypes,
 } from './utils.js';
@@ -65,11 +62,12 @@ export type LdapList = Record<string, AttributesList>;
 /**
  * A search's options: the driver's, and whether it sees the trash.
  */
-export interface SearchOptions extends DriverSearchOptions {
+export interface DirectorySearchOptions extends SearchOptions {
   /**
    * Keep the entries under `--trash-base`, which a search whose base lies
-   * above the trash otherwise drops (see {@link trashDropper}). Only code
-   * that deals with deleted entries as such asks for them.
+   * above the trash otherwise drops (see {@link trashDropper}). Code that
+   * keeps entries consistent asks for them: a trashed entry may come back.
+   * Read as the caller gave it, before the search hooks.
    */
   includeTrash?: boolean;
 }
@@ -85,7 +83,7 @@ const defaultSearchOptions: SearchOptions = {
     pageSize: 100,
   },
 };
-export type { SearchResult };
+export type { SearchOptions, SearchResult };
 
 /** Where each judged hook takes the request in its arguments. */
 const AUTHORIZED_REQUEST_AT: Record<AuthorizedHook, number> = {
@@ -123,7 +121,7 @@ const SYSTEM_OPERATIONS = new Set<string | symbol>([
  */
 export interface RequestBoundLdap {
   search(
-    options: SearchOptions,
+    options: DirectorySearchOptions,
     base?: string
   ): Promise<SearchResult | AsyncGenerator<SearchResult>>;
   add(dn: string, entry: AttributesList): Promise<boolean>;
@@ -275,28 +273,32 @@ async function* dropSelectorsPaged(
  * would answer it for the live one, or read one identity as two. Decided
  * here once, rather than by each search across the base.
  *
- * Nothing is dropped when there is no trash, when the search is of the
- * trash itself (its base lies in it), when the trash is not under its base,
- * or when it asks for the trash (`includeTrash`). The entries are dropped
- * before the `ldapsearchresult` hooks, which never see them either. A page
- * of a paged search may then come back shorter than its size.
+ * Nothing is dropped when there is no trash, when the search reads one
+ * entry (`scope: 'base'`) or the trash itself (its base lies in it), when
+ * the trash is not under its base, or when its caller asks for the trash
+ * (`includeTrash`, as given before the search hooks: no plugin widens or
+ * narrows what a search sees by rewriting its options). The entries are
+ * dropped before the `ldapsearchresult` hooks, which never see them either.
+ * A page of a paged search may then come back shorter than its size.
  *
- * @param trashBase the `--trash-base`, if any
- * @param base the base the search runs from
- * @param opts the search's options
+ * @param trashBase the `--trash-base`, if any; a DN (checked at startup)
+ * @param base the base the search runs from, as the hooks settled it
+ * @param scope the search's scope
+ * @param includeTrash whether the caller asked for the trash
  * @returns the filter to apply to each result, or undefined for none
  */
 function trashDropper(
   trashBase: string | undefined,
   base: string,
-  opts: SearchOptions
+  scope: SearchOptions['scope'],
+  includeTrash: boolean
 ): ((result: SearchResult) => SearchResult) | undefined {
-  if (!trashBase || opts.includeTrash || opts.scope === 'base') return;
+  if (!trashBase || includeTrash || scope === 'base') return;
   try {
     if (isDnInBranch(base, trashBase)) return;
     if (base.trim() !== '' && !isDnInBranch(trashBase, base)) return;
   } catch {
-    // Not a DN: the directory refuses the search itself
+    // A base that is no DN: the directory refuses the search itself
     return;
   }
   return result => {
@@ -516,6 +518,11 @@ class ldapActions {
     this.parent = server;
     this.logger = server.logger;
     this.config = server.config;
+    // Every search above it drops the trash: one that is no DN would turn
+    // that off without a word
+    const trash = this.config.trash_base;
+    if (trash && !isDnSyntax(trash))
+      throw new Error(`--trash-base "${trash}" is not a DN`);
     this.schema = new DirectorySchema({
       logger: this.logger,
       search: (options, base): ReturnType<ldapActions['search']> =>
@@ -811,15 +818,17 @@ class ldapActions {
   }
 
   async search(
-    options: SearchOptions,
+    options: DirectorySearchOptions,
     base: string = this.base,
     req?: Request
   ): Promise<SearchResult | AsyncGenerator<SearchResult>> {
     req ??= currentRequest();
-    let opts = {
+    const includeTrash = options.includeTrash === true;
+    let opts: SearchOptions = {
       ...defaultSearchOptions,
       ...options,
     };
+    delete (opts as DirectorySearchOptions).includeTrash;
     opts = await this.parent.hookBus.chain('ldapsearchopts', opts);
     [base, opts] = await this.parent.hookBus.chain('ldapsearchrequest', [
       base,
@@ -851,9 +860,15 @@ class ldapActions {
       }
     }
 
-    const dropTrash = trashDropper(this.config.trash_base, base, opts);
-    const driverOpts: DriverSearchOptions = { ...opts };
-    delete (driverOpts as SearchOptions).includeTrash;
+    const dropTrash = trashDropper(
+      this.config.trash_base,
+      base,
+      opts.scope,
+      includeTrash
+    );
+    // A hook may hand the option back: the driver is not told of it
+    const driverOpts: SearchOptions = { ...opts };
+    delete (driverOpts as DirectorySearchOptions).includeTrash;
 
     // A paged search is a generator: the connection is taken on its first
     // page, so a walk the caller never starts holds none. The hooks above
@@ -928,7 +943,7 @@ class ldapActions {
    */
   private async *pagedSearch(
     base: string,
-    opts: DriverSearchOptions,
+    opts: SearchOptions,
     dropTrash?: (result: SearchResult) => SearchResult
   ): AsyncGenerator<SearchResult> {
     const pooled = await this.pool.acquire();

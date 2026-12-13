@@ -1015,15 +1015,46 @@ export default class LdapRuleGroups extends DmPlugin {
   }
 
   /**
+   * A rule group back from the trash: its members, left as they were while
+   * it was there, are computed again from its rule. Any other entry is left
+   * alone; a restored account joins its groups as any account arriving does.
+   */
+  private async recomputeRestored(dn: string): Promise<void> {
+    const context = this.context();
+    if (!context) return;
+    let entry: Entry | undefined;
+    try {
+      // As the server: the restore was judged, this keeps the group in step
+      const res = (await this.server.ldap.system.search(
+        { paged: false, scope: 'base', attributes: [this.attribute, MEMBER] },
+        dn
+      )) as SearchResult;
+      entry = res.searchEntries[0];
+    } catch (err) {
+      if (extractLdapCode(err) !== 32) throw err;
+    }
+    const raw = entry ? valuesOf(entry, this.attribute)[0] : undefined;
+    if (!entry || !raw) return;
+    const group: RuleGroup = { dn, raw, members: valuesOf(entry, MEMBER) };
+    const rule = this.storedRule(group, context);
+    if (rule) await this.recompute(group, rule);
+  }
+
+  /**
    * An entry renamed or moved: the rules naming it, or an entry below it,
    * follow it, and their groups are recomputed. A move into or out of the
    * trash is a delete or a restore, not a new name. The rule of a trashed
    * group follows too, so that a restore brings it back naming the entry as
-   * it is named now; its members are left as they are until then.
+   * it is named now; its members are left as they are until the restore,
+   * which recomputes them.
    */
   private async followRename(oldDn: string, newDn: string): Promise<void> {
     const trash = this.config.trash_base;
-    if (trash && (inBranch(oldDn, trash) || inBranch(newDn, trash))) return;
+    if (trash && (inBranch(oldDn, trash) || inBranch(newDn, trash))) {
+      if (inBranch(oldDn, trash) && !inBranch(newDn, trash))
+        await this.recomputeRestored(newDn);
+      return;
+    }
     const context = this.context();
     if (!context) return;
     for (const group of await this.ruleGroups(false, true)) {

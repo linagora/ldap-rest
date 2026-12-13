@@ -10,7 +10,7 @@ import type { Express as Express_2 } from 'express';
 import pLimit from 'p-limit';
 import type { Request as Request_2 } from 'express';
 import type { Response as Response_2 } from 'express';
-import type { SearchOptions as SearchOptions_2 } from 'ldapts';
+import type { SearchOptions } from 'ldapts';
 import type { SearchResult } from 'ldapts';
 import { Server } from 'http';
 import type winston from 'winston';
@@ -772,6 +772,11 @@ interface Config {
 }
 
 // @public
+export interface DirectorySearchOptions extends SearchOptions {
+    includeTrash?: boolean;
+}
+
+// @public
 class DM {
     constructor();
     afterLoad(): void;
@@ -960,10 +965,10 @@ interface Hooks {
     ldaprenameend?: (op: number) => MaybePromise<void>;
     // (undocumented)
     ldaprenamerequest?: ChainedHook<[string, string, Request_2?]>;
-    ldapsearchfilter?: ChainedHook<[SearchResult, Request_2?, SearchOptions_2?]>;
-    ldapsearchopts?: ChainedHook<SearchOptions_2>;
+    ldapsearchfilter?: ChainedHook<[SearchResult, Request_2?, SearchOptions?]>;
+    ldapsearchopts?: ChainedHook<SearchOptions>;
     // (undocumented)
-    ldapsearchrequest?: ChainedHook<[string, SearchOptions_2, Request_2?]>;
+    ldapsearchrequest?: ChainedHook<[string, SearchOptions, Request_2?]>;
     // (undocumented)
     ldapsearchresult?: ChainedHook<SearchResult>;
     oidclogin?: VoidHook<[OidcSessionClaims]>;
@@ -1059,7 +1064,7 @@ class ldapActions {
     rename(dn: string, newRdn: string, req?: Request_2): Promise<boolean>;
     schemaIndex(): Promise<SchemaIndex>;
     // (undocumented)
-    search(options: SearchOptions, base?: string, req?: Request_2): Promise<SearchResult | AsyncGenerator<SearchResult>>;
+    search(options: DirectorySearchOptions, base?: string, req?: Request_2): Promise<SearchResult | AsyncGenerator<SearchResult>>;
     subschemaDn(): Promise<string>;
     get system(): this;
 }
@@ -1223,7 +1228,7 @@ export interface RequestBoundLdap {
     // (undocumented)
     rename(dn: string, newRdn: string): Promise<boolean>;
     // (undocumented)
-    search(options: SearchOptions, base?: string): Promise<SearchResult | AsyncGenerator<SearchResult>>;
+    search(options: DirectorySearchOptions, base?: string): Promise<SearchResult | AsyncGenerator<SearchResult>>;
 }
 
 // @public (undocumented)
@@ -1379,10 +1384,7 @@ interface ScimUser {
     x509Certificates?: MultiValued[];
 }
 
-// @public
-export interface SearchOptions extends SearchOptions_2 {
-    includeTrash?: boolean;
-}
+export { SearchOptions }
 
 export { SearchResult }
 

@@ -63,17 +63,26 @@ it, still sees it. So:
   notices skip it, and a rule group in the trash is not recomputed.
 
 A trashed entry may come back, so the work that keeps the directory
-consistent still sees it:
+consistent still sees the trashed entries under the branch it searches:
 
-- links to a deleted entry are taken out of trashed entries too, and links to
-  a renamed or moved one rewritten (`referentialIntegrity`, group
-  memberships, organizations, the rules of rule groups);
-- it still holds its unique values, its Workplace or Cozy instance, its
-  password policy and its mail domain, until it is purged;
-- the raw LDAP API shows it, as any branch.
+- links to a deleted entry are taken out of them too, and links to a renamed
+  or moved one rewritten (`referentialIntegrity`, group memberships,
+  organizations, the rules of rule groups). A rule group restored from the
+  trash has its members computed again;
+- they still hold their unique values, their Workplace or Cozy instance,
+  their password policy and their mail domain, until they are purged;
+- the raw LDAP API shows them, as any branch.
 
-Code searching across the base asks for the trash with `includeTrash: true`
-in the search options when it maintains entries rather than looks one up.
+That work searches the branches it maintains. With the trash beside them
+(`ou=trash` next to `ou=users` and `ou=groups`, the usual layout), a trashed
+group or organization is outside them: its links are neither taken out nor
+rewritten while it is in the trash. Uniqueness checks a mail across the
+whole base, which holds the trash.
+
+A search reading one entry (`scope: base`) or the trash itself (its base in
+the trash) always sees it. Code searching across the base asks for the trash
+with `includeTrash: true` in the search options when it maintains entries
+rather than looks one up.
 
 ### DN Transformation
 
