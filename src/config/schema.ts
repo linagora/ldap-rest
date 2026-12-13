@@ -821,13 +821,20 @@ export function assertClientMaySet(
           attr.states
         )
           .map(([state]) => state)
-          .join(', ')}), not ${JSON.stringify(value)}`
+          .join(', ')}), not ${JSON.stringify(value)}`,
+        {
+          code: 'invalidState',
+          attribute: key,
+          ...(typeof value === 'string' ? { value } : {}),
+        }
       );
     }
     throw new BadRequestError(
       attr.readOnly
         ? `Attribute "${name}" is read-only and cannot be set`
-        : `Attribute "${name}" is computed by the server and cannot be set`
+        : `Attribute "${name}" is computed by the server and cannot be set`,
+      // Named as the schema declares it, the name a client's form knows
+      { code: attr.readOnly ? 'readOnly' : 'generated', attribute: key }
     );
   }
 }

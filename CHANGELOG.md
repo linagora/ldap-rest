@@ -7,6 +7,12 @@
 - Rule groups: refusals carry a `code` (`invalidRule`, `ruleMatchesNone`,
   `ruleGroupMembers`)
   ([details](docs/usage/plugins/ldap/rule-groups.md#the-rule), #934).
+- Refusals of read-only and computed attributes, and of an undeclared state
+  at creation, carry a `code` (`readOnly`, `generated`, `invalidState`)
+  ([details](docs/client-development/api/rest-api.md#error-response-format), #938).
+- Rule groups: refusals carry a `code` (`invalidRule`, `ruleMatchesNone`,
+  `ruleGroupMembers`)
+  ([details](docs/usage/plugins/ldap/rule-groups.md#the-rule), #934).
 
 ### Changed
 
@@ -20,6 +26,7 @@
   address: caller identity, account services, `quota-usage`, mail migration
   status, applicative accounts, Workplace instances
   ([details](docs/usage/plugins/ldap/trash.md#a-trashed-entry-is-no-one), #933).
+
 
 ## v2.12.0 (2026-12-12)
 

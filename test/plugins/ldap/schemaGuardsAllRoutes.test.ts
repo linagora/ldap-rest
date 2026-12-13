@@ -26,6 +26,7 @@ import {
   type Schema,
 } from '../../../src/config/schema';
 import { SECRET_ATTRIBUTES } from '../../../src/lib/secretAttributes';
+import type { BadRequestError } from '../../../src/lib/errors';
 import {
   skipIfMissingEnvVars,
   LDAP_ENV_VARS_WITH_ORG,
@@ -60,6 +61,26 @@ describe('Schema guards on every route', function () {
         /read-only/
       );
       expect(() => assertClientMaySet(schema, ['CN'])).to.not.throw();
+    });
+
+    it('tells a client which attribute was refused, and why', () => {
+      const refusal = (names: string[]): unknown => {
+        try {
+          assertClientMaySet(schema, names);
+        } catch (err) {
+          return (err as BadRequestError).refusal;
+        }
+        throw new Error('accepted');
+      };
+      // Named as the schema declares it, whatever the spelling sent
+      expect(refusal(['TWAKEDEPARTMENTPATH'])).to.deep.equal({
+        code: 'generated',
+        attribute: 'twakeDepartmentPath',
+      });
+      expect(refusal(['memberof;x-opt'])).to.deep.equal({
+        code: 'readOnly',
+        attribute: 'memberOf',
+      });
     });
 
     it('should count deleted attributes, in both delete forms', () => {
@@ -369,6 +390,10 @@ describe('Schema guards on every route', function () {
           .send({ replace: { TWAKEDEPARTMENTPATH: 'Fake / Path' } });
         expect(res.status).to.equal(400);
         expect(res.body.error).to.match(/computed by the server/);
+        expect(res.body).to.include({
+          code: 'generated',
+          attribute: 'twakeDepartmentPath',
+        });
       });
     });
   });
