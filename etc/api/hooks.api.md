@@ -920,6 +920,9 @@ interface ModifyRequest {
 }
 
 // @public
+function movedOutOfTrash(trashBase: string | undefined, oldDn: string, newDn: string): boolean;
+
+// @public
 function movedToTrash(trashBase: string | undefined, oldDn: string, newDn: string): boolean;
 
 // @public (undocumented)
@@ -1178,6 +1181,7 @@ declare namespace utils {
         entryKind,
         isDnInBranch,
         movedToTrash,
+        movedOutOfTrash,
         outsideTrash,
         parseDirectoryDate,
         hookOwner,

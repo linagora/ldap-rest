@@ -19,6 +19,8 @@
  * principal applicative account entry in a separate branch (e.g., ou=applicative).
  *
  * When a user is deleted, all corresponding applicative accounts are also deleted.
+ * A move into the trash is a delete here: the applicative accounts go, and
+ * the restore creates the principal account again, as a creation does.
  *
  * When a user's mail changes, the principal account moves to the new address and
  * the app accounts are deleted: every client has to be reconfigured against the
@@ -34,10 +36,13 @@ import type {
   SearchResult,
 } from '../../lib/ldapActions.js';
 import { Hooks } from '../../hooks.js';
+import { parseTrashMetadata } from '../../lib/trashSnapshot.js';
 import {
   escapeDnValue,
   escapeLdapFilter,
   isDnInBranch,
+  movedOutOfTrash,
+  movedToTrash,
 } from '../../lib/utils.js';
 
 import {
@@ -119,6 +124,8 @@ export default class AppAccountsConsistency extends DmPlugin {
         `${this.name}: applicative_account_base configuration is required`
       );
     }
+    // Copies of the accounts: deleted for good, never trashed
+    this.derivedBranches = [this.applicativeAccountBase];
 
     this.logger.info(
       `${this.name}: initialized with applicative_account_base=${this.applicativeAccountBase}`
@@ -195,6 +202,14 @@ export default class AppAccountsConsistency extends DmPlugin {
       if (value === undefined || value === null) continue;
       // Skip empty arrays
       if (Array.isArray(value) && value.length === 0) continue;
+      // The trash's own line, still on an account being restored
+      if (key.toLowerCase() === 'description') {
+        const kept = (Array.isArray(value) ? value : [value])
+          .map(String)
+          .filter(v => !parseTrashMetadata(v));
+        if (kept.length > 0) picked[key] = kept;
+        continue;
+      }
       picked[key] = value;
     }
     return picked;
@@ -279,6 +294,24 @@ export default class AppAccountsConsistency extends DmPlugin {
           error
         );
       }
+    },
+
+    /**
+     * The trash moves an account rather than deleting it, which changes no
+     * mail: a move in is the account's delete, a move out its creation.
+     * Otherwise its applicative passwords would still open its mailbox while
+     * it is in the trash, and their copy of its mail refuse its restore.
+     */
+    onLdapMove: async (oldDn, newDn, entry) => {
+      if (this.isInApplicativeBranch(oldDn)) return;
+      const value = entry[this.mailAttr];
+      const mail = Array.isArray(value) ? value[0] : value;
+      if (mail === undefined || mail === null || mail === '') return;
+      const trash = this.config.trash_base;
+      if (movedToTrash(trash, oldDn, newDn))
+        await this.deleteApplicativeAccount(String(mail));
+      else if (movedOutOfTrash(trash, oldDn, newDn))
+        await this.createApplicativeAccount(newDn, String(mail));
     },
   };
 

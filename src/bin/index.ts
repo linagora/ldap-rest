@@ -47,7 +47,7 @@ import {
   assertEnforceable,
   LDAP_JUDGING_HOOKS,
 } from '../lib/authz/composition.js';
-import { registerAttributeTypes } from '../lib/utils.js';
+import { isDnInBranch, registerAttributeTypes } from '../lib/utils.js';
 import { BadRequestError, errorChain } from '../lib/errors.js';
 import { type ServiceMap, type ServiceToken } from '../lib/services/index.js';
 import HookBus, { recordHookOwner, type HookFn } from '../lib/hookBus.js';
@@ -661,6 +661,16 @@ export class DM {
       });
     };
     run(0);
+  }
+
+  /**
+   * Whether `dn` lies in a branch a loaded plugin derives from other
+   * entries, see {@link DmPlugin.derivedBranches}.
+   */
+  isDerived(dn: string): boolean {
+    return Object.values(this.loadedPlugins).some(plugin =>
+      plugin.derivedBranches?.some(branch => isDnInBranch(dn, branch))
+    );
   }
 
   /**

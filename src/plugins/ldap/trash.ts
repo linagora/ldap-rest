@@ -168,6 +168,10 @@ class TrashPlugin extends DmPlugin {
       return false;
     }
 
+    // A copy another plugin derives from an entry goes with it: kept here,
+    // it would still hold the entry's values, and outlive its purge
+    if (this.server.isDerived(dn)) return false;
+
     if (this.watchedBases.length === 0) {
       // If no watched bases configured, watch everything except trash
       return true;

@@ -789,6 +789,7 @@ class DM {
     // (undocumented)
     readonly hookBus: HookBus;
     hooks: Hooks;
+    isDerived(dn: string): boolean;
     // (undocumented)
     ldap: ldapActions;
     // (undocumented)
@@ -838,6 +839,7 @@ abstract class DmPlugin {
     configApiKey?: string;
     // (undocumented)
     dependencies?: Record<string, string>;
+    derivedBranches?: string[];
     protected fetch(url: Parameters<typeof globalThis.fetch>[0], init?: RequestInit): Promise<Response>;
     protected findReadableUser(username: string, req: Request_2, attributes?: string[]): Promise<AttributesList | null>;
     followedOperationalAttributes?: string[];

@@ -1381,6 +1381,23 @@ export function movedToTrash(
 }
 
 /**
+ * Tell whether a rename took an entry out of the trash branch: the trash
+ * API restoring it.
+ *
+ * @param trashBase the `--trash-base`, if any
+ * @param oldDn DN before the rename
+ * @param newDn DN after it
+ * @returns true when the entry left the trash branch
+ */
+export function movedOutOfTrash(
+  trashBase: string | undefined,
+  oldDn: string,
+  newDn: string
+): boolean {
+  return movedToTrash(trashBase, newDn, oldDn);
+}
+
+/**
  * The entries a lookup may answer: those outside the trash branch.
  *
  * Outside the trash's own API, no lookup sees the trash. A deleted entry is

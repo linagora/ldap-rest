@@ -299,9 +299,10 @@ export interface Hooks {
    * or out on a restore, or an out-of-band move. It carries no attribute change
    * and reaches no `ldaprenamerequest`, so it is deliberately NOT surfaced as
    * `onLdapEntryChange` — consumers reacting to attribute changes must not see
-   * a trashing as an edit of the moved entry. The audit alone subscribes, to
-   * record the move (a delete, a restore or a plain move) the one place that
-   * must. `entry` is the moved entry, the same on both ends of the move.
+   * a trashing as an edit of the moved entry. The audit records the move (a
+   * delete, a restore or a plain move); a plugin keeping something derived
+   * from an entry follows it here, as `movedToTrash` and `movedOutOfTrash`
+   * tell. `entry` is the moved entry, the same on both ends of the move.
    */
   onLdapMove?: (
     oldDn: string,

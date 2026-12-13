@@ -168,6 +168,8 @@ export default class AppAccountsApi extends DmPlugin {
         `${this.name}: applicative_account_base configuration is required`
       );
     }
+    // A revoked app account is gone for good, never trashed
+    this.derivedBranches = [this.applicativeAccountBase];
 
     this.logger.info(
       `${this.name}: initialized with applicative_account_base=${this.applicativeAccountBase}, max_app_accounts=${this.maxAppAccounts}, user_attribute=${this.userAttr}`
