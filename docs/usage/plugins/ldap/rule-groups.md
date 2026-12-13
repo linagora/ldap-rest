@@ -135,8 +135,13 @@ linked to that organization (see
 - **An organization, position or account renamed or moved**: a rule naming it,
   or an entry below it, is rewritten to the new DN and its group recomputed.
   Each rule is read again just before it is rewritten, so two moves at once
-  (an organization and one below it) each keep the other's rewrite. While `core/ldap/departmentSync` relinks the accounts of a moved
-  organization, a member may briefly leave and come back.
+  (an organization and one below it) each keep the other's rewrite.
+- **An organization moved** with `core/ldap/departmentSync` loaded: the
+  account writes of the move are not followed one by one. Once every link
+  names the subtree as it now is, the rules are rewritten and each rule group
+  naming an organization of the subtree, or one above where it was or where
+  it is, is recomputed once, before the move answers. A group keeps its
+  members meanwhile, and sending the move again after a `207` repairs them.
 
 A rule group is a **delegation**. Whoever saves the rule accepts every
 account it selects, now and later, including accounts created afterwards in

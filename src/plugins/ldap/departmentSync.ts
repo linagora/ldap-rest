@@ -214,6 +214,18 @@ export default class LdapDepartmentSync extends DmPlugin {
   }
 
   /**
+   * Whether a rename of this DN is followed here: an organization of the
+   * tree, told by its former DN alone (see {@link followMove}).
+   *
+   * @param oldDn the DN before the rename
+   * @returns true when {@link followMove} follows it
+   */
+  follows(oldDn: string): boolean {
+    const top = this.settings.ldap_top_organization;
+    return !!top && isDnInBranch(oldDn, top) && isOrganizationDn(oldDn);
+  }
+
+  /**
    * Bring what names a moved organization, or an entry below it, to its new
    * DN: the tree's paths, the links and paths of the entries attached to it,
    * then every other pointer. Run again, it finishes what is left.
@@ -237,13 +249,15 @@ export default class LdapDepartmentSync extends DmPlugin {
   ): Promise<FollowReport> {
     const tally = new Tally();
     const top = this.settings.ldap_top_organization;
-    if (!top || !isDnInBranch(oldDn, top) || !isOrganizationDn(oldDn))
-      return tally.report();
+    if (!top || !this.follows(oldDn)) return tally.report();
 
     this.logger.info(
       `Organization renamed from ${oldDn} to ${newDn}, synchronizing linked resources...`
     );
     const baseDn = getParentDn(top);
+    // Every write following the move says so, for the plugins that would
+    // otherwise follow each one: they follow the move once, at the end
+    const cascade: ChangeContext = { ...context, organizationMove: true };
     const step = async (
       attribute: string,
       run: () => Promise<void>
@@ -262,24 +276,39 @@ export default class LdapDepartmentSync extends DmPlugin {
 
     // The tree first: the linked entries copy their path from it
     await step(this.organizationPathAttribute(), () =>
-      this.updateOrganizationPaths(newDn, tally)
+      this.updateOrganizationPaths(newDn, tally, cascade)
     );
     for (const attrs of this.linkedAttributes()) {
       // Update resources linked to the renamed organization
       await step(attrs.link, () =>
-        this.updateLinkedResources(oldDn, newDn, baseDn, attrs, tally)
+        this.updateLinkedResources(oldDn, newDn, baseDn, attrs, tally, cascade)
       );
       // Update resources linked to sub-organizations (descendants)
       // When an org is moved, LDAP automatically moves its children,
       // but their DN changes, so we need to update references
       await step(attrs.link, () =>
-        this.updateDescendantReferences(oldDn, newDn, baseDn, attrs, tally)
+        this.updateDescendantReferences(
+          oldDn,
+          newDn,
+          baseDn,
+          attrs,
+          tally,
+          cascade
+        )
       );
     }
     // After the links: those are rewritten with their path, which the
     // generic rewrite knows nothing of, so it only finds what is left
     await step('*', () =>
-      this.rewriteSubtreeReferences(oldDn, newDn, tally, context)
+      this.rewriteSubtreeReferences(oldDn, newDn, tally, cascade)
+    );
+    // Waited for: the move answers once what follows it is done. Run on a
+    // retry as well, which repairs what the first run left.
+    await this.server.hookBus.notifyAndWait(
+      'onOrganizationMoved',
+      oldDn,
+      newDn,
+      context ?? {}
     );
     return tally.report();
   }
@@ -301,7 +330,8 @@ export default class LdapDepartmentSync extends DmPlugin {
    */
   private async updateOrganizationPaths(
     orgDn: string,
-    tally: Tally
+    tally: Tally,
+    context: ChangeContext
   ): Promise<void> {
     const pathAttr = this.organizationPathAttribute();
     const top = this.settings.ldap_top_organization;
@@ -356,9 +386,12 @@ export default class LdapDepartmentSync extends DmPlugin {
       if (newPath === path) continue;
       try {
         // As the server: the paths below a renamed organization are kept in step whoever renamed it
-        await this.server.ldap.system.modify(dn, {
-          replace: { [pathAttr]: newPath },
-        });
+        await this.server.ldap.system.modify(
+          dn,
+          { replace: { [pathAttr]: newPath } },
+          undefined,
+          { context }
+        );
         updated++;
         tally.updated++;
       } catch (err) {
@@ -404,7 +437,8 @@ export default class LdapDepartmentSync extends DmPlugin {
     newDn: string,
     baseDn: string,
     attrs: LinkedAttributes,
-    tally: Tally
+    tally: Tally,
+    context: ChangeContext
   ): Promise<void> {
     const filter = `(${attrs.link}=${escapeLdapFilter(oldDn)})`;
     this.logger.debug(
@@ -437,12 +471,12 @@ export default class LdapDepartmentSync extends DmPlugin {
 
           // Update the entry
           // As the server: the links to a renamed organization are kept in step whoever renamed it
-          await this.server.ldap.system.modify(entryDn, {
-            replace: {
-              [attrs.link]: newDn,
-              [attrs.path]: newPath,
-            },
-          });
+          await this.server.ldap.system.modify(
+            entryDn,
+            { replace: { [attrs.link]: newDn, [attrs.path]: newPath } },
+            undefined,
+            { context }
+          );
 
           updatedCount++;
           tally.updated++;
@@ -475,7 +509,8 @@ export default class LdapDepartmentSync extends DmPlugin {
     newParentDn: string,
     baseDn: string,
     attrs: LinkedAttributes,
-    tally: Tally
+    tally: Tally,
+    context: ChangeContext
   ): Promise<void> {
     // Find all resources that have the linkAttr attribute
     // We'll filter for descendants in code since LDAP wildcards don't work well here
@@ -530,12 +565,12 @@ export default class LdapDepartmentSync extends DmPlugin {
 
           // Update the entry
           // As the server: the links to a renamed organization are kept in step whoever renamed it
-          await this.server.ldap.system.modify(entryDn, {
-            replace: {
-              [attrs.link]: newLink,
-              [attrs.path]: newPath,
-            },
-          });
+          await this.server.ldap.system.modify(
+            entryDn,
+            { replace: { [attrs.link]: newLink, [attrs.path]: newPath } },
+            undefined,
+            { context }
+          );
 
           updatedCount++;
           tally.updated++;

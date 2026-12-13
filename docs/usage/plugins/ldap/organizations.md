@@ -320,7 +320,9 @@ POST /api/v1/ldap/organizations/:dn/move
   with `"success": false` and `referencesFailed` (`[{ "attribute", "count" }]`,
   `*` counting a lookup that failed) when some entries could not be updated.
   The move is not rolled back; sending the same request again finishes the
-  update. It is judged as the move was: delete on the parent the
+  update, rule groups included
+  ([rule groups](rule-groups.md#members-kept-by-the-server)). It is judged as
+  the move was: delete on the parent the
   organization left, write on the target, as the caller holds them at the
   retry: one who lost either since is refused (`403`). A `*` count is a lookup that
   failed: the retry runs it again, and the server log names what it was

@@ -252,7 +252,9 @@ export default class LdapRuleGroups extends DmPlugin {
       return [dn, changes, op, req];
     },
 
-    onLdapEntryChange: async (_dn, before, after) => {
+    onLdapEntryChange: async (_dn, before, after, context) => {
+      // Followed once the whole move is, on onOrganizationMoved
+      if (context?.organizationMove) return;
       await this.followAccount(
         before as Entry | null,
         after as Entry | null
@@ -273,6 +275,12 @@ export default class LdapRuleGroups extends DmPlugin {
     ldaprenamedone: async (oldDn, newDn) => {
       await this.followRename(oldDn, newDn).catch(err =>
         this.logger.error(`${this.name}: rules not rebased:`, err)
+      );
+    },
+
+    onOrganizationMoved: async (oldDn, newDn) => {
+      await this.followOrganization(oldDn, newDn).catch(err =>
+        this.logger.error(`${this.name}: move not followed:`, err)
       );
     },
   };
@@ -1070,15 +1078,10 @@ export default class LdapRuleGroups extends DmPlugin {
   /**
    * An entry renamed or moved: the rules naming it, or an entry below it,
    * follow it, and their groups are recomputed. A move into or out of the
-   * trash is a delete or a restore, not a new name. The rule of a trashed
-   * group follows too, so that a restore brings it back naming the entry as
-   * it is named now; its members are left as they are until the restore,
-   * which recomputes them.
-   *
-   * Each rule is read again just before it is rewritten: the recomputes in
-   * between take seconds, and another move may have rewritten it meanwhile
-   * (a child organization moved at the same time). Rebasing the copy listed
-   * first would overwrite that move's work.
+   * trash is a delete or a restore, not a new name. An organization
+   * `core/ldap/departmentSync` follows is left to {@link followOrganization},
+   * once the links of its accounts name it as it now is: recomputed now, its
+   * groups would lose every account of the subtree until then.
    */
   private async followRename(oldDn: string, newDn: string): Promise<void> {
     const trash = this.config.trash_base;
@@ -1087,6 +1090,77 @@ export default class LdapRuleGroups extends DmPlugin {
         await this.recomputeRestored(newDn);
       return;
     }
+    if (this.followedByDepartmentSync(oldDn)) return;
+    await this.rebaseRules(oldDn, newDn, true);
+  }
+
+  /**
+   * An organization moved, and its subtree followed: the rules naming it, or
+   * an organization below it, follow it, then every rule group naming an
+   * organization the accounts left or joined is recomputed, once. The writes
+   * of the follow itself were skipped (`organizationMove`); a retry of a
+   * move that answered 207 comes here again, and repairs what it left.
+   */
+  private async followOrganization(
+    oldDn: string,
+    newDn: string
+  ): Promise<void> {
+    await this.rebaseRules(oldDn, newDn, false);
+    const context = this.context();
+    if (!context) return;
+    // In the subtree, or above it, where it was or where it is now
+    const touched = (org: string): boolean =>
+      inBranch(org, newDn) || inBranch(oldDn, org) || inBranch(newDn, org);
+    for (const group of await this.ruleGroups(true)) {
+      const rule = this.storedRule(group, context);
+      if (!rule) continue;
+      if (
+        !rule.conditions.some(
+          c => c.field === 'organization' && touched(String(c.value))
+        )
+      )
+        continue;
+      try {
+        await this.recompute(group, rule);
+      } catch (err) {
+        this.logger.warn(
+          `${this.name}: ${group.dn} not recomputed after ${oldDn} moved to ${newDn}: ${String(err)}`
+        );
+      }
+    }
+  }
+
+  /**
+   * Whether `core/ldap/departmentSync` follows the move of this entry, and
+   * tells it on `onOrganizationMoved`.
+   */
+  private followedByDepartmentSync(dn: string): boolean {
+    const sync = this.server.loadedPlugins.ldapDepartmentSync as
+      { follows?(dn: string): boolean } | undefined;
+    return sync?.follows?.(dn) ?? false;
+  }
+
+  /**
+   * Rewrite the rules naming a renamed entry, or an entry below it. The rule
+   * of a trashed group follows too, so that a restore brings it back naming
+   * the entry as it is named now; its members are left as they are until the
+   * restore, which recomputes them.
+   *
+   * Each rule is read again just before it is rewritten: the recomputes in
+   * between take seconds, and another move may have rewritten it meanwhile
+   * (a child organization moved at the same time). Rebasing the copy listed
+   * first would overwrite that move's work.
+   *
+   * @param oldDn the entry's DN before
+   * @param newDn its DN now
+   * @param recompute whether to recompute each group rewritten
+   */
+  private async rebaseRules(
+    oldDn: string,
+    newDn: string,
+    recompute: boolean
+  ): Promise<void> {
+    const trash = this.config.trash_base;
     const context = this.context();
     if (!context) return;
     for (const listed of await this.ruleGroups(false, true)) {
@@ -1102,7 +1176,7 @@ export default class LdapRuleGroups extends DmPlugin {
         await this.server.ldap.system.modify(group.dn, {
           replace: { [this.attribute]: serializeRule(rebased) },
         });
-        if (trash && inBranch(group.dn, trash)) continue;
+        if (!recompute || (trash && inBranch(group.dn, trash))) continue;
         group.members = (await this.currentMembers(group.dn)) ?? [];
         await this.recompute(group, rebased);
       } catch (err) {
