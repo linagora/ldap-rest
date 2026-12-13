@@ -1045,6 +1045,23 @@ export default class LdapEnterpriseRules extends DmPlugin {
   }
 
   /**
+   * The trash id of the entry holding a value, when it is in the trash and
+   * the caller may manage it there: the one holder a refusal names, so that
+   * an administrator can restore or purge it rather than look for an entry
+   * no search shows. Nothing for any other holder or caller.
+   */
+  private async manageableTrashId(
+    holder: string,
+    req: Request | undefined
+  ): Promise<string | undefined> {
+    const trash = this.config.trash_base;
+    const api = this.server.loadedPlugins.trashApi as TrashApi | undefined;
+    if (!trash || !api || !req || !isDnInBranch(holder, trash))
+      return undefined;
+    return api.manageableId(holder, req);
+  }
+
+  /**
    * Refuse a value already used elsewhere.
    *
    * Two things the rule this replaces got wrong are fixed here: values are
@@ -1068,25 +1085,9 @@ export default class LdapEnterpriseRules extends DmPlugin {
    *   clash
    * @param options.req request the write came from, judged for what the
    *   refusal tells; the one being served when none is given
-   * @throws ConflictError naming the entry that already holds the value
+   * @throws ConflictError, naming a trashed holder only to a caller who may
+   *   manage it
    */
-  /**
-   * The trash id of the entry holding a value, when it is in the trash and
-   * the caller may manage it there: the one holder a refusal names, so that
-   * an administrator can restore or purge it rather than look for an entry
-   * no search shows. Nothing for any other holder or caller.
-   */
-  private async manageableTrashId(
-    holder: string,
-    req: Request | undefined
-  ): Promise<string | undefined> {
-    const trash = this.config.trash_base;
-    const api = this.server.loadedPlugins.trashApi as TrashApi | undefined;
-    if (!trash || !api || !req || !isDnInBranch(holder, trash))
-      return undefined;
-    return api.manageableId(holder, req);
-  }
-
   private async checkUnique(
     entity: EntityBinding,
     name: string,
