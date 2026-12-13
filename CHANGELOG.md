@@ -1,37 +1,26 @@
 # Changelog
 
-## Unreleased
+## v2.13.0 (2026-12-13)
 
 ### Added
 
-- A delete refused by `referentialIntegrity: restrict` carries a `code`
-  (`referenced`) and the attribute
-  ([details](docs/client-development/api/rest-api.md#error-response-format), #944).
-- Trash: a `unique` refusal gives the `trashId` of a trashed holder to a
-  caller who may restore or purge it; `GET /api/v1/trash?mail=`
+- Refusals carry a `code`: rule groups (#934), read-only and computed
+  attributes, undeclared state (#938), a delete under `restrict` (#944)
+  ([details](docs/client-development/api/rest-api.md#error-response-format)).
+- Trash: a `unique` refusal points to the trashed holder; `?mail=` on the list
   ([details](docs/usage/plugins/ldap/trash.md#a-value-held-by-a-trashed-entry), #942).
-- Refusals of read-only and computed attributes, and of an undeclared state
-  at creation, carry a `code` (`readOnly`, `generated`, `invalidState`)
-  ([details](docs/client-development/api/rest-api.md#error-response-format), #938).
-- Rule groups: refusals carry a `code` (`invalidRule`, `ruleMatchesNone`,
-  `ruleGroupMembers`)
-  ([details](docs/usage/plugins/ldap/rule-groups.md#the-rule), #934).
 
 ### Changed
 
-- Searches above the trash leave it out, decided in one place; the work
-  keeping entries consistent still sees it (`includeTrash`)
-  ([details](docs/usage/plugins/ldap/trash.md#a-trashed-entry-is-no-one), #937).
+- Searches above the trash leave it out
+  ([upgrade note](docs/usage/upgrading.md#searches-above-the-trash-leave-it-out), #937).
 
 ### Fixed
 
-- A restore from the trash drops the links to entries deleted meanwhile, and
-  refuses one whose `restrict` link is gone (`missingTarget`)
-  ([details](docs/usage/plugins/ldap/trash.md#a-trashed-entry-is-no-one), #946).
-- A trashed entry is no longer taken for a live one sharing its `uid` or
-  address: caller identity, account services, `quota-usage`, mail migration
-  status, applicative accounts, Workplace instances
+- A trashed entry is no longer taken for a live one sharing its `uid` or address
   ([details](docs/usage/plugins/ldap/trash.md#a-trashed-entry-is-no-one), #933).
+- Trash restore catches up on links to entries deleted meanwhile
+  ([upgrade note](docs/usage/upgrading.md#a-restore-may-be-refused-with-missingtarget), #946).
 
 ## v2.12.0 (2026-12-12)
 

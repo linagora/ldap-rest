@@ -4,6 +4,32 @@ What to check before deploying, newest first. Only releases that need a
 decision or a configuration change appear here; see the
 [CHANGELOG](../../CHANGELOG.md) for everything else.
 
+## From 2.12.0
+
+### Searches above the trash leave it out
+
+**Who is affected:** a plugin of your own searching from a base that holds
+`--trash-base`.
+
+`LdapActions.search` drops the trashed entries from such a search, and its
+`ldapsearchresult` hooks no longer see them. A search reading one entry
+(`scope: base`) or the trash itself still sees them. A plugin keeping links
+consistent, which must also maintain the entries that may be restored, passes
+`includeTrash: true`. The scheduled lifecycle, the password-expiry notices
+and the rule-group recomputation skip trashed entries. See
+[trash](plugins/ldap/trash.md#a-trashed-entry-is-no-one).
+
+### A restore may be refused with `missingTarget`
+
+**Who is affected:** a client of `POST /api/v1/trash/{id}/restore`, with
+`core/ldap/enterpriseRules` loaded.
+
+The restore drops the links to entries deleted while the entry was in the
+trash, as their delete would have. A `referentialIntegrity: restrict` link
+whose target is gone refuses it with `409`, code `missingTarget`, naming the
+attribute and the value: restore the target first. See
+[trash](plugins/ldap/trash.md#a-trashed-entry-is-no-one).
+
 ## From 2.11.0
 
 ### The group rename answers like an account's
