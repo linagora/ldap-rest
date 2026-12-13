@@ -411,12 +411,15 @@ export default class LdapDepartmentSync extends DmPlugin {
       `Searching for resources directly linked to ${oldDn}: ${filter}`
     );
 
-    // As the server: the links to a renamed organization are kept in step whoever renamed it
+    // As the server: the links to a renamed organization are kept in step whoever renamed it.
+    // The trash too: a trashed entry may be restored, and must come back
+    // linked to the organization as it is named now
     const results = await this.server.ldap.system.search(
       {
         paged: true,
         filter,
         attributes: [attrs.link, attrs.path],
+        includeTrash: true,
       },
       baseDn
     );
@@ -480,12 +483,15 @@ export default class LdapDepartmentSync extends DmPlugin {
       `Searching for resources linked to descendants of ${oldParentDn}: ${filter}`
     );
 
-    // As the server: the links to a renamed organization are kept in step whoever renamed it
+    // As the server: the links to a renamed organization are kept in step whoever renamed it.
+    // The trash too: a trashed entry may be restored, and must come back
+    // linked to the organization as it is named now
     const results = await this.server.ldap.system.search(
       {
         paged: true,
         filter,
         attributes: [attrs.link, attrs.path],
+        includeTrash: true,
       },
       baseDn
     );

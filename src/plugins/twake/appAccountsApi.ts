@@ -22,7 +22,6 @@ import {
   escapeDnValue,
   escapeLdapFilter,
   isDnInBranch,
-  outsideTrash,
   parseDirectoryDate,
 } from '../../lib/utils.js';
 
@@ -379,10 +378,9 @@ export default class AppAccountsApi extends DmPlugin {
     // The applicative branch lives under ldap_base and its entries (the
     // principal account and the app accounts) carry the same mail, so exclude
     // them: only a real user entry can be the principal.
-    let entries = outsideTrash(
-      (result as SearchResult).searchEntries || [],
-      this.config.trash_base
-    ).filter(entry => !isDnInBranch(entry.dn, this.applicativeAccountBase));
+    let entries = ((result as SearchResult).searchEntries || []).filter(
+      entry => !isDnInBranch(entry.dn, this.applicativeAccountBase)
+    );
 
     // Found as the server, across branches: a user the caller cannot read
     // gets the answer a user that is not there gets. Counted among those it

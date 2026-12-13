@@ -1853,7 +1853,8 @@ export default class PasswordPolicy extends DmPlugin {
       if (defaultDn && normalizeDn(defaultDn) === normalizeDn(entry.dn)) {
         throw new ConflictError(`${entry.dn} is the default password policy`);
       }
-      // As the server: an entry the caller cannot read still uses the policy
+      // As the server: an entry the caller cannot read still uses the policy,
+      // and so does a trashed one, which a restore brings back with it
       const users = (await this.server.ldap.system.search(
         {
           filter: `(pwdPolicySubentry=${escapeLdapFilter(entry.dn)})`,
@@ -1861,6 +1862,7 @@ export default class PasswordPolicy extends DmPlugin {
           attributes: ['1.1'],
           sizeLimit: 1,
           paged: false,
+          includeTrash: true,
         },
         this.config.ldap_base || ''
       )) as SearchResult;

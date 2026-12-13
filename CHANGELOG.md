@@ -2,18 +2,24 @@
 
 ## Unreleased
 
+### Added
+
+- Rule groups: refusals carry a `code` (`invalidRule`, `ruleMatchesNone`,
+  `ruleGroupMembers`)
+  ([details](docs/usage/plugins/ldap/rule-groups.md#the-rule), #934).
+
+### Changed
+
+- Searches above the trash leave it out, decided in one place; the work
+  keeping entries consistent still sees it (`includeTrash`)
+  ([details](docs/usage/plugins/ldap/trash.md#a-trashed-entry-is-no-one), #937).
+
 ### Fixed
 
 - A trashed entry is no longer taken for a live one sharing its `uid` or
   address: caller identity, account services, `quota-usage`, mail migration
   status, applicative accounts, Workplace instances
   ([details](docs/usage/plugins/ldap/trash.md#a-trashed-entry-is-no-one), #933).
-
-### Added
-
-- Rule groups: refusals carry a `code` (`invalidRule`, `ruleMatchesNone`,
-  `ruleGroupMembers`)
-  ([details](docs/usage/plugins/ldap/rule-groups.md#the-rule), #934).
 
 ## v2.12.0 (2026-12-12)
 

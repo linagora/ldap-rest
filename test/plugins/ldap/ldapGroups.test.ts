@@ -221,6 +221,37 @@ describe('LdapGroups Plugin', function () {
       }
     });
 
+    it('removes a deleted member from a trashed group too', async () => {
+      // A trash under the group base: the search there would leave it out
+      const trash = `ou=trash-members,${DM_LDAP_GROUP_BASE}`;
+      const trashed = `cn=trashed-group,${trash}`;
+      const previous = server.config.trash_base;
+      server.config.trash_base = trash;
+      await plugin.ldap.add(trash, {
+        objectClass: ['top', 'organizationalUnit'],
+        ou: 'trash-members',
+      });
+      await plugin.ldap.add(trashed, {
+        objectClass: ['top', 'groupOfNames'],
+        cn: 'trashed-group',
+        member: [user1, user2],
+      });
+      try {
+        await plugin.deleteMemberFromAll(user2);
+        const res = (await plugin.ldap.search(
+          { scope: 'base', paged: false, attributes: ['member'] },
+          trashed
+        )) as SearchResult;
+        // Restored, the group would otherwise hand user2's membership to
+        // the next entry created with that DN
+        expect(res.searchEntries[0].member).to.equal(user1);
+      } finally {
+        server.config.trash_base = previous;
+        await plugin.ldap.delete(trashed).catch(() => undefined);
+        await plugin.ldap.delete(trash).catch(() => undefined);
+      }
+    });
+
     it('should rename group', async () => {
       await plugin.addGroup('testgroup', [user1]);
       expect(await plugin.searchGroupsByName('testgroup')).to.deep.equal({

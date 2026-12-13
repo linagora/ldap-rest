@@ -1081,9 +1081,17 @@ export default class LdapEnterpriseRules extends DmPlugin {
       if (constraintFilter) filter = `(&${constraintFilter}${filter})`;
 
       for (const base of bases) {
-        // As the server: a value is taken or not whoever may read the entry holding it
+        // As the server: a value is taken or not whoever may read the entry holding it.
+        // A trashed entry holds its values until it is purged, so that its
+        // restore never meets a clash
         const result = (await this.server.ldap.system.search(
-          { paged: false, scope: 'sub', filter, attributes: ['dn'] },
+          {
+            paged: false,
+            scope: 'sub',
+            filter,
+            attributes: ['dn'],
+            includeTrash: true,
+          },
           base
         )) as SearchResult;
         for (const found of result.searchEntries || []) {
@@ -1483,7 +1491,9 @@ export default class LdapEnterpriseRules extends DmPlugin {
     candidate: ReferringAttribute,
     dn: string
   ): Promise<Record<string, unknown>[]> {
-    // As the server: the references to an entry, whoever may read their holders
+    // As the server: the references to an entry, whoever may read their holders.
+    // The trash too: a trashed entry may be restored, so its links are
+    // removed, rewritten and guarded as a live one's
     const result = (await this.server.ldap.system
       .search(
         {
@@ -1491,6 +1501,7 @@ export default class LdapEnterpriseRules extends DmPlugin {
           scope: 'sub',
           filter: `(${candidate.name}=${escapeLdapFilter(dn)})`,
           attributes: ['dn', candidate.name],
+          includeTrash: true,
         },
         candidate.binding.base
       )

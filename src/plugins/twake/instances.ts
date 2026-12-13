@@ -47,7 +47,6 @@ import {
   escapeLdapFilter,
   isChildOf,
   isDirectChildOf,
-  outsideTrash,
   normalizeDn,
   rdnTypes,
   rdnValue,
@@ -915,9 +914,10 @@ export default class TwakeInstances extends DmPlugin {
       attributes.length === 1
         ? `(${attributes[0]}=${value})`
         : `(|${attributes.map(a => `(${a}=${value})`).join('')})`;
-    // As the server: who holds an address is read whoever's write asks
+    // As the server: who holds an address is read whoever's write asks.
+    // A trashed account still holds its instance, and may be restored
     const res = (await this.server.ldap.system.search(
-      { paged: false, scope: 'sub', filter, attributes },
+      { paged: false, scope: 'sub', filter, attributes, includeTrash: true },
       this.config.ldap_base
     )) as SearchResult;
     const self = this.key(dn);
@@ -1373,8 +1373,6 @@ export default class TwakeInstances extends DmPlugin {
       this.config.ldap_base,
       req
     )) as SearchResult;
-    return outsideTrash(res.searchEntries, this.config.trash_base).find(e =>
-      this.match(e.dn as string)
-    );
+    return res.searchEntries.find(e => this.match(e.dn as string));
   }
 }

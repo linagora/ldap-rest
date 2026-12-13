@@ -10,7 +10,7 @@ import type { Express as Express_2 } from 'express';
 import pLimit from 'p-limit';
 import type { Request as Request_2 } from 'express';
 import type { Response as Response_2 } from 'express';
-import type { SearchOptions } from 'ldapts';
+import type { SearchOptions as SearchOptions_2 } from 'ldapts';
 import type { SearchResult } from 'ldapts';
 import { Server } from 'http';
 import type winston from 'winston';
@@ -960,10 +960,10 @@ interface Hooks {
     ldaprenameend?: (op: number) => MaybePromise<void>;
     // (undocumented)
     ldaprenamerequest?: ChainedHook<[string, string, Request_2?]>;
-    ldapsearchfilter?: ChainedHook<[SearchResult, Request_2?, SearchOptions?]>;
-    ldapsearchopts?: ChainedHook<SearchOptions>;
+    ldapsearchfilter?: ChainedHook<[SearchResult, Request_2?, SearchOptions_2?]>;
+    ldapsearchopts?: ChainedHook<SearchOptions_2>;
     // (undocumented)
-    ldapsearchrequest?: ChainedHook<[string, SearchOptions, Request_2?]>;
+    ldapsearchrequest?: ChainedHook<[string, SearchOptions_2, Request_2?]>;
     // (undocumented)
     ldapsearchresult?: ChainedHook<SearchResult>;
     oidclogin?: VoidHook<[OidcSessionClaims]>;
@@ -1379,7 +1379,10 @@ interface ScimUser {
     x509Certificates?: MultiValued[];
 }
 
-export { SearchOptions }
+// @public
+export interface SearchOptions extends SearchOptions_2 {
+    includeTrash?: boolean;
+}
 
 export { SearchResult }
 

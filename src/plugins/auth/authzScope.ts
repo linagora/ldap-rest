@@ -787,8 +787,8 @@ export default class AuthzScope extends DmPlugin {
     const filter = `(&${AuthzScope.anyOf(
       AuthzScope.organizationClasses(authz).map(name => `(objectClass=${name})`)
     )}${substringSearchFilter(q, pathAttr ? `ou,${pathAttr}` : 'ou')})`;
-    // Not addressees: the transit branch, and what the trash holds
-    const excluded = [authz.transitBranch?.(), this.config.trash_base]
+    // Not addressees: the transit branch (the search leaves the trash out)
+    const excluded = [authz.transitBranch?.()]
       .map(dn => String(dn ?? '').trim())
       .filter(Boolean);
 

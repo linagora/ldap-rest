@@ -1136,7 +1136,7 @@ class ldapActions {
     rename(dn: string, newRdn: string, req?: Request_2): Promise<boolean>;
     schemaIndex(): Promise<SchemaIndex>;
     // (undocumented)
-    search(options: SearchOptions, base?: string, req?: Request_2): Promise<SearchResult | AsyncGenerator<SearchResult>>;
+    search(options: SearchOptions_2, base?: string, req?: Request_2): Promise<SearchResult | AsyncGenerator<SearchResult>>;
     subschemaDn(): Promise<string>;
     get system(): this;
 }
@@ -1340,7 +1340,7 @@ interface RequestBoundLdap {
     // (undocumented)
     rename(dn: string, newRdn: string): Promise<boolean>;
     // (undocumented)
-    search(options: SearchOptions, base?: string): Promise<SearchResult | AsyncGenerator<SearchResult>>;
+    search(options: SearchOptions_2, base?: string): Promise<SearchResult | AsyncGenerator<SearchResult>>;
 }
 
 // @public (undocumented)
@@ -1542,6 +1542,11 @@ interface ScimUser {
     userType?: string;
     // (undocumented)
     x509Certificates?: MultiValued[];
+}
+
+// @public
+interface SearchOptions_2 extends SearchOptions {
+    includeTrash?: boolean;
 }
 
 // @public

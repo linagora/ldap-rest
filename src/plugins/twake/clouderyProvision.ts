@@ -1045,13 +1045,15 @@ export default class ClouderyProvision extends DmPlugin {
     log: Record<string, unknown>
   ): Promise<string[] | undefined> {
     try {
-      // As the server: who holds an address is read whoever imports the user
+      // As the server: who holds an address is read whoever imports the user.
+      // A trashed account still holds its instance, and may be restored
       const res = (await this.server.ldap.system.search(
         {
           paged: false,
           scope: 'sub',
           filter: `(${this.fqdnAttribute}=${escapeLdapFilter(fqdn)})`,
           attributes: [this.fqdnAttribute],
+          includeTrash: true,
         },
         this.config.ldap_base
       )) as { searchEntries?: Record<string, unknown>[] };

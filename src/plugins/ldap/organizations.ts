@@ -1033,16 +1033,13 @@ export default class LdapOrganizations extends DmPlugin {
       filter: `(${this.settings.ldap_organization_link_attribute}=${escapeLdapFilter(dn)})`,
       attributes: ['dn'],
     })) as SearchResult;
-    // A trashed entry keeps its link, but the console lists and trees leave
-    // the trash out: the organization looks empty and a refusal naming nothing
-    // visible would hold for the whole retention. The entry is not lost: a
-    // restore accepts `{organization}` to attach it elsewhere (and refuses an
-    // organization that does not exist) when its original one is gone.
-    const trashBase = this.config.trash_base;
-    const live = res.searchEntries.filter(
-      e => !trashBase || !isDnInBranch(e.dn, trashBase)
-    );
-    if (live.length > 0)
+    // A trashed entry keeps its link, but the search leaves the trash out, as
+    // the console lists and trees do: otherwise the organization would look
+    // empty and a refusal naming nothing visible would hold for the whole
+    // retention. The entry is not lost: a restore accepts `{organization}` to
+    // attach it elsewhere (and refuses an organization that does not exist)
+    // when its original one is gone.
+    if (res.searchEntries.length > 0)
       throw new ConflictError(`Organization ${dn} is not empty`);
     // The directory refuses to delete a non-leaf entry, with a code that
     // would answer 500

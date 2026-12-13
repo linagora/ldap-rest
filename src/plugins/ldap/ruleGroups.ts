@@ -856,8 +856,14 @@ export default class LdapRuleGroups extends DmPlugin {
     };
   }
 
-  /** Every rule group of the group base, as the server */
-  private async ruleGroups(withMembers: boolean): Promise<RuleGroup[]> {
+  /**
+   * Every rule group of the group base, as the server; those in the trash
+   * only with `includeTrash`
+   */
+  private async ruleGroups(
+    withMembers: boolean,
+    includeTrash = false
+  ): Promise<RuleGroup[]> {
     const base = this.groups()?.base;
     if (!base) return [];
     const pages = (await this.server.ldap.system.search(
@@ -866,6 +872,7 @@ export default class LdapRuleGroups extends DmPlugin {
         filter: `(${this.attribute}=*)`,
         attributes: withMembers ? [this.attribute, MEMBER] : [this.attribute],
         paged: { pageSize: 500 },
+        includeTrash,
       },
       base
     )) as AsyncGenerator<SearchResult>;
@@ -1010,14 +1017,16 @@ export default class LdapRuleGroups extends DmPlugin {
   /**
    * An entry renamed or moved: the rules naming it, or an entry below it,
    * follow it, and their groups are recomputed. A move into or out of the
-   * trash is a delete or a restore, not a new name.
+   * trash is a delete or a restore, not a new name. The rule of a trashed
+   * group follows too, so that a restore brings it back naming the entry as
+   * it is named now; its members are left as they are until then.
    */
   private async followRename(oldDn: string, newDn: string): Promise<void> {
     const trash = this.config.trash_base;
     if (trash && (inBranch(oldDn, trash) || inBranch(newDn, trash))) return;
     const context = this.context();
     if (!context) return;
-    for (const group of await this.ruleGroups(false)) {
+    for (const group of await this.ruleGroups(false, true)) {
       const rule = this.storedRule(group, context);
       if (!rule) continue;
       const rebased = rebaseRule(rule, oldDn, newDn);
@@ -1026,6 +1035,7 @@ export default class LdapRuleGroups extends DmPlugin {
         await this.server.ldap.system.modify(group.dn, {
           replace: { [this.attribute]: serializeRule(rebased) },
         });
+        if (trash && inBranch(group.dn, trash)) continue;
         group.members = (await this.currentMembers(group.dn)) ?? [];
         await this.recompute(group, rebased);
       } catch (err) {

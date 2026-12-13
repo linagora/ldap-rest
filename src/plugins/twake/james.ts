@@ -978,9 +978,17 @@ export default class James extends TwakePlugin {
     test: (entry: AttributesList) => boolean
   ): Promise<AttributesList | null> {
     try {
-      // As the server: James is kept in step with the directory, whoever's write changed it
+      // As the server: James is kept in step with the directory, whoever's write changed it.
+      // A trashed entry still counts: a restore brings its mailbox and its
+      // domain back, and dropping a domain in use is the worse mistake
       const pages = (await this.server.ldap.system.search(
-        { paged: { pageSize: 500 }, scope: 'sub', filter, attributes },
+        {
+          paged: { pageSize: 500 },
+          scope: 'sub',
+          filter,
+          attributes,
+          includeTrash: true,
+        },
         base
       )) as AsyncGenerator<SearchResult>;
       for await (const page of pages)

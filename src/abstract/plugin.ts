@@ -30,7 +30,7 @@ import {
 import configArgs from '../config/args.js';
 import { SECRET_ATTRIBUTES } from '../lib/secretAttributes.js';
 import type { AttributesList, SearchResult } from '../lib/ldapActions.js';
-import { escapeLdapFilter, outsideTrash } from '../lib/utils.js';
+import { escapeLdapFilter } from '../lib/utils.js';
 
 const parsedOptionKeys = new Set(
   configArgs.map(entry => entry[0].replace(/^--?/, '').replace(/-/g, '_'))
@@ -394,8 +394,8 @@ export default abstract class DmPlugin {
    * The user a route is asked about, by `uid` across the directory, with
    * `attributes` (all when none are given): the first entry the caller may
    * read, or null, so that a user the caller cannot read gets the answer a
-   * user that is not there gets. The trash is left out
-   * ({@link outsideTrash}).
+   * user that is not there gets. The search leaves the trash out, as every
+   * search across the base does.
    */
   protected async findReadableUser(
     username: string,
@@ -413,10 +413,7 @@ export default abstract class DmPlugin {
       },
       this.config.ldap_base || ''
     )) as SearchResult;
-    for (const entry of outsideTrash(
-      found.searchEntries ?? [],
-      this.config.trash_base
-    ))
+    for (const entry of found.searchEntries ?? [])
       if (await this.server.ldap.readableBy(String(entry.dn), req))
         return entry;
     return null;

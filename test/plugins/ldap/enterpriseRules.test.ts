@@ -386,6 +386,35 @@ describe('Enterprise rules', () => {
         });
       });
 
+      it('keeps the address of a trashed account taken until it is purged', async () => {
+        // A search across the base leaves the trash out; uniqueness asks
+        // for it, so that a restore never meets a clash
+        const trash = `ou=trash-uniq,${base}`;
+        const trashed = `uid=rules.trashed,${trash}`;
+        const previous = server.config.trash_base;
+        server.config.trash_base = trash;
+        await server.ldap.add(trash, {
+          objectClass: ['top', 'organizationalUnit'],
+          ou: 'trash-uniq',
+        });
+        await server.ldap.add(trashed, {
+          objectClass: ['top', 'inetOrgPerson'],
+          uid: 'rules.trashed',
+          cn: 'Rules Trashed',
+          sn: 'Trashed',
+          mail: 'rules.trashed@example.com',
+        });
+        try {
+          const res = await create('rules.trashed@example.com');
+          expect(res.status, JSON.stringify(res.body)).to.equal(409);
+          expect(res.body).to.include({ code: 'unique', attribute: 'mail' });
+        } finally {
+          server.config.trash_base = previous;
+          await server.ldap.delete(trashed).catch(() => undefined);
+          await server.ldap.delete(trash).catch(() => undefined);
+        }
+      });
+
       it('should not name the entry holding it', async () => {
         // The uniqueness search runs with the server's own visibility, so its
         // result must not be projected back: a manager scoped to one branch

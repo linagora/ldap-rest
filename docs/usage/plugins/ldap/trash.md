@@ -48,14 +48,32 @@ Entries are purged once past their retention; see [Retention](#listing-restoring
 
 ### A trashed entry is no one
 
-Outside the trash's own API, no lookup of an account or an identity sees the
-trash, even when it lies under `--ldap-base`: a trashed entry keeps its `uid`
-and address, which a live entry may take. So the caller's identity, an account looked up by `uid` (the
-account services, `quota-usage`, the mail migration status), the principal
-of the applicative accounts and the account a Workplace instance is for are
-found among live entries only. A caller whose account was deleted resolves to
-no one, as after a plain delete. Code doing such a lookup filters its result
-with `outsideTrash()` (`src/lib/utils.ts`).
+A trashed entry keeps its `uid` and address, which a live entry may take. So
+a search whose base lies above the trash leaves the trash out, even when the
+trash lies under `--ldap-base`. A search of the trash itself, its base inside
+it, still sees it. So:
+
+- the caller's identity, an account looked up by `uid` (the account services,
+  `quota-usage`, the mail migration status), the principal of the
+  applicative accounts, the lists, trees and SCIM answers are found among
+  live entries only. A caller whose account was deleted resolves to no one,
+  as after a plain delete;
+- the scheduled lifecycle never disables or deletes a trashed entry (a
+  delete there would purge it before its retention), the password-expiry
+  notices skip it, and a rule group in the trash is not recomputed.
+
+A trashed entry may come back, so the work that keeps the directory
+consistent still sees it:
+
+- links to a deleted entry are taken out of trashed entries too, and links to
+  a renamed or moved one rewritten (`referentialIntegrity`, group
+  memberships, organizations, the rules of rule groups);
+- it still holds its unique values, its Workplace or Cozy instance, its
+  password policy and its mail domain, until it is purged;
+- the raw LDAP API shows it, as any branch.
+
+Code searching across the base asks for the trash with `includeTrash: true`
+in the search options when it maintains entries rather than looks one up.
 
 ### DN Transformation
 

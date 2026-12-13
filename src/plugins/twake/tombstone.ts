@@ -554,13 +554,16 @@ export default class TwakeTombstone extends DmPlugin {
     const found: string[] = [];
     for (const base of this.groupBases.filter(Boolean)) {
       try {
-        // As the server: the tombstone of a judged delete is the server's bookkeeping
+        // As the server: the tombstone of a judged delete is the server's bookkeeping.
+        // Trashed groups too: restored, one would hand the membership to
+        // the next account taking this identity
         const groups = (await this.server.ldap.system.search(
           {
             paged: false,
             scope: 'sub',
             filter: `(member=${escapeLdapFilter(dn)})`,
             attributes: ['dn'],
+            includeTrash: true,
           },
           base
         )) as SearchResult;

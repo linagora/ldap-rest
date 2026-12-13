@@ -370,8 +370,9 @@ export default class LdapRaw extends DmPlugin {
     req?: Request
   ): Promise<SearchResult> {
     try {
+      // The raw view of the directory: the trash shows, as any branch
       return (await this.server.ldap.search(
-        { paged: false, ...options },
+        { paged: false, ...options, includeTrash: true },
         base,
         req
       )) as SearchResult;

@@ -457,6 +457,11 @@ The `this.server.ldap` object provides access to all LDAP operations:
 
 #### Search
 
+A search whose base lies above `--trash-base` leaves the trash out: a trashed
+entry is no one ([trash](../usage/plugins/ldap/trash.md#a-trashed-entry-is-no-one)).
+Code that keeps entries consistent (removes or rewrites links, guards a value
+or a resource a restore would bring back) passes `includeTrash: true`.
+
 ```typescript
 // Basic search
 const results = await this.server.ldap.search(

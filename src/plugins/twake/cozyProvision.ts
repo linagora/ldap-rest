@@ -129,8 +129,16 @@ export default class CozyProvision extends DmPlugin {
     const rdnAttr = getRdn(dn).split('=')[0] || 'uid';
     const filter = `(${rdnAttr}=${escapeLdapFilter(id)})`;
     try {
+      // A trashed copy counts as a holder too: its instance is kept for a
+      // restore
       const res = (await this.server.ldap.system.search(
-        { paged: false, scope: 'sub', filter, attributes: ['dn'] },
+        {
+          paged: false,
+          scope: 'sub',
+          filter,
+          attributes: ['dn'],
+          includeTrash: true,
+        },
         this.config.ldap_base
       )) as SearchResult;
       const self = normalizeDn(dn);

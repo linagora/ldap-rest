@@ -1357,13 +1357,16 @@ export default class LdapGroups extends DmPlugin {
   }
 
   async deleteMemberFromAll(memberDn: string): Promise<void> {
-    // As the server: a deleted entry leaves every group, whoever deleted it
+    // As the server: a deleted entry leaves every group, whoever deleted it,
+    // trashed groups included: restored, one would hand the membership to the
+    // next entry created with this DN
     const res = (await this.ldap.system
       .search(
         {
           filter: `member=${escapeLdapFilter(memberDn)}`,
           paged: false,
           attributes: [this.cn],
+          includeTrash: true,
         },
         this.base as string
       )
