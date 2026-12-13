@@ -1041,12 +1041,39 @@ export default class LdapRuleGroups extends DmPlugin {
   }
 
   /**
+   * The rule a group holds now, past the cache.
+   *
+   * @param dn group to read
+   * @returns its rule as stored, or undefined when it has none or is gone
+   */
+  private async freshRule(dn: string): Promise<string | undefined> {
+    this.server.ldap.invalidateCache(dn);
+    try {
+      // As the server: the rule is rewritten as the server
+      const res = (await this.server.ldap.system.search(
+        { paged: false, scope: 'base', attributes: [this.attribute] },
+        dn
+      )) as SearchResult;
+      const entry = res.searchEntries[0];
+      return entry ? valuesOf(entry, this.attribute)[0] : undefined;
+    } catch (err) {
+      if (extractLdapCode(err) === 32) return undefined;
+      throw err;
+    }
+  }
+
+  /**
    * An entry renamed or moved: the rules naming it, or an entry below it,
    * follow it, and their groups are recomputed. A move into or out of the
    * trash is a delete or a restore, not a new name. The rule of a trashed
    * group follows too, so that a restore brings it back naming the entry as
    * it is named now; its members are left as they are until the restore,
    * which recomputes them.
+   *
+   * Each rule is read again just before it is rewritten: the recomputes in
+   * between take seconds, and another move may have rewritten it meanwhile
+   * (a child organization moved at the same time). Rebasing the copy listed
+   * first would overwrite that move's work.
    */
   private async followRename(oldDn: string, newDn: string): Promise<void> {
     const trash = this.config.trash_base;
@@ -1057,12 +1084,16 @@ export default class LdapRuleGroups extends DmPlugin {
     }
     const context = this.context();
     if (!context) return;
-    for (const group of await this.ruleGroups(false, true)) {
-      const rule = this.storedRule(group, context);
-      if (!rule) continue;
-      const rebased = rebaseRule(rule, oldDn, newDn);
-      if (!rebased) continue;
+    for (const listed of await this.ruleGroups(false, true)) {
+      const stale = this.storedRule(listed, context);
+      if (!stale || !rebaseRule(stale, oldDn, newDn)) continue;
       try {
+        const raw = await this.freshRule(listed.dn);
+        if (!raw) continue;
+        const group: RuleGroup = { ...listed, raw };
+        const rule = this.storedRule(group, context);
+        const rebased = rule && rebaseRule(rule, oldDn, newDn);
+        if (!rebased) continue;
         await this.server.ldap.system.modify(group.dn, {
           replace: { [this.attribute]: serializeRule(rebased) },
         });
@@ -1071,7 +1102,7 @@ export default class LdapRuleGroups extends DmPlugin {
         await this.recompute(group, rebased);
       } catch (err) {
         this.logger.warn(
-          `${this.name}: the rule of ${group.dn} could not follow ${oldDn} to ${newDn}: ${String(err)}`
+          `${this.name}: the rule of ${listed.dn} could not follow ${oldDn} to ${newDn}: ${String(err)}`
         );
       }
     }

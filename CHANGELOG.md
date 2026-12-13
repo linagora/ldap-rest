@@ -4,6 +4,9 @@
 
 ### Fixed
 
+- `ruleGroups`: two organization moves at once no longer overwrite each
+  other's rule rewrite (#951,
+  [details](docs/usage/plugins/ldap/rule-groups.md#members-kept-by-the-server)).
 - Transit: a hand-over follows its organization when it moves
   ([details](docs/usage/plugins/auth/authz-linid1.md#handing-an-entry-over-to-an-organization)).
 
