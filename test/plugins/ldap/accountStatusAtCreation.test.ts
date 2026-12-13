@@ -239,6 +239,13 @@ describe('Account status at creation', function () {
         expect(res.body.error).to.match(
           /"twakeAccountStatus" takes at creation one of the states/
         );
+        // The value only when it is one: a list is not echoed back
+        expect(res.body).to.deep.equal({
+          error: res.body.error,
+          code: 'invalidState',
+          attribute: 'twakeAccountStatus',
+          ...(typeof value === 'string' ? { value } : {}),
+        });
         expect(await statusOf(uid).catch(() => undefined)).to.equal(undefined);
       }
     });

@@ -9652,7 +9652,7 @@
                 },
                 "code": {
                   "type": "string",
-                  "description": "`unique` or `mailDomain`, with `attribute`, `value` and\n`domains`, as in the `Error` answer of a single write;\n`forbidden` when the caller may not write the row.\n"
+                  "description": "`unique`, `mailDomain`, `readOnly`, `generated` or\n`invalidState`, with `attribute`, `value` and `domains`, as\nin the `Error` answer of a single write; `forbidden` when the\ncaller may not write the row.\n"
                 },
                 "attribute": {
                   "type": "string"
@@ -9791,15 +9791,15 @@
           },
           "code": {
             "type": "string",
-            "description": "For a client to explain the refusal in its own words, when there\nis one: `unique` (a value already used), `mailDomain` (an address\noutside the authorised mail domains), `forbidden` (the caller may\nnot act on this branch), `ruleGroupMembers` (the members of a rule\ngroup are the server's to compute), `invalidRule` (a membership\nrule refused), `ruleMatchesNone` (a rule selecting no account for\na group that cannot be empty). Absent for any other refusal, which\nonly `error` describes. The Twake groups API answers its own codes\n(`INVALID_INPUT`, `REFUSED`…).\n"
+            "description": "For a client to explain the refusal in its own words, when there\nis one: `unique` (a value already used), `mailDomain` (an address\noutside the authorised mail domains), `forbidden` (the caller may\nnot act on this branch), `ruleGroupMembers` (the members of a rule\ngroup are the server's to compute), `invalidRule` (a membership\nrule refused), `ruleMatchesNone` (a rule selecting no account for\na group that cannot be empty), `readOnly` (an attribute the schema\ndeclares read-only), `generated` (an attribute the server\ncomputes), `invalidState` (an account created in a state the\nschema does not declare). Absent for any other refusal, which\nonly `error` describes. The Twake groups API answers its own codes\n(`INVALID_INPUT`, `REFUSED`…).\n"
           },
           "attribute": {
             "type": "string",
-            "description": "The attribute refused, for `unique`, `mailDomain`,\n`ruleGroupMembers` and `invalidRule`.\n"
+            "description": "The attribute refused, for `unique`, `mailDomain`,\n`ruleGroupMembers`, `invalidRule`, `readOnly`, `generated` and\n`invalidState`, as the schema names it.\n"
           },
           "value": {
             "type": "string",
-            "description": "The value refused, for `unique`, `mailDomain` and `invalidRule`.\n"
+            "description": "The value refused, for `unique`, `mailDomain` and `invalidRule`,\nand for `invalidState` when it is a single value.\n"
           },
           "domains": {
             "type": "array",

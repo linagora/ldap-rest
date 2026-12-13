@@ -226,9 +226,10 @@ interface BulkImportResult {
  *           code:
  *             type: string
  *             description: |
- *               `unique` or `mailDomain`, with `attribute`, `value` and
- *               `domains`, as in the `Error` answer of a single write;
- *               `forbidden` when the caller may not write the row.
+ *               `unique`, `mailDomain`, `readOnly`, `generated` or
+ *               `invalidState`, with `attribute`, `value` and `domains`, as
+ *               in the `Error` answer of a single write; `forbidden` when the
+ *               caller may not write the row.
  *           attribute: { type: string }
  *           value: { type: string }
  *           domains:

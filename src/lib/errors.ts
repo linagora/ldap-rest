@@ -28,8 +28,11 @@ export interface Refusal {
    * `unique` (a value already used), `mailDomain` (an address outside the
    * authorised domains), `forbidden` (an authorization plugin refused),
    * `ruleGroupMembers` (the members of a rule group are the server's to
-   * compute), `invalidRule` (a membership rule refused) or `ruleMatchesNone`
-   * (a rule selecting no account, for a group that cannot be empty)
+   * compute), `invalidRule` (a membership rule refused), `ruleMatchesNone`
+   * (a rule selecting no account, for a group that cannot be empty),
+   * `readOnly` (an attribute the schema declares read-only), `generated` (an
+   * attribute the server computes) or `invalidState` (an account created in
+   * a state the schema does not declare)
    */
   code:
     | 'unique'
@@ -37,7 +40,10 @@ export interface Refusal {
     | 'forbidden'
     | 'ruleGroupMembers'
     | 'invalidRule'
-    | 'ruleMatchesNone';
+    | 'ruleMatchesNone'
+    | 'readOnly'
+    | 'generated'
+    | 'invalidState';
   /** The attribute refused */
   attribute?: string;
   /** The value refused */

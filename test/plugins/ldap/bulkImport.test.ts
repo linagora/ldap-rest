@@ -376,6 +376,11 @@ describe('LDAP Bulk Import Plugin', function () {
       expect(refused.body.errors[0].error).to.match(
         /"twakeAccountStatus" takes at creation one of the states/
       );
+      expect(refused.body.errors[0]).to.include({
+        code: 'invalidState',
+        attribute: 'twakeAccountStatus',
+        value: `cn=other,${base}`,
+      });
 
       const res = await request
         .post('/api/v1/ldap/bulk-import/shipped')

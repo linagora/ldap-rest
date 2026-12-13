@@ -11,6 +11,9 @@
 
 ### Added
 
+- Refusals of read-only and computed attributes, and of an undeclared state
+  at creation, carry a `code` (`readOnly`, `generated`, `invalidState`)
+  ([details](docs/client-development/api/rest-api.md#error-response-format), #938).
 - Rule groups: refusals carry a `code` (`invalidRule`, `ruleMatchesNone`,
   `ruleGroupMembers`)
   ([details](docs/usage/plugins/ldap/rule-groups.md#the-rule), #934).
