@@ -62,6 +62,10 @@ export default class MyPlugin extends DmPlugin {
   and a restore does not count them as holding a value. Such a plugin follows
   its entries into and out of the trash on `onLdapMove`, with `movedToTrash`
   and `movedOutOfTrash`
+- **organizationPointers** (optional): Attributes the plugin keeps an
+  organization DN in, outside any schema. With `core/ldap/enterpriseRules`,
+  moving or renaming the organization rewrites them as the server's
+  bookkeeping, like the pointers a schema declares
 - **init()** (optional): Awaited before `api()` and the hooks are registered,
   for what the plugin needs before it serves and a constructor cannot wait
   for: a file to read, a connection to open. It is called once and not

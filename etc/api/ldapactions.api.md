@@ -860,6 +860,7 @@ abstract class DmPlugin {
     opNumber(): number;
     static optionDefinitions: OptionSet;
     options<T extends OptionSet>(definitions: T): OptionsOf<T>;
+    organizationPointers?: string[];
     provides?: ServiceProvider<unknown>[];
     // (undocumented)
     registeredHooks: Hooks;

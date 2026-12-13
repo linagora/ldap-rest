@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Fixed
+
+- Transit: a hand-over follows its organization when it moves
+  ([details](docs/usage/plugins/auth/authz-linid1.md#handing-an-entry-over-to-an-organization)).
+
 ### Security
 
 - `authzLinid1`: an organization DN that names nothing, in a link or a

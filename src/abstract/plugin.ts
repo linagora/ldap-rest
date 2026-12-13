@@ -141,6 +141,16 @@ export default abstract class DmPlugin {
   derivedBranches?: string[];
 
   /**
+   * Attributes this plugin keeps an organization DN in, outside any schema:
+   * an authorization plugin's transit addressee and origin. With
+   * `core/ldap/enterpriseRules`, moving or renaming the organization
+   * rewrites them, as it rewrites the pointers a schema declares. A
+   * deletion leaves them: an organization DN that names nothing grants
+   * nothing.
+   */
+  organizationPointers?: string[];
+
+  /**
    * Awaited by `registerPlugin` once the plugin's dependencies are
    * registered, before its `api()` and hooks: what the plugin needs before
    * it serves and a constructor cannot wait for, a file to read or a

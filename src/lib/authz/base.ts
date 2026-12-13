@@ -147,6 +147,11 @@ export default abstract class AuthzBase extends DmPlugin {
       );
     }
     this.assertTransitAddress();
+    // The organizations a hand-over names follow them when they move
+    this.organizationPointers = [
+      this.transitAddress()?.target,
+      this.transitOriginAttribute(),
+    ].filter((attribute): attribute is string => !!attribute);
     // Said rather than refused: several authorization plugins share one
     // configuration, and only some of them judge by attachment.
     if (this.config.authz_transit_branch && !this.filtersAttachedEntries())
@@ -911,6 +916,9 @@ export default abstract class AuthzBase extends DmPlugin {
   ): void {
     const address = this.transitAddress();
     if (!address || AuthzBase.announced.has(changes)) return;
+    // The server's own bookkeeping hands nothing over: an organization
+    // moved, and the hand-overs addressed to it follow it
+    if (context?.bookkeeping) return;
     const target = organizationLink([
       ...AuthzBase.valuesOf(changes.replace, address.target),
       ...AuthzBase.valuesOf(changes.add, address.target),
