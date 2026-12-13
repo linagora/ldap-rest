@@ -342,9 +342,7 @@ DN: a group's delegation (`twakeGroupAdminOrgLink`,
 `--authz-group-admin-attribute`), every pointer a loaded schema declares whose
 `branch` admits the entry, and the member and owner lists, whatever their
 `referentialIntegrity`. Without `enterpriseRules`, they keep naming the former
-DN. The addressee and origin of the entries in transit
-(`--authz-transit-target-attribute`, `--authz-transit-origin-attribute`)
-follow it too, with `departmentSync` alone.
+DN.
 
 - The writes are made with the server's rights, whoever moved the
   organization, and attributed to them. The response waits for them; an

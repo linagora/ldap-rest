@@ -192,10 +192,6 @@ above.
   writes that organization, or a branch above it. One with no addressee is
   claimed as above. An addressee that no longer exists is judged on the top
   organization (see [an organization that names nothing](#an-organization-that-names-nothing)).
-- **Following.** With `core/ldap/departmentSync`, moving or renaming the
-  addressee, or an organization above it, takes the addressee along, and the
-  origin (`--authz-transit-origin-attribute`) too. No new hand-over is
-  announced for it.
 - **Clearing.** Any move out of transit removes both attributes, and so does
   a hand-over for those it does not give. Neither is written on an entry the
   write does not leave in transit.
@@ -542,8 +538,9 @@ judged on the top organization (`--ldap-top-organization`), so only an
 administrator of the whole tree may act on it, or read it in a listing.
 
 A move or a delete of an organization can leave such a DN behind: a rewrite
-that failed (a `207`), or an organization deleted while an entry in transit
-was addressed to it. Judged as written, the former DN of a moved
+that failed (a `207`), an organization deleted while an entry in transit was
+addressed to it, or one moved: the addressee does not follow it yet, so only
+an administrator of the whole tree claims those hand-overs. Judged as written, the former DN of a moved
 organization sits under its former parent, whose administrators would gain
 what it governs. A directory that cannot be read answers `503`.
 

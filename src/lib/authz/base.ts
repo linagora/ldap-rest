@@ -332,20 +332,32 @@ export default abstract class AuthzBase extends DmPlugin {
    * would gain what it governs, and its new administrators would lose it.
    * Whatever left it there, a DN naming nothing grants nothing.
    *
-   * @param dn the organization read in the entry
+   * The DN comes back as the directory names it, as {@link storedDn} gives
+   * it: one read for both.
+   *
+   * @param dn the organization read in the entry, or written by the request
+   * @param written whether the request writes it: a malformed DN is then
+   *   the client's error, a `400`, rather than an organization naming nothing
    * @returns the branch to judge on
    * @throws ServiceUnavailableError when the directory cannot tell
+   * @throws BadRequestError for a malformed DN the request writes
    */
-  protected async standingOrganization(dn: string): Promise<string> {
+  protected async standingOrganization(
+    dn: string,
+    written = false
+  ): Promise<string> {
     try {
       // As the server: the judgement's own read: as the caller, it would be judged by itself
       const res = (await this.server.ldap.system.search(
         { paged: false, scope: 'base', attributes: ['1.1'] },
         dn
       )) as SearchResult;
-      if ((res.searchEntries?.length ?? 0) > 0) return dn;
+      const found = res.searchEntries?.[0]?.dn;
+      if (found) return String(found);
     } catch (err) {
       const code = (err as { code?: unknown })?.code;
+      if (code === 34 && written)
+        throw new BadRequestError(`Invalid DN: ${dn}`);
       if (code !== 32 && code !== 34) {
         this.logger.error(
           `${this.name}: ${dn} could not be read to be authorized: ${String(err)}`
@@ -899,9 +911,6 @@ export default abstract class AuthzBase extends DmPlugin {
   ): void {
     const address = this.transitAddress();
     if (!address || AuthzBase.announced.has(changes)) return;
-    // The server's own bookkeeping hands nothing over: an organization
-    // moved, and its hand-overs follow it to its new DN
-    if (context?.bookkeeping) return;
     const target = organizationLink([
       ...AuthzBase.valuesOf(changes.replace, address.target),
       ...AuthzBase.valuesOf(changes.add, address.target),
@@ -1576,9 +1585,7 @@ export default abstract class AuthzBase extends DmPlugin {
         sourceBranch = await this.standingOrganization(storedLink);
       if (addressee) addressee = await this.standingOrganization(addressee);
 
-      const destBranch = await this.standingOrganization(
-        await this.storedDn(newLinks[0])
-      );
+      const destBranch = await this.standingOrganization(newLinks[0], true);
 
       const byAttachment = this.filtersAttachedEntries();
       const fromTransit = byAttachment && read && this.inTransit(storedLink);
@@ -1801,9 +1808,7 @@ export default abstract class AuthzBase extends DmPlugin {
         .some(name => organizationClasses.includes(name));
       const branches = new Set<string>();
       if (links.length > 0) {
-        branches.add(
-          await this.standingOrganization(await this.storedDn(links[0]))
-        );
+        branches.add(await this.standingOrganization(links[0], true));
         if (isOrganization || !this.isFlatBase(location))
           branches.add(location);
       } else {

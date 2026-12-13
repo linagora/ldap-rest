@@ -20,7 +20,6 @@ export interface ChangeContext {
    * asked for: the trash stamping or unstamping its metadata on an entry it
    * moves. The audit skips it, so a move in or out of the trash is recorded
    * once (as the move it is) and not again as a spurious description change.
-   * Nor is a hand-over announced for it (`onTransitHandOver`).
    */
   bookkeeping?: boolean;
 }
