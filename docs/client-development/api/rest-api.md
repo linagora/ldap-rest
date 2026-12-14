@@ -210,6 +210,7 @@ curl -H "Accept: application/json" \
       "base": "ou=groups,dc=example,dc=com",
       "mainAttribute": "cn",
       "objectClass": ["top", "groupOfNames"],
+      "dummyUser": "cn=fakeuser",
       "endpoints": {
         "list": "/api/v1/ldap/groups",
         "get": "/api/v1/ldap/groups/:id",
@@ -250,6 +251,10 @@ curl -H "Accept: application/json" \
   out, and a client must then work without it
 - `features.ldapFlatGeneric.flatResources`: Array of flat LDAP resources (users, positions, etc.)
 - `features.ldapGroups`: Group management configuration (if enabled)
+- `features.ldapGroups.dummyUser`: the placeholder member of empty groups
+  (`--group-dummy-user`), absent when none is configured. The groups routes
+  hide it from `member`, but the audit records it: a client hides it there,
+  comparing DNs, not strings
 - `features.ldapOrganizations`: Organization tree configuration (if enabled)
 - `features.externalUsersInGroups`: where to send an external group member
   (if enabled), [details](../../usage/plugins/ldap/external-users.md#config-api)

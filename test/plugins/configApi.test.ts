@@ -152,6 +152,30 @@ describe('ConfigApi Plugin', () => {
     expect(response.body.features.ldapGroups.endpoints).to.have.property(
       'addMember'
     );
+    // The placeholder the routes hide, for a client to hide it in the audit
+    expect(response.body.features.ldapGroups.dummyUser).to.equal(
+      dm.config.group_dummy_user
+    );
+  });
+
+  it('leaves dummyUser out of ldapGroups when no placeholder is configured', async function () {
+    if (!process.env.DM_LDAP_GROUP_BASE) {
+      this.skip();
+    }
+
+    dm.config.group_dummy_user = '';
+    const groups = new LdapGroups(dm);
+    await dm.registerPlugin('ldapGroups', groups);
+
+    const configApi = new ConfigApi(dm);
+    await dm.registerPlugin('configApi', configApi);
+
+    const response = await supertest(dm.app)
+      .get('/api/v1/config')
+      .set('Accept', 'application/json');
+
+    expect(response.status).to.equal(200);
+    expect(response.body.features.ldapGroups).to.not.have.property('dummyUser');
   });
 
   it('should include organizations configuration when ldapOrganization is loaded', async function () {

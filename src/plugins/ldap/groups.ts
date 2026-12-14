@@ -1930,6 +1930,10 @@ export default class LdapGroups extends DmPlugin {
       objectClass: this.groupSettings.group_class,
       schema: this.schema,
       schemaUrl,
+      // The placeholder the routes hide from `member`, for a client to hide
+      // it where they cannot, the audit's deltas first: compared as a DN
+      // (isDummyMemberDn). A placeholder, not a secret; absent when none.
+      dummyUser: this.groupSettings.group_dummy_user || undefined,
       endpoints: {
         list: `${apiPrefix}/v1/ldap/groups`,
         get: `${apiPrefix}/v1/ldap/groups/:id`,
