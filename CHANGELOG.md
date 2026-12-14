@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `GET /api/v1/config`: `features.ldapGroups.dummyUser`, the placeholder
+  member, for clients to hide it in the audit (#961,
+  [details](docs/client-development/api/rest-api.md)).
+
 ## v2.14.0 (2026-12-13)
 
 ### Added
