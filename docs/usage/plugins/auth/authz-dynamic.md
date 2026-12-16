@@ -163,9 +163,9 @@ list and revoke tokens, so a token is managed without writing LDAP by hand:
   replaced, and the call is refused with `404` when one of those branches does
   not exist. A tenant is one RDN value: letters, digits, `.`, `_`, `-`.
 - **Callers**: only the identities in `--authz-dynamic-token-admin`, as
-  another authenticator publishes them (an `--auth-hmac` service name,
-  typically). A request carrying one of this plugin's tokens is refused, so a
-  tenant cannot issue itself another token.
+  another authenticator publishes them: for `--auth-hmac "id:secret:name"`,
+  the `name`, not the `id`. A request carrying one of this plugin's tokens is
+  refused, so a tenant cannot issue itself another token.
 - **Storage**: a random 256-bit secret, stored as `{SSHA512}` in an
   `organizationalRole` + `simpleSecurityObject` entry, `cn` being the id. The
   API needs the default `--authz-dynamic-token-attribute` and
