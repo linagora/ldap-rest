@@ -41,6 +41,7 @@ async function load(
     tenantAttr: 'cn',
     tokens: [],
     loadGeneration: 0,
+    landedGeneration: 0,
     server: {
       ldap: {
         system: {

@@ -598,17 +598,12 @@ export class DM {
    * the winning prefix are all returned, in registration order.
    *
    * @param path request path
-   * @param among the authenticators to choose from, the registered ones by
-   *              default
    * @returns the plugins that run on it, none when nothing guards it
    */
-  authenticatorsFor(
-    path: string,
-    among: AuthBase[] = this.authenticators
-  ): AuthBase[] {
+  authenticatorsFor(path: string): AuthBase[] {
     let winning = -1;
     let selected: AuthBase[] = [];
-    for (const plugin of among) {
+    for (const plugin of this.authenticators) {
       for (const prefix of plugin.pathPrefixes) {
         if (!prefixCoversPath(prefix, path)) continue;
         if (prefix.length > winning) {
@@ -618,7 +613,8 @@ export class DM {
           selected.push(plugin);
       }
     }
-    if (winning < 0) selected = among.filter(p => p.pathPrefixes.length === 0);
+    if (winning < 0)
+      selected = this.authenticators.filter(p => p.pathPrefixes.length === 0);
     return selected;
   }
 

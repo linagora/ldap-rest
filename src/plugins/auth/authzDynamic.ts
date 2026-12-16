@@ -69,7 +69,8 @@ export const TokenCreateBody = Type.Object({
 });
 
 export const TokenListQuery = Type.Object({
-  tenant: Type.Optional(Type.String({ pattern: TENANT })),
+  // Only compared: a hand-made token's tenant need not match TENANT
+  tenant: Type.Optional(Type.String({ minLength: 1, maxLength: 256 })),
 });
 
 // Any cn: a token made by hand is listed, so it has to be revocable too. It
@@ -152,6 +153,7 @@ export default class AuthzDynamic extends AuthBase {
   private readonly tenantBranches: string[];
   private loading?: Promise<void>;
   private loadGeneration = 0;
+  private landedGeneration = 0;
 
   constructor(server: DM) {
     super(server);
@@ -272,6 +274,7 @@ export default class AuthzDynamic extends AuthBase {
 
   /** See docs/usage/plugins/auth/authz-dynamic.md. */
   private tokenApi(app: Express): void {
+    // Literal paths: the OpenAPI generator reads them from here
     const prefix = this.config.api_prefix || '/api';
 
     /**
@@ -544,7 +547,9 @@ export default class AuthzDynamic extends AuthBase {
   /** {@link reload}, throwing when the directory cannot be read. */
   private async loadTokens(): Promise<void> {
     // A load started before a revocation must not land after the one the
-    // revocation started, or it would put the revoked token back
+    // revocation started, or it would put the revoked token back. Only a
+    // newer load that landed supersedes it: one that failed must not throw
+    // the revocation's away
     const generation = ++this.loadGeneration;
     const attrs = Array.from(
       new Set(['dn', 'cn', this.tokenAttr, this.configAttr, this.tenantAttr])
@@ -599,7 +604,8 @@ export default class AuthzDynamic extends AuthBase {
       });
     }
 
-    if (generation !== this.loadGeneration) return;
+    if (generation < this.landedGeneration) return;
+    this.landedGeneration = generation;
     this.tokens = next;
     this.lastLoad = Date.now();
     this.lastFailure = 0;
@@ -724,27 +730,39 @@ export default class AuthzDynamic extends AuthBase {
   }
 
   /**
-   * Refuse a token API no caller can reach.
+   * Refuse a token API no caller can reach, or that another instance serves.
    *
    * The token admins are identities another authenticator publishes. Where
    * this plugin authenticates the token API as well, it refuses a request
    * carrying none of its tokens unless the bypass lets that identity
    * through, and the API refuses one carrying a token of its own: an admin
    * outside the bypass, or this plugin alone on that path, is never served.
-   * Where nothing authenticates it, nobody is an admin.
+   * Where nothing authenticates it, nobody is an admin. And of two instances
+   * serving the API, the first registered answers every call: the second's
+   * admins and branches are never read.
+   *
+   * Judged on the server `--plugin` loads, once every plugin is there. A
+   * plugin registered on a running server is asked on arrival, before the
+   * ones registered after it: a server assembled that way answers for its
+   * own composition, as it does for its routes.
    *
    * @throws Error when a token admin can never call the token API
    */
   assertComposition(): void {
-    if (this.tokenAdmins.length === 0) return;
-    const path = `${this.config.api_prefix || '/api'}/v1/authz-dynamic/tokens`;
-    // A plugin registered on a running server is asked before it registers
-    // as an authenticator
-    const registered = this.server.authenticators;
-    const guards = this.server.authenticatorsFor(
-      path,
-      registered.includes(this) ? registered : [...registered, this]
+    if (this.tokenAdmins.length === 0 || this.server.composed) return;
+    const path = this.tokenApiPath;
+    const rival = Object.values(this.server.loadedPlugins).find(
+      plugin =>
+        plugin !== this &&
+        plugin instanceof AuthzDynamic &&
+        plugin.tokenAdmins.length > 0 &&
+        plugin.tokenApiPath === path
     );
+    if (rival)
+      throw new Error(
+        `authzDynamic: ${this.name} and ${rival.name} both serve ${path}, and only the first registered answers: give --authz-dynamic-token-admin to one of them`
+      );
+    const guards = this.server.authenticatorsFor(path);
     if (guards.length === 0)
       throw new Error(
         `authzDynamic: no authentication plugin guards ${path}, so no caller there is ever a token admin`
@@ -763,6 +781,11 @@ export default class AuthzDynamic extends AuthBase {
       throw new Error(
         `authzDynamic: this plugin authenticates ${path} and refuses the token admin(s) ${refused.join(', ')}, absent from --authz-dynamic-bypass: ${scope}, or add them to the bypass`
       );
+  }
+
+  /** Where the token API is served: the path {@link tokenApi} mounts. */
+  private get tokenApiPath(): string {
+    return `${this.config.api_prefix || '/api'}/v1/authz-dynamic/tokens`;
   }
 
   afterLoad(): void {

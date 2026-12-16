@@ -171,9 +171,10 @@ list and revoke tokens, so a token is managed without writing LDAP by hand:
   API needs the default `--authz-dynamic-token-attribute` and
   `--authz-dynamic-config-attribute`, the only ones these classes hold.
 - **Listing** shows every token entry with a `cn`, hand-made ones included,
-  each under the tenant its requests act as. `:id` is that `cn`, whatever its
-  characters, URL-encoded. An entry without a `cn` is used but neither listed
-  nor revocable here.
+  each under the tenant its requests act as; `?tenant=` matches it exactly.
+  `:id` is that `cn`, whatever its characters, URL-encoded: two entries
+  sharing a `cn` are listed twice and revoked together. An entry without a
+  `cn` is used but neither listed nor revocable here.
 - **Issuance** reloads the cache. If that reload fails, the token is returned
   all the same, and this instance accepts it from its next reload.
 - **Revocation** takes effect at once on the instance that serves the
@@ -185,7 +186,10 @@ Keep the tenants' own paths and this API apart: scope this plugin with
 token API to the administrators' authenticator. Loaded unscoped instead, the
 token admins must also be in `--authz-dynamic-bypass`. The server refuses to
 start when a token admin cannot reach the API: absent from that bypass, with
-this plugin alone on its path, or with no authenticator there.
+this plugin alone on its path, or with no authenticator there. It refuses two
+instances with `--authz-dynamic-token-admin` too: the first registered would
+answer every call. These checks need every plugin loaded: a server assembled
+with `registerPlugin` answers for its own composition.
 
 ```bash
 --plugin 'core/auth/authzDynamic:tenants:{"auth_path_prefix":"/scim/v2/clients"}' \
