@@ -4,8 +4,9 @@
 
 ### Security
 
-- `core/twake/tombstone`: a SCIM path in another case (`/SCIM/v2/Users`) is
-  served like `/scim/v2/Users`, deleted accounts hidden.
+- `core/twake/tombstone`: a SCIM path in another case (`/SCIM/v2/Users`), or
+  asked by an absolute URL, is served like `/scim/v2/Users`, deleted accounts
+  hidden.
 
 ## v2.15.0 (2026-12-16)
 

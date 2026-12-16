@@ -464,8 +464,12 @@ export default class TwakeTombstone extends DmPlugin {
   }
 
   private isScim(req?: Request): boolean {
-    const url = req?.originalUrl ?? req?.url;
-    return typeof url === 'string' && prefixCoversPath(this.scimPrefix, url);
+    // The parsed path, as the router matched it: the raw URL of a request
+    // line in absolute form starts with a scheme, not with the prefix
+    return (
+      typeof req?.path === 'string' &&
+      prefixCoversPath(this.scimPrefix, `${req.baseUrl ?? ''}${req.path}`)
+    );
   }
 
   private checkReason(reason: string): string {
