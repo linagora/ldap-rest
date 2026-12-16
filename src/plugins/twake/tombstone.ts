@@ -26,6 +26,7 @@ import {
   ForbiddenError,
   NotFoundError,
 } from '../../lib/errors.js';
+import { prefixCoversPath } from '../../lib/auth/base.js';
 import { changeContext } from '../../lib/changeContext.js';
 import type { AttributesList, SearchResult } from '../../lib/ldapActions.js';
 import { extractLdapCode } from '../../lib/ldapCodes.js';
@@ -464,7 +465,7 @@ export default class TwakeTombstone extends DmPlugin {
 
   private isScim(req?: Request): boolean {
     const url = req?.originalUrl ?? req?.url;
-    return typeof url === 'string' && url.startsWith(this.scimPrefix);
+    return typeof url === 'string' && prefixCoversPath(this.scimPrefix, url);
   }
 
   private checkReason(reason: string): string {

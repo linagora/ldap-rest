@@ -656,6 +656,10 @@ describe('Twake tombstone plugin', function () {
       await supertest(dm.app).get('/scim/v2/Users/ts-alice').expect(404);
     });
 
+    it('answers 404 for a tombstone whatever the case of the path', async () => {
+      await supertest(dm.app).get('/SCIM/v2/Users/ts-alice').expect(404);
+    });
+
     it('leaves a tombstone out of lists', async () => {
       const res = await supertest(dm.app)
         .get('/scim/v2/Users')
