@@ -167,6 +167,22 @@
     "env": "DM_AUTHZ_DYNAMIC_TENANT_ATTRIBUTE"
   },
   {
+    "cli": "--authz-dynamic-tenant-branch",
+    "type": "array",
+    "default": [],
+    "plural": "--authz-dynamic-tenant-branches",
+    "env": "DM_AUTHZ_DYNAMIC_TENANT_BRANCHES",
+    "kind": "dns"
+  },
+  {
+    "cli": "--authz-dynamic-token-admin",
+    "type": "array",
+    "default": [],
+    "plural": "--authz-dynamic-token-admins",
+    "env": "DM_AUTHZ_DYNAMIC_TOKEN_ADMINS",
+    "kind": "phrases"
+  },
+  {
     "cli": "--authz-dynamic-token-attribute",
     "type": "string",
     "default": "userPassword",

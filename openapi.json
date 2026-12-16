@@ -91,6 +91,167 @@
         ]
       }
     },
+    "/api/v1/authz-dynamic/tokens": {
+      "post": {
+        "summary": "Issue a token for a tenant",
+        "description": "Generates a bearer token scoped to the tenant's branches\n(`--authz-dynamic-tenant-branch`, `{tenant}` replaced), with read,\nwrite and delete on each. Only the hash is stored: **the token is\nreturned once**, in this response.\n\nReserved to the identities named by `--authz-dynamic-token-admin`;\na request authenticated with one of this plugin's tokens is refused.\n",
+        "responses": {
+          "200": {
+            "description": "Token issued.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "id": "acme-3f9c2a1b7d4e",
+                  "tenant": "acme",
+                  "name": "SCIM provisioning",
+                  "token": "q8Vb0n2c..."
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "The caller may not manage tokens."
+          },
+          "404": {
+            "description": "One of the tenant's branches does not exist."
+          },
+          "500": {
+            "description": "Internal server error"
+          }
+        },
+        "tags": [
+          "Authorization (Dynamic)"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "tenant"
+                ],
+                "properties": {
+                  "tenant": {
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$",
+                    "type": "string"
+                  },
+                  "name": {
+                    "maxLength": 200,
+                    "type": "string"
+                  }
+                }
+              },
+              "example": {
+                "tenant": "acme",
+                "name": "SCIM provisioning"
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "summary": "List issued tokens",
+        "description": "Lists the tokens under `--authz-dynamic-base`, optionally for one\ntenant. Hashes are never returned.\n",
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "minLength": 1,
+              "maxLength": 256,
+              "type": "string"
+            },
+            "description": "tenant parameter"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The tokens.",
+            "content": {
+              "application/json": {
+                "example": [
+                  {
+                    "id": "acme-3f9c2a1b7d4e",
+                    "tenant": "acme",
+                    "name": "SCIM provisioning",
+                    "createdAt": "2026-12-16T10:12:00.000Z"
+                  }
+                ]
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal server error"
+          }
+        },
+        "tags": [
+          "Authorization (Dynamic)"
+        ]
+      }
+    },
+    "/api/v1/authz-dynamic/tokens/{id}": {
+      "delete": {
+        "summary": "Revoke a token",
+        "description": "Deletes the token entry and reloads the cache, so this instance\nrefuses the token from the next request on; other replicas refuse it\nat their next reload. Idempotent: an unknown id answers `200`.\n",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "maxLength": 256,
+              "type": "string"
+            },
+            "description": "id parameter"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Token revoked, or already absent.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "id": "acme-3f9c2a1b7d4e"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "500": {
+            "description": "Internal server error"
+          }
+        },
+        "tags": [
+          "Authorization (Dynamic)"
+        ]
+      }
+    },
     "/api/v1/authz/scope": {
       "get": {
         "summary": "Administration scope of the current user",

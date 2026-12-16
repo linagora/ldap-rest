@@ -25,6 +25,9 @@
  * `ou=users,ou=acme`).
  */
 
+import { randomBytes } from 'crypto';
+
+import { Type } from '@sinclair/typebox';
 import type { Express, Response } from 'express';
 import type { SearchOptions } from 'ldapts';
 
@@ -32,7 +35,12 @@ import { defineRoute, type Role } from '../../abstract/plugin.js';
 import type { DM } from '../../bin/index.js';
 import AuthBase, { type DmRequest } from '../../lib/auth/base.js';
 import { runTogether } from '../../lib/authz/composition.js';
-import { AuthzRefusedError } from '../../lib/errors.js';
+import {
+  AuthzRefusedError,
+  ForbiddenError,
+  NotFoundError,
+  UnauthorizedError,
+} from '../../lib/errors.js';
 import type {
   AttributesList,
   AttributeValue,
@@ -41,10 +49,42 @@ import type {
 } from '../../lib/ldapActions.js';
 import type { Hooks } from '../../hooks.js';
 import { ok, unauthorized } from '../../lib/expressFormatedResponses.js';
-import { getParentDn, isDnInBranch } from '../../lib/utils.js';
+import {
+  escapeDnValue,
+  escapeLdapFilter,
+  getParentDn,
+  isDnInBranch,
+  parseDirectoryDate,
+} from '../../lib/utils.js';
 
 import { dynamicOptions } from './auth.options.js';
-import { verifyLdapPassword } from './authzDynamicHash.js';
+import { sshaHash, verifyLdapPassword } from './authzDynamicHash.js';
+
+// Spliced into the tenant branch templates and into a token's cn
+const TENANT = '^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$';
+
+export const TokenCreateBody = Type.Object({
+  tenant: Type.String({ pattern: TENANT }),
+  name: Type.Optional(Type.String({ maxLength: 200 })),
+});
+
+export const TokenListQuery = Type.Object({
+  // Only compared: a hand-made token's tenant need not match TENANT
+  tenant: Type.Optional(Type.String({ minLength: 1, maxLength: 256 })),
+});
+
+// Any cn: a token made by hand is listed, so it has to be revocable too. It
+// only ever reaches an escaped filter
+export const TokenParams = Type.Object({
+  id: Type.String({ minLength: 1, maxLength: 256 }),
+});
+
+export interface TokenSummary {
+  id: string;
+  tenant: string;
+  name?: string;
+  createdAt?: string;
+}
 
 export interface BranchAcl {
   dn: string;
@@ -55,6 +95,7 @@ export interface BranchAcl {
 
 export interface TokenConfig {
   tenant?: string;
+  name?: string;
   bases?: BranchAcl[];
 }
 
@@ -108,7 +149,11 @@ export default class AuthzDynamic extends AuthBase {
   private readonly configAttr: string;
   private readonly tenantAttr: string;
   private readonly reloadEndpoint: boolean;
+  private readonly tokenAdmins: string[];
+  private readonly tenantBranches: string[];
   private loading?: Promise<void>;
+  private loadGeneration = 0;
+  private landedGeneration = 0;
 
   constructor(server: DM) {
     super(server);
@@ -122,11 +167,35 @@ export default class AuthzDynamic extends AuthBase {
     this.configAttr = settings.authz_dynamic_config_attribute;
     this.tenantAttr = settings.authz_dynamic_tenant_attribute;
     this.reloadEndpoint = settings.authz_dynamic_reload_endpoint;
+    this.tokenAdmins = settings.authz_dynamic_token_admin;
+    this.tenantBranches = settings.authz_dynamic_tenant_branch;
 
     if (!this.base) {
       throw new Error(
         'authzDynamic requires --authz-dynamic-base (the LDAP branch holding token entries)'
       );
+    }
+    if (this.tokenAdmins.length > 0) {
+      if (this.tenantBranches.length === 0)
+        throw new Error(
+          'authzDynamic: --authz-dynamic-token-admin needs --authz-dynamic-tenant-branch, the branches a new token is scoped to'
+        );
+      const unscoped = this.tenantBranches.filter(b => !b.includes('{tenant}'));
+      // A template without the placeholder would give every tenant's token
+      // the same branch
+      if (unscoped.length > 0)
+        throw new Error(
+          `authzDynamic: --authz-dynamic-tenant-branch ${unscoped.join(', ')} has no {tenant} placeholder`
+        );
+      // Issued tokens are organizationalRole + simpleSecurityObject entries,
+      // whose schema has these two attributes, not arbitrary ones
+      if (
+        this.tokenAttr !== 'userPassword' ||
+        this.configAttr !== 'description'
+      )
+        throw new Error(
+          'authzDynamic: --authz-dynamic-token-admin stores tokens in userPassword and description; drop --authz-dynamic-token-attribute and --authz-dynamic-config-attribute'
+        );
     }
   }
 
@@ -199,6 +268,265 @@ export default class AuthzDynamic extends AuthBase {
         `authzDynamic reload endpoint registered at ${prefix}/v1/authz-dynamic/reload`
       );
     }
+
+    if (this.tokenAdmins.length > 0) this.tokenApi(app);
+  }
+
+  /** See docs/usage/plugins/auth/authz-dynamic.md. */
+  private tokenApi(app: Express): void {
+    // Literal paths: the OpenAPI generator reads them from here
+    const prefix = this.config.api_prefix || '/api';
+
+    /**
+     * @openapi
+     * summary: Issue a token for a tenant
+     * description: |
+     *   Generates a bearer token scoped to the tenant's branches
+     *   (`--authz-dynamic-tenant-branch`, `{tenant}` replaced), with read,
+     *   write and delete on each. Only the hash is stored: **the token is
+     *   returned once**, in this response.
+     *
+     *   Reserved to the identities named by `--authz-dynamic-token-admin`;
+     *   a request authenticated with one of this plugin's tokens is refused.
+     * requestBody:
+     *   required: true
+     *   content:
+     *     application/json:
+     *       example:
+     *         tenant: acme
+     *         name: SCIM provisioning
+     * responses:
+     *   '200':
+     *     description: Token issued.
+     *     content:
+     *       application/json:
+     *         example:
+     *           id: acme-3f9c2a1b7d4e
+     *           tenant: acme
+     *           name: SCIM provisioning
+     *           token: q8Vb0n2c...
+     *   '403':
+     *     description: The caller may not manage tokens.
+     *   '404':
+     *     description: One of the tenant's branches does not exist.
+     */
+    defineRoute(app, {
+      method: 'post',
+      path: `${prefix}/v1/authz-dynamic/tokens`,
+      body: TokenCreateBody,
+      handler: async ({ req, res, body }) => {
+        this.requireTokenAdmin(req as AuthzDynamicRequest);
+        ok(res, await this.issueToken(body.tenant, body.name));
+      },
+    });
+
+    /**
+     * @openapi
+     * summary: List issued tokens
+     * description: |
+     *   Lists the tokens under `--authz-dynamic-base`, optionally for one
+     *   tenant. Hashes are never returned.
+     * responses:
+     *   '200':
+     *     description: The tokens.
+     *     content:
+     *       application/json:
+     *         example:
+     *           - id: acme-3f9c2a1b7d4e
+     *             tenant: acme
+     *             name: SCIM provisioning
+     *             createdAt: '2026-12-16T10:12:00.000Z'
+     */
+    defineRoute(app, {
+      method: 'get',
+      path: `${prefix}/v1/authz-dynamic/tokens`,
+      query: TokenListQuery,
+      handler: async ({ req, res, query }) => {
+        this.requireTokenAdmin(req as AuthzDynamicRequest);
+        ok(res, await this.listTokens(query.tenant));
+      },
+    });
+
+    /**
+     * @openapi
+     * summary: Revoke a token
+     * description: |
+     *   Deletes the token entry and reloads the cache, so this instance
+     *   refuses the token from the next request on; other replicas refuse it
+     *   at their next reload. Idempotent: an unknown id answers `200`.
+     * responses:
+     *   '200':
+     *     description: Token revoked, or already absent.
+     *     content:
+     *       application/json:
+     *         example:
+     *           id: acme-3f9c2a1b7d4e
+     */
+    defineRoute(app, {
+      method: 'delete',
+      path: `${prefix}/v1/authz-dynamic/tokens/:id`,
+      params: TokenParams,
+      handler: async ({ req, res, params }) => {
+        this.requireTokenAdmin(req as AuthzDynamicRequest);
+        await this.revokeToken(params.id);
+        ok(res, { id: params.id });
+      },
+    });
+
+    this.logger.info(
+      `authzDynamic token API registered at ${prefix}/v1/authz-dynamic/tokens`
+    );
+  }
+
+  /**
+   * A request carrying one of this plugin's tokens is refused whoever else
+   * vouched for it: a tenant must not be able to mint itself a wider token.
+   */
+  private requireTokenAdmin(req: AuthzDynamicRequest): void {
+    if (req.authzToken)
+      throw new ForbiddenError('A tenant token may not manage tokens');
+    if (!req.user) throw new UnauthorizedError();
+    if (!this.tokenAdmins.includes(req.user))
+      throw new ForbiddenError(`${req.user} may not manage tokens`);
+  }
+
+  private async issueToken(
+    tenant: string,
+    name?: string
+  ): Promise<TokenSummary & { token: string }> {
+    const bases: BranchAcl[] = this.tenantBranches.map(template => ({
+      dn: template.split('{tenant}').join(escapeDnValue(tenant)),
+      read: true,
+      write: true,
+      delete: true,
+    }));
+    for (const { dn } of bases) {
+      if (!(await this.entryExists(dn)))
+        throw new NotFoundError(`No branch ${dn} for tenant ${tenant}`);
+    }
+
+    const id = `${tenant}-${randomBytes(6).toString('hex')}`;
+    const token = randomBytes(32).toString('base64url');
+    const config: TokenConfig = { tenant, ...(name ? { name } : {}), bases };
+    await this.server.ldap.system.add(this.tokenDn(id), {
+      objectClass: ['top', 'organizationalRole', 'simpleSecurityObject'],
+      cn: id,
+      [this.tokenAttr]: sshaHash('sha512', token),
+      [this.configAttr]: JSON.stringify(config),
+    });
+    await this.reload();
+    this.logger.info(`authzDynamic: issued token ${id} for tenant ${tenant}`);
+    return { id, tenant, ...(name ? { name } : {}), token };
+  }
+
+  private async tokenEntries(
+    filter: string,
+    attributes: string[]
+  ): Promise<SearchResult['searchEntries']> {
+    const result = (await this.server.ldap.system.search(
+      {
+        filter,
+        scope: 'sub',
+        paged: false,
+        attributes: ['cn', this.tokenAttr, ...attributes],
+      },
+      this.base
+    )) as SearchResult;
+    return (result.searchEntries || []).filter(
+      entry => asString(entry.cn) && asString(entry[this.tokenAttr])
+    );
+  }
+
+  private async listTokens(tenant?: string): Promise<TokenSummary[]> {
+    const tokens: TokenSummary[] = [];
+    for (const entry of await this.tokenEntries('(cn=*)', [
+      this.configAttr,
+      this.tenantAttr,
+      'createTimestamp',
+    ])) {
+      const id = asString(entry.cn) as string;
+      let config: TokenConfig = {};
+      try {
+        config = (JSON.parse(asString(entry[this.configAttr]) || '{}') ||
+          {}) as TokenConfig;
+      } catch {
+        // Listed all the same: an operator has to see it to revoke it
+      }
+      const owner = this.tenantOf(entry, id, config);
+      if (tenant && owner !== tenant) continue;
+      const created = entry.createTimestamp
+        ? parseDirectoryDate(entry.createTimestamp)
+        : null;
+      tokens.push({
+        id,
+        tenant: owner,
+        ...(typeof config.name === 'string' ? { name: config.name } : {}),
+        ...(created ? { createdAt: created.toISOString() } : {}),
+      });
+    }
+    return tokens.sort((a, b) => a.id.localeCompare(b.id));
+  }
+
+  private async revokeToken(id: string): Promise<void> {
+    // By cn, as listed: a token made by hand need not sit at cn=<id>,<base>
+    for (const entry of await this.tokenEntries(
+      `(cn=${escapeLdapFilter(id)})`,
+      []
+    )) {
+      try {
+        await this.server.ldap.system.delete(String(entry.dn));
+        this.logger.info(`authzDynamic: revoked token ${id} (${entry.dn})`);
+      } catch (err) {
+        if ((err as { code?: number }).code !== 32) throw err;
+      }
+    }
+    // Even for an absent entry: the cache may still hold one deleted by hand.
+    // A failed load is an error: the revoked token would stay valid.
+    await this.loadTokens();
+  }
+
+  /**
+   * The tenant a token entry acts as: the `tenant` of its JSON, else the
+   * tenant attribute (default `cn`), else its cn. The cache and the listing
+   * share it, so `GET /tokens?tenant=` finds the tokens acting as that tenant.
+   *
+   * @param entry token entry
+   * @param cn its cn
+   * @param config its parsed JSON, if any
+   * @returns the tenant
+   */
+  private tenantOf(
+    entry: SearchResult['searchEntries'][number],
+    cn: string,
+    config?: TokenConfig
+  ): string {
+    if (config && typeof config.tenant === 'string' && config.tenant)
+      return config.tenant;
+    return this.tenantAttr === 'cn'
+      ? cn
+      : asString(entry[this.tenantAttr]) || cn;
+  }
+
+  private tokenDn(id: string): string {
+    return `cn=${escapeDnValue(id)},${this.base}`;
+  }
+
+  private async entryExists(dn: string): Promise<boolean> {
+    try {
+      const result = (await this.server.ldap.system.search(
+        {
+          filter: '(objectClass=*)',
+          scope: 'base',
+          paged: false,
+          attributes: ['dn'],
+        },
+        dn
+      )) as SearchResult;
+      return (result.searchEntries || []).length > 0;
+    } catch (err) {
+      if ((err as { code?: number }).code === 32) return false;
+      throw err;
+    }
   }
 
   /**
@@ -207,77 +535,83 @@ export default class AuthzDynamic extends AuthBase {
    */
   async reload(): Promise<void> {
     try {
-      const attrs = Array.from(
-        new Set(['dn', 'cn', this.tokenAttr, this.configAttr, this.tenantAttr])
-      );
-      // As the server: the token store, loaded by the server whatever request triggers it
-      const result = (await this.server.ldap.system.search(
-        {
-          filter: '(objectClass=*)',
-          scope: 'sub',
-          paged: false,
-          attributes: attrs,
-        },
-        this.base
-      )) as SearchResult;
-
-      const next: TokenEntry[] = [];
-      for (const entry of result.searchEntries || []) {
-        const dn = typeof entry.dn === 'string' ? entry.dn : String(entry.dn);
-        const cn = asString(entry.cn) || '';
-        const hash = asString(entry[this.tokenAttr]) || '';
-        if (!hash) continue; // skip container OUs / entries without secret
-
-        // Tenant: prefer the `tenant` field in the JSON config, fall back to
-        // the configured tenant attribute (default `cn`).
-        let tenantFromJson: string | undefined;
-
-        let bases: BranchAcl[] = [];
-        const cfgRaw = asString(entry[this.configAttr]);
-        if (cfgRaw) {
-          try {
-            const parsed = JSON.parse(cfgRaw) as TokenConfig;
-            if (parsed && typeof parsed.tenant === 'string' && parsed.tenant) {
-              tenantFromJson = parsed.tenant;
-            }
-            if (parsed && Array.isArray(parsed.bases)) {
-              bases = parsed.bases
-                .filter(b => b && typeof b.dn === 'string' && b.dn.length > 0)
-                .map(b => ({
-                  dn: b.dn,
-                  read: this.aclFlag(b.read, 'read', b.dn, dn),
-                  write: this.aclFlag(b.write, 'write', b.dn, dn),
-                  delete: this.aclFlag(b.delete, 'delete', b.dn, dn),
-                }));
-            }
-          } catch (err) {
-            this.logger.warn(
-              `authzDynamic: invalid JSON in ${this.configAttr} of ${dn}: ${String(err)}`
-            );
-          }
-        }
-
-        const tenantFromAttr =
-          this.tenantAttr === 'cn'
-            ? cn
-            : asString(entry[this.tenantAttr]) || cn;
-        const tenant = tenantFromJson || tenantFromAttr;
-
-        next.push({ dn, cn, tenant, hash, bases });
-      }
-
-      this.tokens = next;
-      this.lastLoad = Date.now();
-      this.lastFailure = 0;
-      this.logger.info(
-        `authzDynamic: loaded ${next.length} token(s) from ${this.base}`
-      );
+      await this.loadTokens();
     } catch (err) {
       this.lastFailure = Date.now();
       this.logger.error(
         `authzDynamic: failed to load tokens from ${this.base}: ${String(err)}`
       );
     }
+  }
+
+  /** {@link reload}, throwing when the directory cannot be read. */
+  private async loadTokens(): Promise<void> {
+    // A load started before a revocation must not land after the one the
+    // revocation started, or it would put the revoked token back. Only a
+    // newer load that landed supersedes it: one that failed must not throw
+    // the revocation's away
+    const generation = ++this.loadGeneration;
+    const attrs = Array.from(
+      new Set(['dn', 'cn', this.tokenAttr, this.configAttr, this.tenantAttr])
+    );
+    // As the server: the token store, loaded by the server whatever request triggers it
+    const result = (await this.server.ldap.system.search(
+      {
+        filter: '(objectClass=*)',
+        scope: 'sub',
+        paged: false,
+        attributes: attrs,
+      },
+      this.base
+    )) as SearchResult;
+
+    const next: TokenEntry[] = [];
+    for (const entry of result.searchEntries || []) {
+      const dn = typeof entry.dn === 'string' ? entry.dn : String(entry.dn);
+      const cn = asString(entry.cn) || '';
+      const hash = asString(entry[this.tokenAttr]) || '';
+      if (!hash) continue; // skip container OUs / entries without secret
+
+      let parsed: TokenConfig | undefined;
+      let bases: BranchAcl[] = [];
+      const cfgRaw = asString(entry[this.configAttr]);
+      if (cfgRaw) {
+        try {
+          parsed = JSON.parse(cfgRaw) as TokenConfig;
+          if (parsed && Array.isArray(parsed.bases)) {
+            bases = parsed.bases
+              .filter(b => b && typeof b.dn === 'string' && b.dn.length > 0)
+              .map(b => ({
+                dn: b.dn,
+                read: this.aclFlag(b.read, 'read', b.dn, dn),
+                write: this.aclFlag(b.write, 'write', b.dn, dn),
+                delete: this.aclFlag(b.delete, 'delete', b.dn, dn),
+              }));
+          }
+        } catch (err) {
+          this.logger.warn(
+            `authzDynamic: invalid JSON in ${this.configAttr} of ${dn}: ${String(err)}`
+          );
+        }
+      }
+
+      next.push({
+        dn,
+        cn,
+        tenant: this.tenantOf(entry, cn, parsed),
+        hash,
+        bases,
+      });
+    }
+
+    if (generation < this.landedGeneration) return;
+    this.landedGeneration = generation;
+    this.tokens = next;
+    this.lastLoad = Date.now();
+    this.lastFailure = 0;
+    this.logger.info(
+      `authzDynamic: loaded ${next.length} token(s) from ${this.base}`
+    );
   }
 
   /**
@@ -393,6 +727,65 @@ export default class AuthzDynamic extends AuthBase {
    */
   protected identitySource(): string {
     return "req.user and req.userName: the token's tenant";
+  }
+
+  /**
+   * Refuse a token API no caller can reach, or that another instance serves.
+   *
+   * The token admins are identities another authenticator publishes. Where
+   * this plugin authenticates the token API as well, it refuses a request
+   * carrying none of its tokens unless the bypass lets that identity
+   * through, and the API refuses one carrying a token of its own: an admin
+   * outside the bypass, or this plugin alone on that path, is never served.
+   * Where nothing authenticates it, nobody is an admin. And of two instances
+   * serving the API, the first registered answers every call: the second's
+   * admins and branches are never read.
+   *
+   * Judged on the server `--plugin` loads, once every plugin is there. A
+   * plugin registered on a running server is asked on arrival, before the
+   * ones registered after it: a server assembled that way answers for its
+   * own composition, as it does for its routes.
+   *
+   * @throws Error when a token admin can never call the token API
+   */
+  assertComposition(): void {
+    if (this.tokenAdmins.length === 0 || this.server.composed) return;
+    const path = this.tokenApiPath;
+    const rival = Object.values(this.server.loadedPlugins).find(
+      plugin =>
+        plugin !== this &&
+        plugin instanceof AuthzDynamic &&
+        plugin.tokenAdmins.length > 0 &&
+        plugin.tokenApiPath === path
+    );
+    if (rival)
+      throw new Error(
+        `authzDynamic: ${this.name} and ${rival.name} both serve ${path}, and only the first registered answers: give --authz-dynamic-token-admin to one of them`
+      );
+    const guards = this.server.authenticatorsFor(path);
+    if (guards.length === 0)
+      throw new Error(
+        `authzDynamic: no authentication plugin guards ${path}, so no caller there is ever a token admin`
+      );
+    if (!guards.includes(this)) return;
+    const scope =
+      'scope this plugin with auth_path_prefix to the paths tenants call';
+    if (guards.length === 1)
+      throw new Error(
+        `authzDynamic: this plugin alone authenticates ${path}, where the token admins' identities come from another authenticator: ${scope}, or load theirs beside it`
+      );
+    const bypass = this.options(dynamicOptions).authz_dynamic_bypass;
+    if (bypass.includes('any-authenticated')) return;
+    const refused = this.tokenAdmins.filter(admin => !bypass.includes(admin));
+    if (refused.length > 0)
+      throw new Error(
+        `authzDynamic: this plugin authenticates ${path} and refuses the token admin(s) ${refused.join(', ')}, absent from --authz-dynamic-bypass: ${scope}, or add them to the bypass`
+      );
+  }
+
+  /** Where the token API is served: the path {@link tokenApi} mounts. */
+  private get tokenApiPath(): string {
+    return `${this.config.api_prefix || '/api'}/v1/authz-dynamic/tokens`;
   }
 
   afterLoad(): void {

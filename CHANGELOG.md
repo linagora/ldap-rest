@@ -7,6 +7,9 @@
 - `GET /api/v1/config`: `features.ldapGroups.dummyUser`, the placeholder
   member, for clients to hide it in the audit (#961,
   [details](docs/client-development/api/rest-api.md)).
+- authzDynamic: an API to issue, list and revoke tenant tokens, enabled by
+  `--authz-dynamic-token-admin` and scoped by `--authz-dynamic-tenant-branch`
+  (#967, [details](docs/usage/plugins/auth/authz-dynamic.md#token-api)).
 
 ## v2.14.0 (2026-12-13)
 

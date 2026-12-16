@@ -175,6 +175,15 @@ describe('ConfigParser', () => {
       expect(parse().auth_hmac).to.deep.equal(['id:s:A B', 'id2:s2:C,D']);
     });
 
+    it('should keep the spaces of an HMAC name given as a token admin', () => {
+      process.env.DM_AUTHZ_DYNAMIC_TOKEN_ADMINS =
+        'Dashboard Service,Admin Panel';
+      expect(parse().authz_dynamic_token_admin).to.deep.equal([
+        'Dashboard Service',
+        'Admin Panel',
+      ]);
+    });
+
     it('should keep the default for a value without any item', () => {
       const group = parse().group_class;
       process.env.DM_GROUP_CLASSES = ',';

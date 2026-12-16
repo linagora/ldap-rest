@@ -214,6 +214,10 @@ interface Config {
     // (undocumented)
     authz_dynamic_tenant_attribute?: string;
     // (undocumented)
+    authz_dynamic_tenant_branch?: string[];
+    // (undocumented)
+    authz_dynamic_token_admin?: string[];
+    // (undocumented)
     authz_dynamic_token_attribute?: string;
     authz_filter_attached_entries?: boolean;
     authz_for?: string[];
@@ -784,6 +788,7 @@ class DM {
     // (undocumented)
     app: express.Express;
     authenticators: AuthBase[];
+    authenticatorsFor(path: string): AuthBase[];
     get composed(): boolean;
     // (undocumented)
     config: Config;
