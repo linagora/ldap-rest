@@ -306,6 +306,8 @@ export interface Config {
   authz_dynamic_tenant_attribute?: string;
   authz_dynamic_reload_endpoint?: boolean;
   authz_dynamic_bypass?: string[];
+  authz_dynamic_token_admin?: string[];
+  authz_dynamic_tenant_branch?: string[];
 
   // auth/authzLinid1
   authz_local_admin_attribute?: string;

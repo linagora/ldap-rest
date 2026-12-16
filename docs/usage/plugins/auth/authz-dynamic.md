@@ -36,15 +36,17 @@ node lib/bin/index.js \
 
 ### CLI / environment
 
-| Argument                           | Environment                         | Default        | Purpose                                                               |
-| ---------------------------------- | ----------------------------------- | -------------- | --------------------------------------------------------------------- |
-| `--authz-dynamic-base`             | `DM_AUTHZ_DYNAMIC_BASE`             | — (required)   | LDAP branch that contains the token entries                           |
-| `--authz-dynamic-cache-ttl`        | `DM_AUTHZ_DYNAMIC_CACHE_TTL`        | `60`           | Cache refresh interval in seconds                                     |
-| `--authz-dynamic-token-attribute`  | `DM_AUTHZ_DYNAMIC_TOKEN_ATTRIBUTE`  | `userPassword` | Attribute holding the hashed bearer token                             |
-| `--authz-dynamic-config-attribute` | `DM_AUTHZ_DYNAMIC_CONFIG_ATTRIBUTE` | `description`  | Attribute holding the JSON ACL document                               |
-| `--authz-dynamic-tenant-attribute` | `DM_AUTHZ_DYNAMIC_TENANT_ATTRIBUTE` | `cn`           | Attribute from which `req.user` is read                               |
-| `--authz-dynamic-reload-endpoint`  | `DM_AUTHZ_DYNAMIC_RELOAD_ENDPOINT`  | `false`        | Register `POST /api/v1/authz-dynamic/reload` for manual cache refresh |
-| `--authz-dynamic-bypass`           | `DM_AUTHZ_DYNAMIC_BYPASS`           | _(empty)_      | Who may reach the directory without one of these tokens (see below)   |
+| Argument                           | Environment                         | Default        | Purpose                                                                                      |
+| ---------------------------------- | ----------------------------------- | -------------- | -------------------------------------------------------------------------------------------- |
+| `--authz-dynamic-base`             | `DM_AUTHZ_DYNAMIC_BASE`             | — (required)   | LDAP branch that contains the token entries                                                  |
+| `--authz-dynamic-cache-ttl`        | `DM_AUTHZ_DYNAMIC_CACHE_TTL`        | `60`           | Cache refresh interval in seconds                                                            |
+| `--authz-dynamic-token-attribute`  | `DM_AUTHZ_DYNAMIC_TOKEN_ATTRIBUTE`  | `userPassword` | Attribute holding the hashed bearer token                                                    |
+| `--authz-dynamic-config-attribute` | `DM_AUTHZ_DYNAMIC_CONFIG_ATTRIBUTE` | `description`  | Attribute holding the JSON ACL document                                                      |
+| `--authz-dynamic-tenant-attribute` | `DM_AUTHZ_DYNAMIC_TENANT_ATTRIBUTE` | `cn`           | Attribute from which `req.user` is read                                                      |
+| `--authz-dynamic-reload-endpoint`  | `DM_AUTHZ_DYNAMIC_RELOAD_ENDPOINT`  | `false`        | Register `POST /api/v1/authz-dynamic/reload` for manual cache refresh                        |
+| `--authz-dynamic-bypass`           | `DM_AUTHZ_DYNAMIC_BYPASS`           | _(empty)_      | Who may reach the directory without one of these tokens (see below)                          |
+| `--authz-dynamic-token-admin`      | `DM_AUTHZ_DYNAMIC_TOKEN_ADMINS`     | _(empty)_      | Identities allowed to issue and revoke tokens (see [Token API](#token-api))                  |
+| `--authz-dynamic-tenant-branch`    | `DM_AUTHZ_DYNAMIC_TENANT_BRANCHES`  | _(empty)_      | Branches an issued token is scoped to, `{tenant}` replaced; `;`-separated in the plural form |
 
 ### Loading this plugin beside another authenticator
 
@@ -144,6 +146,45 @@ Handled by a constant-time verifier (`authzDynamicHash.ts`):
 To generate an `{SSHA}` hash with OpenLDAP tools: `slappasswd -h '{SSHA}'`.
 To generate programmatically, `ssha(token)` is also exported from
 `authzDynamicHash.ts` for scripts.
+
+## Token API
+
+With `--authz-dynamic-token-admin` set, the plugin serves an API to issue,
+list and revoke tokens, so a token is managed without writing LDAP by hand:
+
+| Route                                      | Effect                                                    |
+| ------------------------------------------ | --------------------------------------------------------- |
+| `POST /api/v1/authz-dynamic/tokens`        | Issue a token for `{"tenant", "name"?}`; returns it once  |
+| `GET /api/v1/authz-dynamic/tokens?tenant=` | List tokens: `id`, `tenant`, `name`, `createdAt`, no hash |
+| `DELETE /api/v1/authz-dynamic/tokens/:id`  | Revoke: delete the entry and reload the cache             |
+
+- **Scope**: the caller names a tenant, never a DN. The token gets read,
+  write and delete on each `--authz-dynamic-tenant-branch`, `{tenant}`
+  replaced, and the call is refused with `404` when one of those branches does
+  not exist. A tenant is one RDN value: letters, digits, `.`, `_`, `-`.
+- **Callers**: only the identities in `--authz-dynamic-token-admin`, as
+  another authenticator publishes them (an `--auth-hmac` service name,
+  typically). A request carrying one of this plugin's tokens is refused, so a
+  tenant cannot issue itself another token.
+- **Storage**: a random 256-bit secret, stored as `{SSHA512}` in an
+  `organizationalRole` + `simpleSecurityObject` entry, `cn` being the id. The
+  API needs the default `--authz-dynamic-token-attribute` and
+  `--authz-dynamic-config-attribute`, the only ones these classes hold.
+- **Revocation** takes effect at once on the instance that serves the
+  `DELETE`. Other replicas keep accepting the token until their next reload,
+  within `--authz-dynamic-cache-ttl`.
+
+Keep the tenants' own paths and this API apart: scope this plugin with
+`auth_path_prefix` to the paths tenants call (a SCIM prefix), and leave the
+token API to the administrators' authenticator. Loaded unscoped instead, the
+token admins must also be in `--authz-dynamic-bypass`.
+
+```bash
+--plugin 'core/auth/authzDynamic:tenants:{"auth_path_prefix":"/scim/v2/clients"}' \
+--authz-dynamic-base ou=apiTokens,dc=example,dc=com \
+--authz-dynamic-token-admin dashboard \
+--authz-dynamic-tenant-branches 'ou=users,ou={tenant},ou=b2b,dc=example,dc=com;ou=groups,ou={tenant},ou=b2b,dc=example,dc=com'
+```
 
 ## Usage with SCIM
 

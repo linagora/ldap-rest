@@ -127,6 +127,18 @@ export const dynamicOptions = defineOptions({
     env: 'DM_AUTHZ_DYNAMIC_RELOAD_ENDPOINT',
     default: false,
   }),
+  authz_dynamic_token_admin: opt.array({
+    env: 'DM_AUTHZ_DYNAMIC_TOKEN_ADMINS',
+    default: [],
+    plural: 'authz-dynamic-token-admins',
+    kind: 'identifiers',
+  }),
+  authz_dynamic_tenant_branch: opt.array({
+    env: 'DM_AUTHZ_DYNAMIC_TENANT_BRANCHES',
+    default: [],
+    plural: 'authz-dynamic-tenant-branches',
+    kind: 'dns',
+  }),
 });
 export type DynamicOptions = OptionsOf<typeof dynamicOptions>;
 
