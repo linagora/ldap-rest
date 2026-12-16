@@ -180,7 +180,7 @@
     "default": [],
     "plural": "--authz-dynamic-token-admins",
     "env": "DM_AUTHZ_DYNAMIC_TOKEN_ADMINS",
-    "kind": "identifiers"
+    "kind": "phrases"
   },
   {
     "cli": "--authz-dynamic-token-attribute",

@@ -131,7 +131,7 @@ export const dynamicOptions = defineOptions({
     env: 'DM_AUTHZ_DYNAMIC_TOKEN_ADMINS',
     default: [],
     plural: 'authz-dynamic-token-admins',
-    kind: 'identifiers',
+    kind: 'phrases',
   }),
   authz_dynamic_tenant_branch: opt.array({
     env: 'DM_AUTHZ_DYNAMIC_TENANT_BRANCHES',

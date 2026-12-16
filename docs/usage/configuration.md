@@ -79,7 +79,6 @@ Only options holding identifiers split on commas: `--plugin`, `--mail-domain`,
 options (`--ldap-raw-hidden-attribute`, `--applicative-account-attribute`,
 `--ldap-operational-attribute`, `--twake-tombstone-clear-attributes`),
 `--twake-tombstone-reasons`, `--authz-for`, `--authz-dynamic-bypass`,
-`--authz-dynamic-token-admin`,
 `--jwt-algorithm`, `--jwt-allowed-client` and `--trusted-proxy`. Any other
 option takes each value whole, so a DN or a secret keeps its commas.
 
