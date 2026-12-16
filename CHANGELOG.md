@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v2.15.0 (2026-12-16)
 
 ### Added
 
@@ -10,6 +10,10 @@
 - authzDynamic: an API to issue, list and revoke tenant tokens, enabled by
   `--authz-dynamic-token-admin` and scoped by `--authz-dynamic-tenant-branch`
   (#967, [details](docs/usage/plugins/auth/authz-dynamic.md#token-api)).
+
+### Security
+
+- Dependencies: `semver` 7.8.6; `npm audit` is clean.
 
 ## v2.14.0 (2026-12-13)
 
