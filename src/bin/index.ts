@@ -590,17 +590,46 @@ export class DM {
   }
 
   /**
-   * Pick the authentication a request must satisfy, and run it.
+   * The authenticators a request to `path` must satisfy.
    *
    * The most specific claim wins: a plugin scoped to `/api/admin` guards that
    * branch alone, a plugin scoped to `/api` guards the rest of `/api`, and an
-   * unscoped plugin guards everything nobody claimed. Only the winners run,
-   * so two plugins covering the same request never compose as an AND that no
-   * credential can satisfy.
+   * unscoped plugin guards everything nobody claimed. Several plugins sharing
+   * the winning prefix are all returned, in registration order.
    *
-   * Several plugins sharing the same winning prefix all run, in registration
-   * order: asking for two credentials on one branch is a legitimate ask, and
-   * an accident there fails closed.
+   * @param path request path
+   * @param among the authenticators to choose from, the registered ones by
+   *              default
+   * @returns the plugins that run on it, none when nothing guards it
+   */
+  authenticatorsFor(
+    path: string,
+    among: AuthBase[] = this.authenticators
+  ): AuthBase[] {
+    let winning = -1;
+    let selected: AuthBase[] = [];
+    for (const plugin of among) {
+      for (const prefix of plugin.pathPrefixes) {
+        if (!prefixCoversPath(prefix, path)) continue;
+        if (prefix.length > winning) {
+          winning = prefix.length;
+          selected = [plugin];
+        } else if (prefix.length === winning && !selected.includes(plugin))
+          selected.push(plugin);
+      }
+    }
+    if (winning < 0) selected = among.filter(p => p.pathPrefixes.length === 0);
+    return selected;
+  }
+
+  /**
+   * Pick the authentication a request must satisfy, and run it.
+   *
+   * Only the plugins {@link authenticatorsFor} picks run, so two plugins
+   * covering the same request never compose as an AND that no credential can
+   * satisfy. Several plugins sharing the same winning prefix all run, in
+   * registration order: asking for two credentials on one branch is a
+   * legitimate ask, and an accident there fails closed.
    *
    * A path no plugin claims, with no unscoped plugin loaded, passes through
    * unauthenticated — the gap `warnUnauthenticatedRoutes` names at startup.
@@ -611,20 +640,7 @@ export class DM {
    *             authentication applies to its path
    */
   dispatchAuth(req: Request, res: Response, next: () => void): void {
-    let winning = -1;
-    let selected: AuthBase[] = [];
-    for (const plugin of this.authenticators) {
-      for (const prefix of plugin.pathPrefixes) {
-        if (!prefixCoversPath(prefix, req.path)) continue;
-        if (prefix.length > winning) {
-          winning = prefix.length;
-          selected = [plugin];
-        } else if (prefix.length === winning && !selected.includes(plugin))
-          selected.push(plugin);
-      }
-    }
-    if (winning < 0)
-      selected = this.authenticators.filter(p => p.pathPrefixes.length === 0);
+    const selected = this.authenticatorsFor(req.path);
     if (selected.length === 0) return next();
 
     // A verdict a plugin could not reach on its own, once every

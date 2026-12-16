@@ -1,12 +1,26 @@
 import { expect } from 'chai';
+import type { Response } from 'express';
 import supertest from 'supertest';
 
 import { DM } from '../../../src/bin';
+import AuthBase, { type DmRequest } from '../../../src/lib/auth/base';
 import AuthzDynamic from '../../../src/plugins/auth/authzDynamic';
 import AuthToken from '../../../src/plugins/auth/token';
-import { verifyLdapPassword } from '../../../src/plugins/auth/authzDynamicHash';
+import {
+  sshaHash,
+  verifyLdapPassword,
+} from '../../../src/plugins/auth/authzDynamicHash';
+import type { Config } from '../../../src/config/args';
 import type { SearchResult } from '../../../src/lib/ldapActions';
 import { skipIfMissingEnvVars, LDAP_ENV_VARS } from '../../helpers/env';
+
+/** An authenticator that vouches for nobody and refuses nothing. */
+class PassThrough extends AuthBase {
+  name = 'passThrough';
+  authMethod(_req: DmRequest, _res: Response, next: () => void): void {
+    next();
+  }
+}
 
 const ADMIN_TOKEN = 'token-api-admin-secret';
 const OTHER_TOKEN = 'token-api-other-secret';
@@ -75,7 +89,8 @@ describe('authzDynamic token API', function () {
    * past the dynamic ACLs, as an HMAC service is in a deployment.
    */
   const build = async (
-    admins = ['ops']
+    admins = ['ops'],
+    extra: Partial<Config> = {}
   ): Promise<{
     request: ReturnType<typeof supertest>;
     dynamic: AuthzDynamic;
@@ -86,6 +101,7 @@ describe('authzDynamic token API', function () {
     server.config.authz_dynamic_bypass = ['ops', 'other'];
     server.config.authz_dynamic_token_admin = admins;
     server.config.authz_dynamic_tenant_branch = templates();
+    Object.assign(server.config, extra);
     const dynamic = new AuthzDynamic(server);
     await server.registerPlugin('authToken', new AuthToken(server));
     await server.registerPlugin('authzDynamic', dynamic);
@@ -215,10 +231,15 @@ describe('authzDynamic token API', function () {
       .set('Authorization', `Bearer ${ADMIN_TOKEN}`)
       .send({ tenant: 'acme' });
 
+    // Beside an authenticator that lets every request through, the only
+    // composition where a tenant token reaches the API: the startup check
+    // refuses this plugin alone there
     const server = new DM();
     await server.ready;
     server.config.authz_dynamic_token_admin = ['acme'];
     server.config.authz_dynamic_tenant_branch = templates();
+    server.config.authz_dynamic_bypass = ['acme'];
+    await server.registerPlugin('passThrough', new PassThrough(server));
     const dynamic = new AuthzDynamic(server);
     await server.registerPlugin('authzDynamic', dynamic);
     server.setupErrorMiddleware();
@@ -229,6 +250,125 @@ describe('authzDynamic token API', function () {
       .set('Authorization', `Bearer ${issued.body.token}`)
       .send({ tenant: 'acme' });
     expect(res.status, JSON.stringify(res.body)).to.equal(403);
+  });
+
+  /** A token entry written by hand, as before the API existed. */
+  const handMade = (cn: string, attrs: Record<string, string>): Promise<void> =>
+    fixture.ldap
+      .add(`cn=${cn},${tokensOu}`, {
+        objectClass: ['top', 'organizationalRole', 'simpleSecurityObject'],
+        cn,
+        userPassword: sshaHash('sha512', `${cn}-secret`),
+        ...attrs,
+      })
+      .then(() => undefined);
+
+  it('lists a hand-made token under the tenant its requests act as', async () => {
+    // No tenant in its JSON: the tenant attribute decides, here `ou`
+    await handMade('handmade-ou', { ou: 'acme', description: '{"bases":[]}' });
+    const { request, dynamic } = await build(['ops'], {
+      authz_dynamic_tenant_attribute: 'ou',
+    });
+    await dynamic.reload();
+    expect(
+      dynamic._tokens().find(t => t.cn === 'handmade-ou')?.tenant
+    ).to.equal('acme');
+
+    const list = await request
+      .get(`${PATH}?tenant=acme`)
+      .set('Authorization', `Bearer ${ADMIN_TOKEN}`);
+    expect(list.status).to.equal(200);
+    expect(
+      (list.body as Array<Record<string, unknown>>).find(
+        t => t.id === 'handmade-ou'
+      )
+    ).to.include({ tenant: 'acme' });
+  });
+
+  it('revokes a hand-made token whatever its cn', async () => {
+    const id = 'Acme Corp';
+    await handMade(id, {
+      description: JSON.stringify({ tenant: 'acme', bases: [] }),
+    });
+    const { request, dynamic } = await build();
+    const list = await request
+      .get(PATH)
+      .set('Authorization', `Bearer ${ADMIN_TOKEN}`);
+    expect(
+      (list.body as Array<Record<string, unknown>>).map(t => t.id)
+    ).to.include(id);
+
+    const res = await request
+      .delete(`${PATH}/${encodeURIComponent(id)}`)
+      .set('Authorization', `Bearer ${ADMIN_TOKEN}`);
+    expect(res.status, JSON.stringify(res.body)).to.equal(200);
+    expect(res.body).to.deep.equal({ id });
+    expect(dynamic._tokens().some(t => t.cn === id)).to.equal(false);
+    expect(await stored(id).catch(() => undefined)).to.equal(undefined);
+  });
+
+  describe('a token API no admin can reach', () => {
+    /**
+     * `ops` is a token admin; `authToken`, unscoped, publishes it when
+     * `withToken`, and authzDynamic is scoped to `prefix` when given.
+     *
+     * @returns why registering authzDynamic failed, undefined when it did not
+     */
+    const compose = async ({
+      withToken = true,
+      prefix,
+      bypass = [],
+    }: {
+      withToken?: boolean;
+      prefix?: string;
+      bypass?: readonly string[];
+    }): Promise<string | undefined> => {
+      const server = new DM();
+      await server.ready;
+      server.config.auth_token = [`${ADMIN_TOKEN}:ops`];
+      server.config.authz_dynamic_token_admin = ['ops'];
+      server.config.authz_dynamic_tenant_branch = templates();
+      if (withToken)
+        await server.registerPlugin('authToken', new AuthToken(server));
+      const dynamic = new AuthzDynamic(
+        server.withConfig({
+          ...server.config,
+          authz_dynamic_bypass: [...bypass],
+          ...(prefix ? { auth_path_prefix: prefix } : {}),
+        })
+      );
+      return server.registerPlugin('authzDynamic', dynamic).then(
+        () => undefined,
+        (err: Error) => err.message
+      );
+    };
+
+    it('refuses to start when the bypass leaves an admin out', async () => {
+      expect(await compose({})).to.match(
+        /ops, absent from --authz-dynamic-bypass/
+      );
+    });
+
+    it('refuses to start when it alone authenticates the API', async () => {
+      expect(await compose({ withToken: false, bypass: ['ops'] })).to.match(
+        /alone authenticates/
+      );
+    });
+
+    it('refuses to start when nothing authenticates the API', async () => {
+      expect(
+        await compose({ withToken: false, prefix: '/scim/v2/clients' })
+      ).to.match(/no authentication plugin guards/);
+    });
+
+    for (const [label, setup] of [
+      ['the admin in the bypass', { bypass: ['ops'] }],
+      ['any-authenticated in the bypass', { bypass: ['any-authenticated'] }],
+      ['the plugin scoped to the tenants', { prefix: '/scim/v2/clients' }],
+    ] as const)
+      it(`starts with ${label}`, async () => {
+        expect(await compose({ ...setup })).to.equal(undefined);
+      });
   });
 
   it('serves no token API without token admins', async () => {
@@ -247,5 +387,56 @@ describe('authzDynamic token API', function () {
     expect(() => new AuthzDynamic(server)).to.throw(/tenant-branch/);
     server.config.authz_dynamic_tenant_branch = [`ou=users,${tenantsOu}`];
     expect(() => new AuthzDynamic(server)).to.throw(/\{tenant\}/);
+  });
+});
+
+describe('authzDynamic token cache, a load overtaken by a revocation', () => {
+  it('keeps the newer load when an older one lands after it', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => (release = resolve));
+    let calls = 0;
+    const plugin = Object.create(AuthzDynamic.prototype) as AuthzDynamic;
+    Object.assign(plugin, {
+      logger: {
+        debug: (): void => undefined,
+        info: (): void => undefined,
+        warn: (): void => undefined,
+        error: (): void => undefined,
+      },
+      base: 'ou=tokens,dc=example,dc=com',
+      tokenAttr: 'userPassword',
+      configAttr: 'description',
+      tenantAttr: 'cn',
+      tokens: [],
+      loadGeneration: 0,
+      server: {
+        ldap: {
+          system: {
+            // The first load read the directory before the revocation
+            search: async (): Promise<unknown> => {
+              if (calls++ > 0) return { searchEntries: [] };
+              await gate;
+              return {
+                searchEntries: [
+                  {
+                    dn: 'cn=t,ou=tokens,dc=example,dc=com',
+                    cn: 't',
+                    userPassword: '{SSHA512}x',
+                    description: '{"tenant":"acme"}',
+                  },
+                ],
+              };
+            },
+          },
+        },
+      },
+    });
+
+    const older = plugin.reload();
+    // The revocation's own load
+    await (plugin as unknown as { loadTokens(): Promise<void> }).loadTokens();
+    release();
+    await older;
+    expect(plugin._tokens()).to.deep.equal([]);
   });
 });

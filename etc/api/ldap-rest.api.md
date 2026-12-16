@@ -820,6 +820,7 @@ export class DM {
     // (undocumented)
     app: express.Express;
     authenticators: AuthBase[];
+    authenticatorsFor(path: string, among?: AuthBase[]): AuthBase[];
     get composed(): boolean;
     // (undocumented)
     config: Config;

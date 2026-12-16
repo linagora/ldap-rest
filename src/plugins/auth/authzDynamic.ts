@@ -62,7 +62,6 @@ import { sshaHash, verifyLdapPassword } from './authzDynamicHash.js';
 
 // Spliced into the tenant branch templates and into a token's cn
 const TENANT = '^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$';
-const TOKEN_ID = '^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$';
 
 export const TokenCreateBody = Type.Object({
   tenant: Type.String({ pattern: TENANT }),
@@ -73,8 +72,10 @@ export const TokenListQuery = Type.Object({
   tenant: Type.Optional(Type.String({ pattern: TENANT })),
 });
 
+// Any cn: a token made by hand is listed, so it has to be revocable too. It
+// only ever reaches an escaped filter
 export const TokenParams = Type.Object({
-  id: Type.String({ pattern: TOKEN_ID }),
+  id: Type.String({ minLength: 1, maxLength: 256 }),
 });
 
 export interface TokenSummary {
@@ -437,18 +438,18 @@ export default class AuthzDynamic extends AuthBase {
     const tokens: TokenSummary[] = [];
     for (const entry of await this.tokenEntries('(cn=*)', [
       this.configAttr,
+      this.tenantAttr,
       'createTimestamp',
     ])) {
       const id = asString(entry.cn) as string;
       let config: TokenConfig = {};
       try {
-        config = JSON.parse(
-          asString(entry[this.configAttr]) || '{}'
-        ) as TokenConfig;
+        config = (JSON.parse(asString(entry[this.configAttr]) || '{}') ||
+          {}) as TokenConfig;
       } catch {
         // Listed all the same: an operator has to see it to revoke it
       }
-      const owner = typeof config.tenant === 'string' ? config.tenant : id;
+      const owner = this.tenantOf(entry, id, config);
       if (tenant && owner !== tenant) continue;
       const created = entry.createTimestamp
         ? parseDirectoryDate(entry.createTimestamp)
@@ -479,6 +480,28 @@ export default class AuthzDynamic extends AuthBase {
     // Even for an absent entry: the cache may still hold one deleted by hand.
     // A failed load is an error: the revoked token would stay valid.
     await this.loadTokens();
+  }
+
+  /**
+   * The tenant a token entry acts as: the `tenant` of its JSON, else the
+   * tenant attribute (default `cn`), else its cn. The cache and the listing
+   * share it, so `GET /tokens?tenant=` finds the tokens acting as that tenant.
+   *
+   * @param entry token entry
+   * @param cn its cn
+   * @param config its parsed JSON, if any
+   * @returns the tenant
+   */
+  private tenantOf(
+    entry: SearchResult['searchEntries'][number],
+    cn: string,
+    config?: TokenConfig
+  ): string {
+    if (config && typeof config.tenant === 'string' && config.tenant)
+      return config.tenant;
+    return this.tenantAttr === 'cn'
+      ? cn
+      : asString(entry[this.tenantAttr]) || cn;
   }
 
   private tokenDn(id: string): string {
@@ -544,18 +567,12 @@ export default class AuthzDynamic extends AuthBase {
       const hash = asString(entry[this.tokenAttr]) || '';
       if (!hash) continue; // skip container OUs / entries without secret
 
-      // Tenant: prefer the `tenant` field in the JSON config, fall back to
-      // the configured tenant attribute (default `cn`).
-      let tenantFromJson: string | undefined;
-
+      let parsed: TokenConfig | undefined;
       let bases: BranchAcl[] = [];
       const cfgRaw = asString(entry[this.configAttr]);
       if (cfgRaw) {
         try {
-          const parsed = JSON.parse(cfgRaw) as TokenConfig;
-          if (parsed && typeof parsed.tenant === 'string' && parsed.tenant) {
-            tenantFromJson = parsed.tenant;
-          }
+          parsed = JSON.parse(cfgRaw) as TokenConfig;
           if (parsed && Array.isArray(parsed.bases)) {
             bases = parsed.bases
               .filter(b => b && typeof b.dn === 'string' && b.dn.length > 0)
@@ -573,11 +590,13 @@ export default class AuthzDynamic extends AuthBase {
         }
       }
 
-      const tenantFromAttr =
-        this.tenantAttr === 'cn' ? cn : asString(entry[this.tenantAttr]) || cn;
-      const tenant = tenantFromJson || tenantFromAttr;
-
-      next.push({ dn, cn, tenant, hash, bases });
+      next.push({
+        dn,
+        cn,
+        tenant: this.tenantOf(entry, cn, parsed),
+        hash,
+        bases,
+      });
     }
 
     if (generation !== this.loadGeneration) return;
@@ -702,6 +721,48 @@ export default class AuthzDynamic extends AuthBase {
    */
   protected identitySource(): string {
     return "req.user and req.userName: the token's tenant";
+  }
+
+  /**
+   * Refuse a token API no caller can reach.
+   *
+   * The token admins are identities another authenticator publishes. Where
+   * this plugin authenticates the token API as well, it refuses a request
+   * carrying none of its tokens unless the bypass lets that identity
+   * through, and the API refuses one carrying a token of its own: an admin
+   * outside the bypass, or this plugin alone on that path, is never served.
+   * Where nothing authenticates it, nobody is an admin.
+   *
+   * @throws Error when a token admin can never call the token API
+   */
+  assertComposition(): void {
+    if (this.tokenAdmins.length === 0) return;
+    const path = `${this.config.api_prefix || '/api'}/v1/authz-dynamic/tokens`;
+    // A plugin registered on a running server is asked before it registers
+    // as an authenticator
+    const registered = this.server.authenticators;
+    const guards = this.server.authenticatorsFor(
+      path,
+      registered.includes(this) ? registered : [...registered, this]
+    );
+    if (guards.length === 0)
+      throw new Error(
+        `authzDynamic: no authentication plugin guards ${path}, so no caller there is ever a token admin`
+      );
+    if (!guards.includes(this)) return;
+    const scope =
+      'scope this plugin with auth_path_prefix to the paths tenants call';
+    if (guards.length === 1)
+      throw new Error(
+        `authzDynamic: this plugin alone authenticates ${path}, where the token admins' identities come from another authenticator: ${scope}, or load theirs beside it`
+      );
+    const bypass = this.options(dynamicOptions).authz_dynamic_bypass;
+    if (bypass.includes('any-authenticated')) return;
+    const refused = this.tokenAdmins.filter(admin => !bypass.includes(admin));
+    if (refused.length > 0)
+      throw new Error(
+        `authzDynamic: this plugin authenticates ${path} and refuses the token admin(s) ${refused.join(', ')}, absent from --authz-dynamic-bypass: ${scope}, or add them to the bypass`
+      );
   }
 
   afterLoad(): void {

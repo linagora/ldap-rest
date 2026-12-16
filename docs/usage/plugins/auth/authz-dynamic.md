@@ -170,6 +170,12 @@ list and revoke tokens, so a token is managed without writing LDAP by hand:
   `organizationalRole` + `simpleSecurityObject` entry, `cn` being the id. The
   API needs the default `--authz-dynamic-token-attribute` and
   `--authz-dynamic-config-attribute`, the only ones these classes hold.
+- **Listing** shows every token entry with a `cn`, hand-made ones included,
+  each under the tenant its requests act as. `:id` is that `cn`, whatever its
+  characters, URL-encoded. An entry without a `cn` is used but neither listed
+  nor revocable here.
+- **Issuance** reloads the cache. If that reload fails, the token is returned
+  all the same, and this instance accepts it from its next reload.
 - **Revocation** takes effect at once on the instance that serves the
   `DELETE`. Other replicas keep accepting the token until their next reload,
   within `--authz-dynamic-cache-ttl`.
@@ -177,7 +183,9 @@ list and revoke tokens, so a token is managed without writing LDAP by hand:
 Keep the tenants' own paths and this API apart: scope this plugin with
 `auth_path_prefix` to the paths tenants call (a SCIM prefix), and leave the
 token API to the administrators' authenticator. Loaded unscoped instead, the
-token admins must also be in `--authz-dynamic-bypass`.
+token admins must also be in `--authz-dynamic-bypass`. The server refuses to
+start when a token admin cannot reach the API: absent from that bypass, with
+this plugin alone on its path, or with no authenticator there.
 
 ```bash
 --plugin 'core/auth/authzDynamic:tenants:{"auth_path_prefix":"/scim/v2/clients"}' \
