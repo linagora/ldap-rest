@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v2.15.1 (2026-12-17)
 
 ### Security
 
