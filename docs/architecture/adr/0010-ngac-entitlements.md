@@ -93,14 +93,20 @@ OIDC relying parties (RP).
   the applications from it. The access rule combines entitlement and context,
   and the context may use any LLNG variable, `$ipAddr` included. Only these
   two macros must depend on `memberOf` alone, because macros are recomputed
-  when a session is refreshed.
+  when a session is refreshed. The access rule reads these macros, never
+  `memberOf` itself, and a macro always returns a value, an empty one when the
+  account has no profile.
 - **Removal.** When an account leaves a profile, ldap-rest calls LLNG's
   `/refreshsessions` after the directory write, also when the server itself
   removed the member of a deleted account; a failed call is logged and
   counted. The `oidc-refresh-rule` LLNG plugin
   ([lemonldap-ng-plugins#277](https://github.com/linagora/lemonldap-ng-plugins/pull/277))
   evaluates the rule again at each token refresh. This belongs to the first
-  phase: without it, a removal does not reach open sessions.
+  phase: without it, a removal does not reach open sessions. The `errors`
+  count in the answer of `/refreshsessions` is reliable only when LLNG stores
+  the OIDC sessions apart from the SSO ones (`oidcStorage`). Stored together,
+  the tokens of the user are counted as failures although the SSO session is
+  refreshed, so the managed LLNG should separate them.
 
 ## Consequences
 
@@ -133,6 +139,10 @@ OIDC relying parties (RP).
 - LLNG serves `/refreshsessions` without authentication: it must be protected
   at web server or network level. An access token already issued stays valid
   until it expires.
+- After the call, an open session may still get an access for a short time, up
+  to 15 seconds by default: each LLNG process keeps the session in memory
+  (`handlerInternalCache`). The mock-up ran one LLNG server; several servers,
+  each with its own local cache, remain to be measured.
 - If ldap-rest is down, access goes on as last projected: there is no runtime
   dependency, and no new grant or removal.
 - Online decisions (a decision point queried at each request) and fine-grained
@@ -140,10 +150,12 @@ OIDC relying parties (RP).
 
 ## Order of work
 
-1. A mock-up with a real OpenLDAP and LLNG, and hand-made groups.
+1. A mock-up with a real OpenLDAP and LLNG, and hand-made groups. Done: it
+   confirmed the login, the refusals and the removals, for open sessions and
+   offline tokens.
 2. The read-only graph and the review endpoints.
 3. The projection.
 4. The `/refreshsessions` call.
 
-This record precedes the code: nothing above is implemented yet. See
-[issue 969](https://github.com/linagora/ldap-rest/issues/969).
+This record precedes the code: nothing above is implemented in ldap-rest
+yet. See [issue 969](https://github.com/linagora/ldap-rest/issues/969).
