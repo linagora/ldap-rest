@@ -1,4 +1,6 @@
 import { EventEmitter } from 'node:events';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 
 import { expect } from 'chai';
 import type { Request } from 'express';
@@ -656,6 +658,32 @@ describe('Twake tombstone plugin', function () {
       await supertest(dm.app).get('/scim/v2/Users/ts-alice').expect(404);
     });
 
+    it('answers 404 for a tombstone whatever the case of the path', async () => {
+      await supertest(dm.app).get('/SCIM/v2/Users/ts-alice').expect(404);
+    });
+
+    it('answers 404 for a tombstone asked by an absolute URL', async () => {
+      const server = dm.app.listen(0);
+      try {
+        const { port } = server.address() as AddressInfo;
+        const status = await new Promise<number | undefined>(
+          (resolve, reject) =>
+            http
+              .get(
+                {
+                  port,
+                  path: `http://localhost:${port}/scim/v2/Users/ts-alice`,
+                },
+                res => resolve(res.resume().statusCode)
+              )
+              .on('error', reject)
+        );
+        expect(status).to.equal(404);
+      } finally {
+        server.close();
+      }
+    });
+
     it('leaves a tombstone out of lists', async () => {
       const res = await supertest(dm.app)
         .get('/scim/v2/Users')
@@ -772,7 +800,7 @@ describe('Twake tombstone plugin', function () {
         ended++;
       };
       const req = {
-        originalUrl: '/scim/v2/Users',
+        path: '/scim/v2/Users',
         headers: {},
         res,
       } as unknown as Request;
