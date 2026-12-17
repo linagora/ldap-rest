@@ -75,10 +75,14 @@ const BASE_CONFIG = {
   twake_instance_slug_dashes: 'true',
 };
 
+// The DMs `server()` built: the hooks below wait for their notifications
+const servers: DM[] = [];
+
 async function server(
   config: Record<string, unknown>
 ): Promise<{ dm: DM; rabbit: StubRabbitMq }> {
   const dm = new DM();
+  servers.push(dm);
   Object.assign(dm.config, BASE_CONFIG, config);
   await dm.ready;
   const rabbit = new StubRabbitMq();
@@ -135,7 +139,13 @@ describe('Twake instances plugin', function () {
     nock.enableNetConnect('127.0.0.1');
   });
   after(() => nock.enableNetConnect());
-  afterEach(() => nock.cleanAll());
+  // `ldapdeletedone` is not awaited by a delete: let every notification run
+  // before the next test registers its (one-shot) interceptors, or a late
+  // request of this one would consume them. Nested hooks run first.
+  afterEach(async () => {
+    await Promise.all(servers.map(dm => dm.hookBus.settled()));
+    nock.cleanAll();
+  });
 
   describe('with the Cloudery', () => {
     let dm: DM;
