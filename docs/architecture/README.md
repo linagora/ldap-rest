@@ -172,6 +172,7 @@ configuration to refuse.
 | [0007](adr/0007-trash-and-tombstone.md)         | A delete becomes a move to trash or a tombstone, never a loss                                       |
 | [0008](adr/0008-withconfig-views.md)            | A plugin with overrides sees a server view that shares everything but the configuration             |
 | [0009](adr/0009-rule-groups.md)                 | A rule group's members are computed into plain `member` values; its rule is judged by a probe write |
+| [0010](adr/0010-ngac-entitlements.md)           | Entitlements are an NGAC graph, projected as the plain `member` values of one group per profile     |
 
 ## Checking the comments
 
