@@ -42,11 +42,12 @@ OIDC relying parties (RP).
   empty profile keeps the `--group-dummy-user` placeholder.
 - **Memory answers, the directory decides.** The graph is held in memory to
   answer questions, but each process only sees its own writes: there is no
-  directory change feed. Before a member is added or removed, the paths of the
-  accounts concerned are read again from the directory, not from the
-  [search cache](0006-search-cache.md). They are read once more after an addition, so
-  that a removal made meanwhile by another process wins. A failed or partial
-  read writes nothing.
+  directory change feed. Before a member is added or removed, the profile's
+  members and the paths of the accounts concerned are read again from the
+  directory, not from the [search cache](0006-search-cache.md). A failed or
+  partial read writes nothing. The paths are read once more after an addition,
+  so that a removal made meanwhile by another process wins; if that second
+  read fails, the addition stays until the next recompute.
 - **Who may define a profile.** The name of a profile group names the
   application, so the name is itself a right. Creating a profile group,
   renaming it or changing its organization link is judged, besides the
@@ -114,7 +115,8 @@ OIDC relying parties (RP).
   `--authz-global-write-branches`, or nobody can create a profile. With
   `authzPerBranch` or `authzDynamic`, a write right on the groups base
   includes the profile branch below it: whoever holds it has authority over
-  every profile.
+  every profile. With `authzPerBranch`, a narrower rule on the profile branch
+  takes it away; `authzDynamic` has no such exception.
 - The second read after an addition settles a race on one directory server.
   Between servers that replicate to each other, the periodic recompute does.
 - The member DNs of a profile are readable to whoever reads the group.
