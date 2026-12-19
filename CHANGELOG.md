@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- SCIM: a PATCH of the members of a large group takes much less CPU time.
+
 ## v2.15.1 (2026-12-17)
 
 ### Security

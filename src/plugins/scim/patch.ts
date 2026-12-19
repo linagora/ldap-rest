@@ -155,7 +155,8 @@ class WorkingEntry {
 
   append(attr: string, values: string[]): void {
     const kept = this.get(attr);
-    this.write(attr, [...kept, ...values.filter(v => !kept.includes(v))]);
+    const known = new Set(kept);
+    this.write(attr, [...kept, ...values.filter(v => !known.has(v))]);
   }
 
   /** Mark an attribute whose current values the snapshot may not show */
@@ -165,9 +166,10 @@ class WorkingEntry {
 
   drop(attr: string, values?: string[]): void {
     if (!values) return this.set(attr, []);
+    const dropped = new Set(values);
     this.write(
       attr,
-      this.get(attr).filter(v => !values.includes(v))
+      this.get(attr).filter(v => !dropped.has(v))
     );
   }
 
@@ -181,8 +183,10 @@ class WorkingEntry {
     for (const attr of this.touched) {
       const before = asValues(attributeValue(this.current, attr));
       const after = this.get(attr);
-      const added = after.filter(v => !before.includes(v));
-      const removed = before.filter(v => !after.includes(v));
+      const known = new Set(before);
+      const kept = new Set(after);
+      const added = after.filter(v => !known.has(v));
+      const removed = before.filter(v => !kept.has(v));
       if (after.length === 0 && this.unseen.has(attr)) {
         // A replace without values clears the attribute if the entry holds
         // one, and is no error if it holds none, unlike a delete
