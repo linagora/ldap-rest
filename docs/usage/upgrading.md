@@ -4,6 +4,28 @@ What to check before deploying, newest first. Only releases that need a
 decision or a configuration change appear here; see the
 [CHANGELOG](../../CHANGELOG.md) for everything else.
 
+## Unreleased
+
+### Accounts announced with an ISO date
+
+**Who is affected:** a deployment that loads `twake/instances`, has run
+2.10.0 or later, and whose cozy-stack consumes the auth exchange.
+
+Since 2.10.0, `user.created` carried its `timestamp` as an ISO date, which
+cozy-stack refuses. The accounts announced with it are marked as sent, but
+their instances never got their email, Matrix ID and organization contacts.
+Replaying the dead-letter queue does not help: its messages still hold the
+ISO date.
+
+Announce these accounts again after the upgrade. The mark
+(`twakeCreatedEventAt`, or `--twake-instance-sent-attribute`) holds the time
+the event was sent, as an ISO date in UTC: list the accounts matching
+`(twakeCreatedEventAt=*)` and keep those marked after the deployment first
+ran 2.10.0 or later, and before this upgrade. For each, clear the mark, then
+call `POST /api/v1/twake/instances/ensure` with its `dn`: clearing the mark
+sends nothing by itself. See
+[making sure an account has its instance](plugins/integrations/instances.md#making-sure-an-account-has-its-instance).
+
 ## From 2.13.1
 
 ### Hand-overs addressed to an organization moved before the upgrade

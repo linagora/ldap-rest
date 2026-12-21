@@ -975,7 +975,8 @@ export default class TwakeInstances extends DmPlugin {
       );
     }
     const matrix = matrixId(account.email);
-    const sentAt = new Date().toISOString();
+    const now = new Date();
+    const sentAt = now.toISOString();
     await this.announce(
       this.settings.twake_instance_auth_exchange,
       this.settings.twake_instance_user_created_key,
@@ -992,7 +993,8 @@ export default class TwakeInstances extends DmPlugin {
             }
           : {}),
         ...(account.phone ? { mobile: account.phone } : {}),
-        timestamp: sentAt,
+        // cozy-stack decodes an int64; Twake Quota reads epoch milliseconds
+        timestamp: now.getTime(),
       }
     );
     await this.marking.run(true, () =>
@@ -1373,6 +1375,6 @@ export default class TwakeInstances extends DmPlugin {
       this.config.ldap_base,
       req
     )) as SearchResult;
-    return res.searchEntries.find(e => this.match(e.dn as string));
+    return res.searchEntries.find(e => this.match(e.dn));
   }
 }
