@@ -952,7 +952,7 @@
     "nock": "^15.0.6",
     "prettier": "^3.9.10",
     "rimraf": "^6.0.1",
-    "rollup": "^4.50.2",
+    "rollup": "^5.0.3",
     "rollup-plugin-postcss": "^4.0.2",
     "sort-package-json": "^4.1.0",
     "supertest": "^7.1.4",
