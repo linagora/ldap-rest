@@ -6,6 +6,13 @@
 
 - SCIM: a PATCH of the members of a large group takes much less CPU time.
 
+### Fixed
+
+- `twake/instances`: the `timestamp` of `user.created` is a number of
+  milliseconds since the epoch: cozy-stack rejected the ISO date. The accounts
+  announced since 2.10.0 need announcing again
+  ([upgrade note](docs/usage/upgrading.md#accounts-announced-with-an-iso-date)).
+
 ## v2.15.1 (2026-12-17)
 
 ### Security

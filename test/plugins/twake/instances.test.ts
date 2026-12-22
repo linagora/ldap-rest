@@ -1014,7 +1014,9 @@ describe('Twake instances plugin', function () {
       const entry = await read(dm, dnOf('in-alice'));
       expect(entry).to.have.property('description', 'in-alice.example.org');
       expect(Date.parse(entry?.businessCategory as string)).to.be.a('number');
-      expect(rabbit.timestamps).to.deep.equal([entry?.businessCategory]);
+      expect(rabbit.timestamps).to.deep.equal([
+        Date.parse(entry?.businessCategory as string),
+      ]);
       expect(rabbit.published).to.deep.equal([
         {
           key: 'user.created',
