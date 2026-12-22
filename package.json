@@ -1,6 +1,6 @@
 {
   "name": "ldap-rest",
-  "version": "2.15.1",
+  "version": "2.15.2",
   "description": "Light directory manager",
   "keywords": [
     "Identity-Manager"
@@ -900,7 +900,8 @@
     "test:one": "mocha --config .mocharc-one.json"
   },
   "allowScripts": {
-    "re2": true
+    "re2": true,
+    "esbuild@0.28.1": true
   },
   "overrides": {
     "cssnano": "^10.1.1",
