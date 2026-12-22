@@ -23,7 +23,7 @@
         <lsc.version>2.2</lsc.version>
         <jackson.version>2.23.0</jackson.version>
         <junit.version>6.1.3</junit.version>
-        <wiremock.version>3.13.2</wiremock.version>
+        <wiremock.version>3.13.3</wiremock.version>
     </properties>
 
     <dependencies>
