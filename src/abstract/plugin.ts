@@ -28,6 +28,7 @@ import {
   type OptionSet,
 } from '../config/options.js';
 import configArgs from '../config/args.js';
+import { filterAttributeKey } from '../lib/ldapFilter.js';
 import { SECRET_ATTRIBUTES } from '../lib/secretAttributes.js';
 import {
   assertFilterTestsNoHidden,
@@ -36,7 +37,7 @@ import {
   schemaForHiding,
 } from '../lib/hiddenAttributes.js';
 import type { AttributesList, SearchResult } from '../lib/ldapActions.js';
-import { escapeLdapFilter } from '../lib/utils.js';
+import { escapeLdapFilter, substringSearchFilter } from '../lib/utils.js';
 
 const parsedOptionKeys = new Set(
   configArgs.map(entry => entry[0].replace(/^--?/, '').replace(/-/g, '_'))
@@ -371,6 +372,34 @@ export default abstract class DmPlugin {
   protected hiddenByType(hidden: ReadonlySet<string>): ReadonlySet<string> {
     const index = this.server.ldap?.lastSchemaIndex();
     return index ? resolveHiddenTypes(hidden, index).names : hidden;
+  }
+
+  /**
+   * The filter of a search box over attributes the server chose, less those
+   * {@link hideNeverReturn} hides: whether an entry is found would tell their
+   * value. Without the directory schema, they are told as the answers do,
+   * see {@link readHiddenTypes}.
+   *
+   * @param query what the client looks for, as a substring
+   * @param attributes the attributes to look in
+   * @returns the filter, or null when every attribute is hidden
+   */
+  protected async visibleSearchFilter(
+    query: string,
+    attributes: string[]
+  ): Promise<string | null> {
+    await this.readHiddenTypes();
+    const everywhere = this.hiddenEverywhere();
+    const index = this.server.ldap.lastSchemaIndex();
+    const hidden = index
+      ? resolveHiddenTypes(everywhere, index).filterNames
+      : everywhere;
+    const visible = attributes.filter(
+      name => !hidden.has(filterAttributeKey(name))
+    );
+    return visible.length > 0
+      ? substringSearchFilter(query, visible.join(','))
+      : null;
   }
 
   /**

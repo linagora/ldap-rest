@@ -209,6 +209,37 @@ describe('Listings hide attributes by type', function () {
         expect(body).to.not.include(secret);
       });
 
+    it('should not find an entry of an organization by it', async () => {
+      const search = `organizations/${encodeURIComponent(orgDn)}/subnodes/search`;
+      const found = await get(search, { q: name });
+      expect(JSON.stringify(found.body)).to.include(userDn);
+      const res = await get(search, { q: 'HiddenSur' });
+      expect(res.status, JSON.stringify(res.body)).to.equal(200);
+      expect(res.body).to.deep.equal([]);
+    });
+
+    it('should not find an organization by it', async () => {
+      const parent = encodeURIComponent(process.env.DM_LDAP_TOP_ORGANIZATION!);
+      const searches = [
+        `organizations/${parent}/subnodes/search`,
+        `organizations/${parent}/search`,
+      ];
+      for (const search of searches) {
+        const found = await get(search, { q: name });
+        expect(JSON.stringify(found.body), search).to.include(orgDn);
+      }
+      users.schema = hiding('organizationalUnitName', 'twakeDepartmentPath');
+      try {
+        for (const search of searches) {
+          const res = await get(search, { q: name });
+          expect(res.status, JSON.stringify(res.body)).to.equal(200);
+          expect(JSON.stringify(res.body), search).to.not.include(orgDn);
+        }
+      } finally {
+        users.schema = hiding('surname', 'localityName');
+      }
+    });
+
     it('should leave it out of a group', async () => {
       const cn = 'hiddentype.group';
       await groups.addGroup(cn, [], { o: 'HiddenOrganization' });

@@ -27,7 +27,12 @@ import {
 } from '../../helpers/env';
 
 interface Call {
-  options: { scope?: string; paged?: unknown; sizeLimit?: number };
+  options: {
+    scope?: string;
+    paged?: unknown;
+    sizeLimit?: number;
+    filter?: string;
+  };
   base: string;
   req?: unknown;
 }
@@ -242,7 +247,9 @@ describe('Organization subnodes, when the directory will not answer in full', fu
     stub(call => (call.options.scope === 'one' ? pageOf([]) : pageOf([])));
     const req = { user: 'someone' } as unknown as Request;
     await plugin.searchOrganisationSubnodes(orgDn, 'thing', req);
-    expect(calls.length).to.be.greaterThan(1);
-    expect(calls.every(c => c.req === req)).to.equal(true);
+    // The directory schema is read as the server, not for the caller
+    const searches = calls.filter(c => c.options.filter?.includes('thing'));
+    expect(searches.length).to.be.greaterThan(1);
+    expect(searches.every(c => c.req === req)).to.equal(true);
   });
 });

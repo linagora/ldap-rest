@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Security
+
+- Organization searches: `q` no longer looks in attributes the API never
+  returns.
+
 ## v2.15.3 (2026-12-24)
 
 ### Security

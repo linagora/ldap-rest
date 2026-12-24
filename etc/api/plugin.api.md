@@ -921,6 +921,7 @@ abstract class DmPlugin {
     roles?: Role[] | undefined;
     server: DM;
     protected service<T>(token: ServiceToken<T>): T | null;
+    protected visibleSearchFilter(query: string, attributes: string[]): Promise<string | null>;
 }
 export default DmPlugin;
 

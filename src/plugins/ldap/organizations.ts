@@ -29,7 +29,6 @@ import {
   isDnInBranch,
   normalizeDn,
   rdnValue,
-  substringSearchFilter,
   validateDnValue,
 } from '../../lib/utils.js';
 import {
@@ -1726,21 +1725,32 @@ export default class LdapOrganizations extends DmPlugin {
     const cap = this.settings.ldap_organization_max_subnodes;
 
     // Search for sub-OUs matching the query
-    result.push(
-      ...(await this.childOrganizations(
-        dn,
-        `(&(objectClass=organizationalUnit)${substringSearchFilter(query, 'ou,description')})`,
-        cap,
-        req
-      ))
-    );
+    const named = await this.visibleSearchFilter(query, ['ou', 'description']);
+    if (named)
+      result.push(
+        ...(await this.childOrganizations(
+          dn,
+          `(&(objectClass=organizationalUnit)${named})`,
+          cap,
+          req
+        ))
+      );
 
     // Search for linked entities (users and groups) matching the query
     const topOrg = this.settings.ldap_top_organization;
     const baseDn = getParentDn(topOrg);
     const escapedDn = escapeLdapFilter(dn);
     const displayName = this.config.display_name_attribute || 'displayName';
-    const filter = `(&(${this.settings.ldap_organization_link_attribute}=${escapedDn})${substringSearchFilter(query, `uid,cn,mail,sn,givenName,${displayName}`)})`;
+    const identified = await this.visibleSearchFilter(query, [
+      'uid',
+      'cn',
+      'mail',
+      'sn',
+      'givenName',
+      displayName,
+    ]);
+    if (!identified) return result;
+    const filter = `(&(${this.settings.ldap_organization_link_attribute}=${escapedDn})${identified})`;
     this.server.logger.debug(
       `Searching for linked entities with filter: ${filter} in ${baseDn}`
     );
@@ -1784,10 +1794,13 @@ export default class LdapOrganizations extends DmPlugin {
     req?: Request
   ): Promise<AttributesList[]> {
     const cap = this.settings.ldap_organization_max_subnodes;
-    const attrs = this.pathAttr
-      ? `ou,description,${this.pathAttr}`
-      : 'ou,description';
-    const filter = `(&(objectClass=organizationalUnit)${substringSearchFilter(query, attrs)})`;
+    const matching = await this.visibleSearchFilter(query, [
+      'ou',
+      'description',
+      ...(this.pathAttr ? [this.pathAttr] : []),
+    ]);
+    if (!matching) return [];
+    const filter = `(&(objectClass=organizationalUnit)${matching})`;
 
     // Only `cap` entries are kept; the rest of a broad match is counted, not
     // held, as `linkedEntities` does.
