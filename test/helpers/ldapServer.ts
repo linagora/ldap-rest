@@ -158,7 +158,7 @@ export class LdapTestServer {
   private static cleanupOrphans(): void {
     try {
       const names = execSync(
-        'docker ps -aq --filter "name=ldap-test-" --format "{{.Names}}"',
+        'docker ps -a --filter "name=ldap-test-" --format "{{.Names}}"',
         { encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'] }
       )
         .split('\n')
