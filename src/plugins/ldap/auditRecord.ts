@@ -96,6 +96,8 @@ export interface AuditTopology {
   orgClasses?: string[];
   /** Schema-aware binary test, so a binary value surfaced as text is redacted. */
   isBinaryAttribute?: (name: string) => boolean;
+  /** Whether the API never returns an attribute, so its values are redacted. */
+  isHiddenAttribute?: (name: string) => boolean;
   /** Cap on the values a single delta lists; the rest is summarised. */
   maxDeltaValues?: number;
   /** Cap on a single value's length; a longer one is truncated. */
@@ -132,14 +134,15 @@ function deltaFor(
   after: AttributeValue | null,
   topology: AuditTopology
 ): AttributeDelta {
-  // A password-like or binary attribute is only ever recorded as having
-  // changed: its bytes, or its would-be cleartext, never reach the log or the
-  // table. The schema-aware test catches a binary value surfaced as a string.
+  // A password-like, binary or never returned attribute is only ever recorded
+  // as having changed: its bytes, or its would-be cleartext, never reach the
+  // log or the table. The schema-aware test catches a binary value surfaced as a string.
   if (
     isSecretAttribute(attribute) ||
     hasBytes(before) ||
     hasBytes(after) ||
-    topology.isBinaryAttribute?.(attribute)
+    topology.isBinaryAttribute?.(attribute) ||
+    topology.isHiddenAttribute?.(attribute)
   )
     return { changed: true };
   const beforeSet = new Set(toStrings(before));

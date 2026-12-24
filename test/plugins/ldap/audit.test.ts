@@ -285,6 +285,92 @@ describe('LdapAudit', function () {
       ).to.equal(true);
     });
 
+    describe('of an attribute the API never returns', () => {
+      const hidingPlugin = 'audHidingSchema';
+
+      before(async () => {
+        // Hidden under another name than the one the directory answers
+        server.loadedPlugins[hidingPlugin] = {
+          name: hidingPlugin,
+          schema: {
+            attributes: { surname: { type: 'string', neverReturn: true } },
+          },
+        } as unknown as (typeof server.loadedPlugins)[string];
+        // As recorded before the attribute was hidden
+        await store.record(
+          seedRecord({
+            org: orgA,
+            dn: `uid=hidden,${orgA}`,
+            actor: 'aud.hidden',
+            deltas: {
+              sn: { added: ['HiddenNew'], removed: ['HiddenOld'] },
+              'sn;lang-fr': { added: ['HiddenNew'] },
+              title: { added: ['shown'] },
+            },
+          })
+        );
+      });
+
+      after(async () => {
+        delete server.loadedPlugins[hidingPlugin];
+        await admin.query(`DELETE FROM ${table} WHERE actor = 'aud.hidden'`);
+      });
+
+      it('should redact it in a stored record', async () => {
+        const res = await request
+          .get('/api/v1/audit?actor=aud.hidden')
+          .set(as(ADMIN_A));
+        expect(res.status, JSON.stringify(res.body)).to.equal(200);
+        expect(res.body.entries).to.have.length(1);
+        expect(res.body.entries[0].deltas).to.deep.equal({
+          sn: { changed: true },
+          'sn;lang-fr': { changed: true },
+          title: { added: ['shown'] },
+        });
+      });
+
+      it('should not find a record by its value', async () => {
+        for (const [value, found] of [
+          ['HiddenNew', 0],
+          ['hiddenold', 0],
+          ['shown', 1],
+        ] as [string, number][]) {
+          const res = await request
+            .get(`/api/v1/audit?value=${value}`)
+            .set(as(ADMIN_A));
+          expect(res.status, JSON.stringify(res.body)).to.equal(200);
+          expect(res.body.entries, value).to.have.length(found);
+        }
+      });
+
+      it('should redact it in a new record', async () => {
+        const dn = `uid=${ADMIN_A},${orgA}`;
+        const uuid = await uuidOf(dn);
+        await server.ldap.modify(dn, { replace: { sn: 'HiddenWritten' } });
+        try {
+          const rec = await waitFor(async () =>
+            (await store.page({ entryUuid: uuid }, everything(), 50)).find(
+              row => row.deltas.sn
+            )
+          );
+          expect(rec?.deltas.sn).to.deep.equal({ changed: true });
+        } finally {
+          await server.ldap.modify(dn, { replace: { sn: 'Admin' } });
+          await waitFor(async () => {
+            const rows = await store.page(
+              { entryUuid: uuid },
+              everything(),
+              50
+            );
+            return rows.filter(row => row.deltas.sn).length > 1;
+          });
+          await admin.query(`DELETE FROM ${table} WHERE entry_uuid = $1`, [
+            uuid,
+          ]);
+        }
+      });
+    });
+
     it('honours the operation filter', async () => {
       const res = await request
         .get('/api/v1/audit?limit=100&operation=created')

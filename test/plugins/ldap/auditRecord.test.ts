@@ -163,6 +163,17 @@ describe('audit record builder', function () {
     expect(JSON.stringify(rec)).to.not.include('secret-hash');
   });
 
+  it('redacts an attribute the API never returns', function () {
+    const before = user('jdoe', ORG_A, { sn: 'Old', title: 'dev' });
+    const after = user('jdoe', ORG_A, { sn: 'New', title: 'lead' });
+    const rec = buildAuditRecord(after.dn as string, before, after, context, {
+      ...topology,
+      isHiddenAttribute: name => name === 'sn',
+    });
+    expect(rec!.deltas.sn).to.deep.equal({ changed: true });
+    expect(rec!.deltas.title.added).to.deep.equal(['lead']);
+  });
+
   it('redacts binary attributes to a value-less changed', function () {
     const before = user('jdoe', ORG_A);
     const after = user('jdoe', ORG_A, {

@@ -908,6 +908,7 @@ abstract class DmPlugin {
     logger: winston.Logger;
     // (undocumented)
     abstract name: string;
+    protected neverReturned(): ReadonlySet<string>;
     opNumber(): number;
     static optionDefinitions: OptionSet;
     options<T extends OptionSet>(definitions: T): OptionsOf<T>;

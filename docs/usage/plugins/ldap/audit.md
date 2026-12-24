@@ -137,6 +137,13 @@ name among the standard binary types (certificates, `jpegPhoto`…) — under an
 of its names or its OID. Until the server has read the directory schema, every
 value is recorded as changed only.
 
+An attribute an entity schema marks
+[`neverReturn`](flat-generic.md#attributes-a-client-never-receives) is
+redacted too, in the stream and in the table. In a record stored before it was
+marked, or by an older server, the History redacts it when it answers, and `value`
+does not look in it; the table keeps the value until the retention removes the
+record.
+
 ## Scope and the live search
 
 The History must not show a record of an entry the caller cannot search live

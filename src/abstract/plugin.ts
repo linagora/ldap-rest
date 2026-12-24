@@ -375,6 +375,15 @@ export default abstract class DmPlugin {
   }
 
   /**
+   * What {@link hideNeverReturn} leaves out, for data that is not an entry.
+   *
+   * @returns lowercased names, compared with `filterAttributeKey`
+   */
+  protected neverReturned(): ReadonlySet<string> {
+    return this.hiddenByType(this.hiddenEverywhere());
+  }
+
+  /**
    * The filter of a search box over attributes the server chose, less those
    * {@link hideNeverReturn} hides: whether an entry is found would tell their
    * value. Without the directory schema, they are told as the answers do,

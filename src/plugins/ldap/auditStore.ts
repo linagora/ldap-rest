@@ -50,6 +50,11 @@ export interface AuditQuery {
   type?: string;
   /** A value a record's deltas add or remove, compared case-insensitively */
   value?: string;
+  /**
+   * Lowercased names of the attributes `value` is not looked for in: a record
+   * may hold them from before they were hidden
+   */
+  hiddenAttributes?: string[];
   /** A Date already parsed and validated by the route. */
   from?: Date;
   to?: Date;
@@ -246,13 +251,17 @@ export default class AuditStore {
       }
     }
     if (filters.value !== undefined) {
+      args.push(filters.hiddenAttributes ?? []);
+      const hidden = args.length;
       args.push(filters.value.toLowerCase());
       where.push(
         `EXISTS (SELECT 1 FROM jsonb_each(deltas) d, ` +
           `jsonb_array_elements_text(` +
           `COALESCE(d.value->'added', '[]'::jsonb) || ` +
           `COALESCE(d.value->'removed', '[]'::jsonb)) v ` +
-          `WHERE lower(v) = $${args.length})`
+          `WHERE lower(v) = $${args.length} AND ` +
+          `split_part(regexp_replace(lower(d.key), '^oid[.]', ''), ';', 1) ` +
+          `<> ALL($${hidden}::text[]))`
       );
     }
     if (filters.from !== undefined) {

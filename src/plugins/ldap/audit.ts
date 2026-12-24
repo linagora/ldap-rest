@@ -34,6 +34,7 @@ import {
   isAuthzRefusal,
 } from '../../lib/errors.js';
 import { extractLdapCode } from '../../lib/ldapCodes.js';
+import { filterAttributeKey } from '../../lib/ldapFilter.js';
 import { UnusableBackend } from '../../lib/storage/store.js';
 
 import {
@@ -305,6 +306,7 @@ export default class LdapAudit extends DmPlugin {
   }
 
   private topology(): AuditTopology {
+    const hidden = this.neverReturned();
     return {
       linkAttr: this.config.ldap_organization_link_attribute,
       topOrg: this.config.ldap_top_organization,
@@ -316,6 +318,7 @@ export default class LdapAudit extends DmPlugin {
         .map(c => c.toLowerCase())
         .filter(c => c !== 'top'),
       isBinaryAttribute: this.binaryTest,
+      isHiddenAttribute: name => hidden.has(filterAttributeKey(name)),
       ignoreDeltaAttributes: this.followedOperationalAttributes,
     };
   }
@@ -476,11 +479,15 @@ export default class LdapAudit extends DmPlugin {
     // caller may read — not from the rows: the History never enumerates its own
     // organizations (no cap), and the scope is pushed whole into the query.
     const scope = await this.scopeFor(scopers, req);
+    // A record may be older than the schema that hides one of its attributes
+    await this.readHiddenTypes();
+    const hidden = this.neverReturned();
+    filters.hiddenAttributes = [...hidden];
     const rows = await store.page(filters, scope, limit + 1, cursor);
     const hasMore = rows.length > limit;
     const page = rows.slice(0, limit);
     return {
-      entries: page.map(toHistoryEntry),
+      entries: page.map(row => toHistoryEntry(row, hidden)),
       ...(hasMore && page.length ? { cursor: page[page.length - 1].id } : {}),
     };
   }
@@ -597,7 +604,11 @@ function parseHistoryQuery(query: Static<typeof AuditHistoryQuery>): {
   };
 }
 
-function toHistoryEntry(row: AuditRow): Static<typeof AuditRecordSchema> {
+/** A stored record as answered, the `hidden` attributes redacted. */
+function toHistoryEntry(
+  row: AuditRow,
+  hidden: ReadonlySet<string>
+): Static<typeof AuditRecordSchema> {
   return {
     time: row.time,
     ...(row.actor ? { actor: row.actor } : {}),
@@ -609,6 +620,11 @@ function toHistoryEntry(row: AuditRow): Static<typeof AuditRecordSchema> {
     operation: row.operation,
     ...(row.org ? { org: row.org } : {}),
     ...(row.orgTo ? { orgTo: row.orgTo } : {}),
-    deltas: row.deltas,
+    deltas: Object.fromEntries(
+      Object.entries(row.deltas).map(([name, delta]) => [
+        name,
+        hidden.has(filterAttributeKey(name)) ? { changed: true } : delta,
+      ])
+    ),
   };
 }

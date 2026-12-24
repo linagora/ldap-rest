@@ -6,6 +6,9 @@
 
 - Organization searches: `q` no longer looks in attributes the API never
   returns.
+- `core/ldap/audit`: an attribute marked `neverReturn` is recorded and answered
+  as changed only
+  ([details](docs/usage/plugins/ldap/audit.md#redaction)).
 
 ## v2.15.3 (2026-12-24)
 
