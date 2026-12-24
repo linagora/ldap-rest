@@ -306,11 +306,14 @@ export default abstract class DmPlugin {
    * answer mixing entities has to honour all of them, or `/users/<uid>` hides
    * a password hash that `/organizations/<org>/subnodes` hands out.
    *
+   * Compared by attribute type, as {@link readHiddenTypes} last read them:
+   * a handler awaits it first.
+   *
    * @param data an entry, a list of entries, or entries keyed by identifier
    * @returns the same shape, without the hidden attributes
    */
   protected hideNeverReturn<T>(data: T): T {
-    const hidden = this.hiddenEverywhere();
+    const hidden = this.hiddenByType(this.hiddenEverywhere());
     if (hidden.size === 0 || !data || typeof data !== 'object') return data;
     // Only a plain object is an entry: projecting an array as one turns it
     // into an object keyed by index.
@@ -324,6 +327,50 @@ export default abstract class DmPlugin {
     return Object.fromEntries(
       Object.entries(data).map(([key, entry]) => [key, project(entry)])
     ) as T;
+  }
+
+  /**
+   * Read the directory schema, for the answer about to be projected to hide
+   * attributes under every name of their types.
+   *
+   * @param named whether the client named the attributes it wants: it may
+   *        have used any name of a type, so the answer is refused without the
+   *        schema. Otherwise it is logged, and the types of the last schema
+   *        read are used, or the declared names alone.
+   * @throws ServiceUnavailableError when the schema cannot be read and
+   *         `named` is set
+   */
+  protected async readHiddenTypes(named = false): Promise<void> {
+    try {
+      await schemaForHiding(() => this.server.ldap.schemaIndex());
+      this.hiddenTypesWarned = false;
+    } catch (err) {
+      if (named) throw err;
+      if (this.hiddenTypesWarned) return;
+      this.hiddenTypesWarned = true;
+      this.logger.warn(
+        `${this.name}: ${err instanceof Error ? err.message : String(err)}; ` +
+          'attributes are hidden ' +
+          (this.server.ldap.lastSchemaIndex()?.schema.attributeTypes.length
+            ? 'by the types last read'
+            : 'by name only')
+      );
+    }
+  }
+
+  /** Whether the last schema read failed, so a failure is logged once */
+  private hiddenTypesWarned = false;
+
+  /**
+   * Hidden names with every name of their types, as far as the schema last
+   * read tells.
+   *
+   * @param hidden lowercased attribute names
+   * @returns the same set while no schema was read
+   */
+  protected hiddenByType(hidden: ReadonlySet<string>): ReadonlySet<string> {
+    const index = this.server.ldap?.lastSchemaIndex();
+    return index ? resolveHiddenTypes(hidden, index).names : hidden;
   }
 
   /**

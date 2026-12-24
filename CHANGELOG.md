@@ -7,6 +7,8 @@
 - Group and flat entity lists: a `match` on an attribute the API never returns
   is refused
   ([details](docs/usage/plugins/ldap/flat-generic.md#attributes-a-client-never-receives)).
+- Group, organization and flat entity answers hide an attribute under every
+  name of its type, not only the one its schema declares.
 
 ## v2.15.2 (2026-12-22)
 

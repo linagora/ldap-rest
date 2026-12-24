@@ -437,8 +437,9 @@ export default class LdapGroups extends DmPlugin {
      *         schema: { $ref: '#/components/schemas/Error' }
      *   '503':
      *     description: |
-     *       `match` names attributes and the directory schema, needed to
-     *       tell whether one is hidden, could not be read.
+     *       `match` names attributes, or `attributes` was given, and the
+     *       directory schema, needed to tell whether one is hidden, could
+     *       not be read.
      *     content:
      *       application/json:
      *         schema: { $ref: '#/components/schemas/Error' }
@@ -487,6 +488,7 @@ export default class LdapGroups extends DmPlugin {
           args.filter = args.filter ? `(&${byId}${args.filter})` : byId;
         }
         if (query.attributes) args.attributes = query.attributes.split(',');
+        await this.readHiddenTypes(Boolean(query.attributes));
         const limit = query.limit;
         let listed: { entries: LdapList; truncated: boolean };
         try {
@@ -971,6 +973,7 @@ export default class LdapGroups extends DmPlugin {
       if (result.searchEntries.length === 0) {
         throw new NotFoundError('Group not found');
       }
+      await this.readHiddenTypes();
       res.json(
         this.hideNeverReturn(this.withoutDummyMember(result.searchEntries[0]))
       );

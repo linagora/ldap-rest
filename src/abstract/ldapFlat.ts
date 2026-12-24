@@ -45,6 +45,7 @@ import {
   modifiedAttributeNames,
   toDirectoryEntry,
   neverReturnAttributes,
+  withoutAttributes,
   assertClientMaySet,
   declaredStates,
 } from '../config/schema.js';
@@ -432,9 +433,8 @@ export default abstract class LdapFlat extends DmPlugin {
 
   /**
    * Remove the `hidden` attributes (`neverReturn` and credential) from an
-   * entry about to be serialised. LDAP attribute names are case-insensitive
-   * and may carry options (`userPassword;binary`), so both are normalised
-   * before comparison.
+   * entry about to be serialised, under every name of their types as
+   * {@link readHiddenTypes} last read them: a handler awaits it first.
    *
    * @param entry entry as read from the directory
    * @param hidden the attributes to leave out, when the caller projects many
@@ -444,13 +444,7 @@ export default abstract class LdapFlat extends DmPlugin {
     entry: T,
     hidden = this.hiddenAttributes()
   ): T {
-    if (hidden.size === 0) return entry;
-    const out: Record<string, unknown> = {};
-    for (const [name, value] of Object.entries(entry)) {
-      if (hidden.has(name.split(';')[0].toLowerCase())) continue;
-      out[name] = value;
-    }
-    return out as T;
+    return withoutAttributes(entry, this.hiddenByType(hidden));
   }
 
   /**
@@ -773,8 +767,8 @@ export default abstract class LdapFlat extends DmPlugin {
      *           error: "Too many entries to list at once: the directory's size limit was exceeded. Narrow the search, or pass `limit`."
      *   '503':
      *     description: |
-     *       `attribute` was given and the directory schema, needed to tell
-     *       whether it is hidden, could not be read.
+     *       `attribute` or `attributes` was given and the directory schema,
+     *       needed to tell whether one is hidden, could not be read.
      *     content:
      *       application/json:
      *         schema: { $ref: '#/components/schemas/Error' }
@@ -810,6 +804,7 @@ export default abstract class LdapFlat extends DmPlugin {
           args.filter =
             filters.length === 1 ? filters[0] : `(&${filters.join('')})`;
         if (query.attributes) args.attributes = query.attributes.split(',');
+        await this.readHiddenTypes(Boolean(query.attributes));
         const limit = query.limit;
 
         let listed: { entries: LdapList; truncated: boolean };
@@ -1204,6 +1199,7 @@ export default abstract class LdapFlat extends DmPlugin {
       if (result.searchEntries.length === 0) {
         throw new NotFoundError(`${this.singularName} not found`);
       }
+      await this.readHiddenTypes();
       res.json(this.project(result.searchEntries[0]));
     } catch (err) {
       // LDAP NoSuchObjectError (code 32) means not found
@@ -1258,6 +1254,7 @@ export default abstract class LdapFlat extends DmPlugin {
       { paged: false, scope: 'base', attributes: [this.mainAttribute] },
       this.creationOf(id).dn
     )) as SearchResult;
+    await this.readHiddenTypes();
     return created(res, this.project(written.searchEntries[0]));
   }
 

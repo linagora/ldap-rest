@@ -793,6 +793,11 @@ class ldapActions {
     return this.schema.schemaIndex();
   }
 
+  /** See {@link DirectorySchema.lastSchemaIndex}. */
+  lastSchemaIndex(): SchemaIndex | undefined {
+    return this.schema.lastSchemaIndex();
+  }
+
   /** See {@link DirectorySchema.knowAttributeNames}. */
   knowAttributeNames(names: Iterable<string>): void {
     this.schema.knowAttributeNames(names);

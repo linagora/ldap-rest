@@ -1749,7 +1749,7 @@
             "description": "Internal server error"
           },
           "503": {
-            "description": "`match` names attributes and the directory schema, needed to\ntell whether one is hidden, could not be read.\n",
+            "description": "`match` names attributes, or `attributes` was given, and the\ndirectory schema, needed to tell whether one is hidden, could\nnot be read.\n",
             "content": {
               "application/json": {
                 "schema": {
@@ -9074,7 +9074,7 @@
             "description": "Internal server error"
           },
           "503": {
-            "description": "`attribute` was given and the directory schema, needed to tell\nwhether it is hidden, could not be read.\n",
+            "description": "`attribute` or `attributes` was given and the directory schema,\nneeded to tell whether one is hidden, could not be read.\n",
             "content": {
               "application/json": {
                 "schema": {
