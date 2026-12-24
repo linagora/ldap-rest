@@ -873,6 +873,7 @@ abstract class DmPlugin {
     // (undocumented)
     api?(app: Express_2): MaybePromise<void>;
     assertComposition?(): MaybePromise<void>;
+    protected checkClientFilter(filter: string, hidden?: ReadonlySet<string>): Promise<void>;
     close?(): MaybePromise<void>;
     computesReference?(holder: string, attribute: string): Promise<boolean>;
     // (undocumented)
@@ -887,6 +888,7 @@ abstract class DmPlugin {
     // (undocumented)
     getConfigApiData?(): MaybePromise<Record<string, unknown> | undefined>;
     health?(): MaybePromise<HealthStatus>;
+    protected hiddenByType(hidden: ReadonlySet<string>): ReadonlySet<string>;
     protected hideNeverReturn<T>(data: T): T;
     // (undocumented)
     hookBus: HookBus;
@@ -901,6 +903,7 @@ abstract class DmPlugin {
     options<T extends OptionSet>(definitions: T): OptionsOf<T>;
     organizationPointers?: string[];
     provides?: ServiceProvider<unknown>[];
+    protected readHiddenTypes(named?: boolean): Promise<void>;
     // (undocumented)
     registeredHooks: Hooks;
     protected requirePlugin<T extends DmPlugin>(name: string): T | null;
@@ -1160,6 +1163,7 @@ class ldapActions {
     forRequest(req: Request_2): RequestBoundLdap;
     invalidateCache(dn: string): void;
     knowAttributeNames(names: Iterable<string>): void;
+    lastSchemaIndex(): SchemaIndex | undefined;
     // (undocumented)
     logger: winston.Logger;
     // (undocumented)

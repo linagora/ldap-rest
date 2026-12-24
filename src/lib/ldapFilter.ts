@@ -32,7 +32,7 @@ export function filterAttributeNames(filter: unknown): string[] {
 /**
  * An attribute description as LDAP compares it: no `oid.` prefix, no options.
  *
- * @param name attribute description from a filter
+ * @param name attribute description, from a filter or an entry
  * @returns its lowercased base name
  */
 export function filterAttributeKey(name: string): string {

@@ -17,7 +17,6 @@
  */
 import { Type } from '@sinclair/typebox';
 import type { Express, Request } from 'express';
-import { FilterParser } from 'ldapts';
 import type { SearchOptions, SearchResult } from 'ldapts';
 
 import DmPlugin, { defineRoute, type Role } from '../../abstract/plugin.js';
@@ -30,11 +29,16 @@ import {
   ForbiddenError,
   isAuthzRefusal,
   NotFoundError,
-  ServiceUnavailableError,
 } from '../../lib/errors.js';
 import type { LdapSchema, SchemaIndex } from '../../lib/ldapSchema.js';
 import { outsideRequest } from '../../lib/requestContext.js';
-import { filterAttributeNames } from '../../lib/ldapFilter.js';
+import {
+  assertFilterTestsNoHidden,
+  hiddenTypesUnknown,
+  parseClientFilter,
+  resolveHiddenTypes,
+} from '../../lib/hiddenAttributes.js';
+import { filterAttributeKey } from '../../lib/ldapFilter.js';
 
 /**
  * Shared OpenAPI schemas surfaced by this plugin. Picked up by
@@ -154,17 +158,16 @@ export default class LdapRaw extends DmPlugin {
   /** Attributes never returned, whatever the request (lowercase) */
   hiddenAttributes: Set<string>;
   /**
-   * The hidden attributes resolved to their directory types: OID and every
-   * name the schema gives them, once it has been read. Undefined until then,
-   * when only the configured names are compared.
+   * The hidden attributes resolved to their directory types, supertypes
+   * included: OID and every name the schema gives them, once it has been
+   * read. Undefined until then, when only the configured names are compared.
    */
-  private hiddenTypeNames?: Set<string>;
+  private hiddenTypeNames?: ReadonlySet<string>;
   /**
    * The hidden types plus their supertypes, which a filter assertion also
-   * tests (RFC 4511 §4.5.1.7.1). A result still answers under the subtype's
-   * own name, so only the filter check reads this set.
+   * tests (RFC 4511 §4.5.1.7.1).
    */
-  private hiddenFilterNames?: Set<string>;
+  private hiddenFilterNames?: ReadonlySet<string>;
   /** True when credential attributes are served instead of being hidden */
   showSecrets: boolean;
   /** Maximum entries returned by a search or a children listing */
@@ -233,45 +236,27 @@ export default class LdapRaw extends DmPlugin {
   private async hiddenNames(): Promise<ReadonlySet<string>> {
     if (this.hiddenAttributes.size === 0) return this.hiddenAttributes;
     if (this.hiddenTypeNames) return this.hiddenTypeNames;
-    const names = new Set(this.hiddenAttributes);
     let index: SchemaIndex;
     try {
       index = await this.getSchemaIndex();
     } catch (err) {
       // Serving an entry without resolving the type could answer a hidden
       // value under an alias or an OID: refuse instead of guessing
-      throw new ServiceUnavailableError(
-        'The directory schema is needed to hide attributes by type: ' +
-          `${err instanceof Error ? err.message : String(err)}`
-      );
+      throw hiddenTypesUnknown(err);
     }
-    const filterNames = new Set(names);
-    for (const hidden of this.hiddenAttributes) {
-      const type = index.getAttributeType(hidden.replace(/^oid\./i, ''));
-      if (!type) continue;
-      let current: typeof type | undefined = type;
-      const seen = new Set<string>();
-      while (current && !seen.has(current.oid)) {
-        seen.add(current.oid);
-        for (const set of [names, filterNames]) {
-          set.add(current.oid.toLowerCase());
-          for (const name of current.names) set.add(name.toLowerCase());
-        }
-        current = current.sup ? index.getAttributeType(current.sup) : undefined;
-      }
-    }
-    this.hiddenTypeNames = names;
+    const { filterNames } = resolveHiddenTypes(
+      new Set(this.hiddenAttributes),
+      index
+    );
+    // An entry served here leaves out the supertypes too
+    this.hiddenTypeNames = filterNames;
     this.hiddenFilterNames = filterNames;
-    return names;
+    return filterNames;
   }
 
   /** Whether an attribute description names one of the hidden types */
   private isHidden(name: string, hidden: ReadonlySet<string>): boolean {
-    const base = name
-      .replace(/^oid\./i, '')
-      .split(';')[0]
-      .trim()
-      .toLowerCase();
+    const base = filterAttributeKey(name);
     // A name added after the types were resolved still hides what it names
     return this.hiddenAttributes.has(base) || hidden.has(base);
   }
@@ -292,31 +277,12 @@ export default class LdapRaw extends DmPlugin {
    *   hidden attribute
    */
   checkFilter(filter: string, hidden: ReadonlySet<string>): void {
-    let parsed: unknown;
-    try {
-      parsed = FilterParser.parseString(filter);
-    } catch (err) {
-      const detail = err instanceof Error ? err.message : String(err);
-      throw new BadRequestError(
-        `Invalid LDAP filter ${JSON.stringify(filter)}: ${detail}. ` +
-          'A filter must be parenthesised, e.g. (cn=foo) or (|(cn=*foo*)(ou=*foo*))'
-      );
-    }
-    for (const name of filterAttributeNames(parsed)) {
-      // An extensible match without an attribute runs over every attribute
-      if (name === '') {
-        if (hidden.size > 0)
-          throw new BadRequestError(
-            'The filter matches on every attribute, which the raw API does ' +
-              'not expose while attributes are hidden'
-          );
-        continue;
-      }
-      if (this.isHidden(name, hidden))
-        throw new BadRequestError(
-          'The filter tests an attribute the raw API does not expose'
-        );
-    }
+    assertFilterTestsNoHidden(
+      parseClientFilter(filter),
+      // A name added after the types were resolved is still refused
+      new Set([...this.hiddenAttributes, ...hidden]),
+      'the raw API'
+    );
   }
 
   /**

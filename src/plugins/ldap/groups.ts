@@ -422,8 +422,9 @@ export default class LdapGroups extends DmPlugin {
      *             member: []
      *   '400':
      *     description: |
-     *       Invalid `match` query, `limit` is not a positive integer, or
-     *       `ids` names more than 200 groups.
+     *       Invalid `match` query, `match` or `attribute` tests an
+     *       attribute the listing never returns, `limit` is not a positive
+     *       integer, or `ids` names more than 200 groups.
      *     content:
      *       application/json:
      *         schema: { $ref: '#/components/schemas/Error' }
@@ -431,6 +432,14 @@ export default class LdapGroups extends DmPlugin {
      *     description: |
      *       No `limit` was given and more groups match than the directory
      *       will list in one answer (LDAP `sizeLimitExceeded`).
+     *     content:
+     *       application/json:
+     *         schema: { $ref: '#/components/schemas/Error' }
+     *   '503':
+     *     description: |
+     *       `match` names attributes, or `attributes` was given, and the
+     *       directory schema, needed to tell whether one is hidden, could
+     *       not be read.
      *     content:
      *       application/json:
      *         schema: { $ref: '#/components/schemas/Error' }
@@ -449,6 +458,7 @@ export default class LdapGroups extends DmPlugin {
             // RDN attribute whatever was asked answered "no entry matches"
             // to every search by mail address the console sends.
             args.filter = substringSearchFilter(query.match, query.attribute);
+            await this.checkClientFilter(args.filter);
           } else if (/=/.test(query.match)) {
             // Custom filter syntax - validate strictly to prevent LDAP injection
             // A client asks for `(member=<DN>)`, and a DN holds `.`, `@` and
@@ -461,6 +471,7 @@ export default class LdapGroups extends DmPlugin {
             }
             // Use as-is (backward compatibility for advanced queries)
             args.filter = query.match;
+            await this.checkClientFilter(args.filter);
           } else {
             // Simple value - escape to prevent LDAP injection
             const escapedMatch = escapeLdapFilter(query.match);
@@ -477,6 +488,7 @@ export default class LdapGroups extends DmPlugin {
           args.filter = args.filter ? `(&${byId}${args.filter})` : byId;
         }
         if (query.attributes) args.attributes = query.attributes.split(',');
+        await this.readHiddenTypes(Boolean(query.attributes));
         const limit = query.limit;
         let listed: { entries: LdapList; truncated: boolean };
         try {
@@ -961,6 +973,7 @@ export default class LdapGroups extends DmPlugin {
       if (result.searchEntries.length === 0) {
         throw new NotFoundError('Group not found');
       }
+      await this.readHiddenTypes();
       res.json(
         this.hideNeverReturn(this.withoutDummyMember(result.searchEntries[0]))
       );

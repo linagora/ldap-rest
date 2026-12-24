@@ -205,6 +205,13 @@ export default class LdapOrganizations extends DmPlugin {
     if (file) this.schema = await loadEntitySchema(this, file, 'organization');
   }
 
+  /** What was read, without the attributes no client receives. */
+  private async withoutHidden<T>(read: Promise<T>): Promise<T> {
+    const data = await read;
+    await this.readHiddenTypes();
+    return this.hideNeverReturn(data);
+  }
+
   /**
    * API routes for LDAP organizations
    * @param app Express application
@@ -240,7 +247,7 @@ export default class LdapOrganizations extends DmPlugin {
       path: `${this.config.api_prefix}/v1/ldap/organizations/top`,
       handler: async ({ req, res }) => {
         await tryMethodData(res, async () =>
-          this.hideNeverReturn(await this.getOrganisationTop(req))
+          this.withoutHidden(this.getOrganisationTop(req))
         );
       },
     });
@@ -283,7 +290,7 @@ export default class LdapOrganizations extends DmPlugin {
       handler: async ({ req, params, res }) => {
         const dn = params.dn;
         await tryMethodData(res, async () =>
-          this.hideNeverReturn(await this.getOrganisationByDn(dn, req))
+          this.withoutHidden(this.getOrganisationByDn(dn, req))
         );
       },
     });
@@ -350,7 +357,7 @@ export default class LdapOrganizations extends DmPlugin {
       handler: async ({ req, params, res }) => {
         const dn = params.dn;
         await tryMethodData(res, async () =>
-          this.hideNeverReturn(await this.getOrganisationSubnodes(dn, req))
+          this.withoutHidden(this.getOrganisationSubnodes(dn, req))
         );
       },
     });
@@ -403,9 +410,7 @@ export default class LdapOrganizations extends DmPlugin {
       handler: async ({ req, params, query, res }) => {
         const dn = params.dn;
         await tryMethodData(res, async () =>
-          this.hideNeverReturn(
-            await this.searchOrganisationSubnodes(dn, query.q, req)
-          )
+          this.withoutHidden(this.searchOrganisationSubnodes(dn, query.q, req))
         );
       },
     });
@@ -468,9 +473,7 @@ export default class LdapOrganizations extends DmPlugin {
       handler: async ({ req, params, query, res }) => {
         const dn = params.dn;
         await tryMethodData(res, async () =>
-          this.hideNeverReturn(
-            await this.searchOrganisationTree(dn, query.q, req)
-          )
+          this.withoutHidden(this.searchOrganisationTree(dn, query.q, req))
         );
       },
     });

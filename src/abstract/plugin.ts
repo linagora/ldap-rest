@@ -29,6 +29,12 @@ import {
 } from '../config/options.js';
 import configArgs from '../config/args.js';
 import { SECRET_ATTRIBUTES } from '../lib/secretAttributes.js';
+import {
+  assertFilterTestsNoHidden,
+  parseClientFilter,
+  resolveHiddenTypes,
+  schemaForHiding,
+} from '../lib/hiddenAttributes.js';
 import type { AttributesList, SearchResult } from '../lib/ldapActions.js';
 import { escapeLdapFilter } from '../lib/utils.js';
 
@@ -300,11 +306,14 @@ export default abstract class DmPlugin {
    * answer mixing entities has to honour all of them, or `/users/<uid>` hides
    * a password hash that `/organizations/<org>/subnodes` hands out.
    *
+   * Compared by attribute type, as {@link readHiddenTypes} last read them:
+   * a handler awaits it first.
+   *
    * @param data an entry, a list of entries, or entries keyed by identifier
    * @returns the same shape, without the hidden attributes
    */
   protected hideNeverReturn<T>(data: T): T {
-    const hidden = this.hiddenEverywhere();
+    const hidden = this.hiddenByType(this.hiddenEverywhere());
     if (hidden.size === 0 || !data || typeof data !== 'object') return data;
     // Only a plain object is an entry: projecting an array as one turns it
     // into an object keyed by index.
@@ -318,6 +327,75 @@ export default abstract class DmPlugin {
     return Object.fromEntries(
       Object.entries(data).map(([key, entry]) => [key, project(entry)])
     ) as T;
+  }
+
+  /**
+   * Read the directory schema, for the answer about to be projected to hide
+   * attributes under every name of their types.
+   *
+   * @param named whether the client named the attributes it wants: it may
+   *        have used any name of a type, so the answer is refused without the
+   *        schema. Otherwise it is logged, and the types of the last schema
+   *        read are used, or the declared names alone.
+   * @throws ServiceUnavailableError when the schema cannot be read and
+   *         `named` is set
+   */
+  protected async readHiddenTypes(named = false): Promise<void> {
+    try {
+      await schemaForHiding(() => this.server.ldap.schemaIndex());
+      this.hiddenTypesWarned = false;
+    } catch (err) {
+      if (named) throw err;
+      if (this.hiddenTypesWarned) return;
+      this.hiddenTypesWarned = true;
+      this.logger.warn(
+        `${this.name}: ${err instanceof Error ? err.message : String(err)}; ` +
+          'attributes are hidden ' +
+          (this.server.ldap.lastSchemaIndex()?.schema.attributeTypes.length
+            ? 'by the types last read'
+            : 'by name only')
+      );
+    }
+  }
+
+  /** Whether the last schema read failed, so a failure is logged once */
+  private hiddenTypesWarned = false;
+
+  /**
+   * Hidden names with every name of their types, as far as the schema last
+   * read tells.
+   *
+   * @param hidden lowercased attribute names
+   * @returns the same set while no schema was read
+   */
+  protected hiddenByType(hidden: ReadonlySet<string>): ReadonlySet<string> {
+    const index = this.server.ldap?.lastSchemaIndex();
+    return index ? resolveHiddenTypes(hidden, index).names : hidden;
+  }
+
+  /**
+   * Refuse a filter written by a client when it tests an attribute the
+   * answer hides, under any name of its type or through a supertype. Give it
+   * the client's part only, not the clauses the server adds.
+   *
+   * @param filter the client's filter
+   * @param hidden lowercased names of what the answer hides, by default what
+   *        {@link hideNeverReturn} does
+   * @throws BadRequestError when the filter is malformed or tests a hidden
+   *         attribute
+   * @throws ServiceUnavailableError when the directory schema cannot be read
+   */
+  protected async checkClientFilter(
+    filter: string,
+    hidden: ReadonlySet<string> = this.hiddenEverywhere()
+  ): Promise<void> {
+    const parsed = parseClientFilter(filter);
+    const index = await schemaForHiding(() => this.server.ldap.schemaIndex());
+    assertFilterTestsNoHidden(
+      parsed,
+      resolveHiddenTypes(hidden, index).filterNames,
+      'this listing'
+    );
   }
 
   /**
