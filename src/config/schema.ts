@@ -4,6 +4,7 @@ import type {
   ModifyRequest,
 } from '../lib/ldapActions.js';
 import { BadRequestError } from '../lib/errors.js';
+import { filterAttributeKey } from '../lib/ldapFilter.js';
 import {
   assertRfc4514Escapes,
   getCompiledRegex,
@@ -567,7 +568,8 @@ export function neverReturnAttributes(
  * Copy an entry without the attributes of a hidden set.
  *
  * @param entry entry about to be serialised
- * @param hidden lowercased attribute names to leave out
+ * @param hidden lowercased attribute names to leave out, whatever the options
+ *        or the `OID.` prefix they are answered with
  * @returns the entry itself when nothing is hidden, a filtered copy otherwise
  */
 export function withoutAttributes<T extends object>(
@@ -577,7 +579,7 @@ export function withoutAttributes<T extends object>(
   if (hidden.size === 0) return entry;
   const out: Record<string, unknown> = {};
   for (const [name, value] of Object.entries(entry)) {
-    if (hidden.has(name.split(';')[0].toLowerCase())) continue;
+    if (hidden.has(filterAttributeKey(name))) continue;
     out[name] = value;
   }
   return out as T;

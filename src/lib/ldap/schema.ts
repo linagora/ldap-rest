@@ -394,6 +394,14 @@ export default class DirectorySchema {
   }
 
   /**
+   * The schema {@link schemaIndex} last read, however old, for code that
+   * cannot wait for a read. Undefined before the first one.
+   */
+  lastSchemaIndex(): SchemaIndex | undefined {
+    return this.schemaCache?.index;
+  }
+
+  /**
    * Say how this server spells attribute names: a schema loaded by a plugin
    * names its attributes as the plugins compare them. The first spelling of
    * a name wins.

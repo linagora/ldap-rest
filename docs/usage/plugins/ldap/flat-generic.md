@@ -286,6 +286,11 @@ to read it" a projection rather than an authorization engine:
 Attributes holding credentials (`userPassword`, `pwdHistory`,
 `sambaNTPassword`…) are treated so whatever the schema says.
 
+An attribute is hidden under every name the directory schema gives its type,
+OID included, so any of them may be marked. While that schema cannot be read,
+a list asked for named `attributes` is refused with 503; the other answers are
+served, hiding the names known so far, and a warning is logged.
+
 Nor can a list search them: `match` with an `attribute` naming one is refused
 with 400, whether by its name, an alias or a type it derives from. The
 directory schema gives those names; while it cannot be read, a search naming

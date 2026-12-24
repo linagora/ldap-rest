@@ -25,6 +25,7 @@ import {
   schemaAttribute,
   type Schema,
 } from '../../../src/config/schema';
+import { parseSchema, SchemaIndex } from '../../../src/lib/ldapSchema';
 import { SECRET_ATTRIBUTES } from '../../../src/lib/secretAttributes';
 import type { BadRequestError } from '../../../src/lib/errors';
 import {
@@ -166,6 +167,38 @@ describe('Schema guards on every route', function () {
         attributes: { secretNote: { type: 'string', neverReturn: true } },
       };
       expect(plugin.hide(entry)).to.deep.equal({ dn: 'uid=a', uid: 'a' });
+    });
+
+    it('should follow the directory schema last read', () => {
+      let index: SchemaIndex | undefined;
+      const plugin = new Probe({
+        config: {},
+        logger: console,
+        hooks: {},
+        ldap: { lastSchemaIndex: () => index },
+        loadedPlugins: {
+          users: {
+            schema: {
+              strict: false,
+              attributes: { surname: { type: 'string', neverReturn: true } },
+            },
+          },
+        },
+      } as unknown as DM);
+      const directory = (definition: string): SchemaIndex =>
+        new SchemaIndex(parseSchema({ attributeTypes: [definition] }));
+      const entry = { dn: 'uid=a', surname: 'x', sn: 'y', '2.5.4.4': 'z' };
+
+      // None read: the declared name alone
+      expect(plugin.hide(entry)).to.deep.equal({
+        dn: 'uid=a',
+        sn: 'y',
+        '2.5.4.4': 'z',
+      });
+      index = directory("( 2.5.4.4 NAME 'surname' )");
+      expect(plugin.hide(entry)).to.deep.equal({ dn: 'uid=a', sn: 'y' });
+      index = directory("( 2.5.4.4 NAME ( 'sn' 'surname' ) )");
+      expect(plugin.hide(entry)).to.deep.equal({ dn: 'uid=a' });
     });
   });
 

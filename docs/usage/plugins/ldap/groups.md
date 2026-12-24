@@ -68,7 +68,8 @@ GET /api/v1/ldap/groups
   cannot answer; it is combined with `ids`. Neither form may test an
   attribute the API never returns: see
   [Attributes a client never receives](flat-generic.md#attributes-a-client-never-receives)
-- `attributes` (optional): Comma-separated list of attributes to return
+- `attributes` (optional): Comma-separated list of attributes to return;
+  refused with 503 while the directory schema cannot be read
 - `ids` (optional): Comma-separated group names (`cn`) to read, each matched
   exactly, at most 200, combined with `match` when both are given. Empty
   names nothing: the answer is `{}`
