@@ -839,6 +839,7 @@ abstract class DmPlugin {
     // (undocumented)
     api?(app: Express_2): MaybePromise<void>;
     assertComposition?(): MaybePromise<void>;
+    protected checkClientFilter(filter: string, hidden?: ReadonlySet<string>): Promise<void>;
     close?(): MaybePromise<void>;
     computesReference?(holder: string, attribute: string): Promise<boolean>;
     // (undocumented)

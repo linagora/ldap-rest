@@ -29,6 +29,12 @@ import {
 } from '../config/options.js';
 import configArgs from '../config/args.js';
 import { SECRET_ATTRIBUTES } from '../lib/secretAttributes.js';
+import {
+  assertFilterTestsNoHidden,
+  parseClientFilter,
+  resolveHiddenTypes,
+  schemaForHiding,
+} from '../lib/hiddenAttributes.js';
 import type { AttributesList, SearchResult } from '../lib/ldapActions.js';
 import { escapeLdapFilter } from '../lib/utils.js';
 
@@ -318,6 +324,31 @@ export default abstract class DmPlugin {
     return Object.fromEntries(
       Object.entries(data).map(([key, entry]) => [key, project(entry)])
     ) as T;
+  }
+
+  /**
+   * Refuse a filter written by a client when it tests an attribute the
+   * answer hides, under any name of its type or through a supertype. Give it
+   * the client's part only, not the clauses the server adds.
+   *
+   * @param filter the client's filter
+   * @param hidden lowercased names of what the answer hides, by default what
+   *        {@link hideNeverReturn} does
+   * @throws BadRequestError when the filter is malformed or tests a hidden
+   *         attribute
+   * @throws ServiceUnavailableError when the directory schema cannot be read
+   */
+  protected async checkClientFilter(
+    filter: string,
+    hidden: ReadonlySet<string> = this.hiddenEverywhere()
+  ): Promise<void> {
+    const parsed = parseClientFilter(filter);
+    const index = await schemaForHiding(() => this.server.ldap.schemaIndex());
+    assertFilterTestsNoHidden(
+      parsed,
+      resolveHiddenTypes(hidden, index).filterNames,
+      'this listing'
+    );
   }
 
   /**

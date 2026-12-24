@@ -65,7 +65,9 @@ GET /api/v1/ldap/groups
   of an account. Anything else is refused with 400, notably `\` (it escapes
   in a filter, so a DN needing escapes cannot be expressed), `+`, `/` and `!`. A raw filter is not
   combined with `attribute`, which builds a substring filter that `member`
-  cannot answer; it is combined with `ids`.
+  cannot answer; it is combined with `ids`. Neither form may test an
+  attribute the API never returns: see
+  [Attributes a client never receives](flat-generic.md#attributes-a-client-never-receives)
 - `attributes` (optional): Comma-separated list of attributes to return
 - `ids` (optional): Comma-separated group names (`cn`) to read, each matched
   exactly, at most 200, combined with `match` when both are given. Empty

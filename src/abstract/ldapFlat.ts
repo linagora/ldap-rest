@@ -756,9 +756,9 @@ export default abstract class LdapFlat extends DmPlugin {
      *             mail: bob@example.com
      *   '400':
      *     description: |
-     *       Invalid LDAP attribute name in `attribute` parameter, `limit`
-     *       is not a positive integer, or `ids` names more than 200
-     *       identifiers.
+     *       Invalid LDAP attribute name in `attribute` parameter, or one
+     *       the listing never returns, `limit` is not a positive integer,
+     *       or `ids` names more than 200 identifiers.
      *     content:
      *       application/json:
      *         schema: { $ref: '#/components/schemas/Error' }
@@ -771,6 +771,13 @@ export default abstract class LdapFlat extends DmPlugin {
      *         schema: { $ref: '#/components/schemas/Error' }
      *         example:
      *           error: "Too many entries to list at once: the directory's size limit was exceeded. Narrow the search, or pass `limit`."
+     *   '503':
+     *     description: |
+     *       `attribute` was given and the directory schema, needed to tell
+     *       whether it is hidden, could not be read.
+     *     content:
+     *       application/json:
+     *         schema: { $ref: '#/components/schemas/Error' }
      */
     // List entries
     defineRoute(app, {
@@ -795,7 +802,9 @@ export default abstract class LdapFlat extends DmPlugin {
           );
         }
         if (query.match && query.attribute) {
-          filters.push(substringSearchFilter(query.match, query.attribute));
+          const search = substringSearchFilter(query.match, query.attribute);
+          await this.checkClientFilter(search, this.hiddenAttributes());
+          filters.push(search);
         }
         if (filters.length > 0)
           args.filter =

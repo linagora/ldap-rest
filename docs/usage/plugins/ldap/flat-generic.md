@@ -283,6 +283,16 @@ to read it" a projection rather than an authorization engine:
 }
 ```
 
+Attributes holding credentials (`userPassword`, `pwdHistory`,
+`sambaNTPassword`…) are treated so whatever the schema says.
+
+Nor can a list search them: `match` with an `attribute` naming one is refused
+with 400, whether by its name, an alias or a type it derives from. The
+directory schema gives those names; while it cannot be read, a search naming
+attributes is refused with 503. The group list applies the same rule to its
+raw filters, and leaves out what the schema of any loaded entity marks
+`neverReturn`.
+
 ### Deriving the identifier
 
 When the RDN is not something a person chooses, `generatedFrom` says where it

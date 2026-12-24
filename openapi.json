@@ -1720,7 +1720,7 @@
             }
           },
           "400": {
-            "description": "Invalid `match` query, `limit` is not a positive integer, or\n`ids` names more than 200 groups.\n",
+            "description": "Invalid `match` query, `match` or `attribute` tests an\nattribute the listing never returns, `limit` is not a positive\ninteger, or `ids` names more than 200 groups.\n",
             "content": {
               "application/json": {
                 "schema": {
@@ -1747,6 +1747,16 @@
           },
           "500": {
             "description": "Internal server error"
+          },
+          "503": {
+            "description": "`match` names attributes and the directory schema, needed to\ntell whether one is hidden, could not be read.\n",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         },
         "tags": [
@@ -9032,7 +9042,7 @@
             }
           },
           "400": {
-            "description": "Invalid LDAP attribute name in `attribute` parameter, `limit`\nis not a positive integer, or `ids` names more than 200\nidentifiers.\n",
+            "description": "Invalid LDAP attribute name in `attribute` parameter, or one\nthe listing never returns, `limit` is not a positive integer,\nor `ids` names more than 200 identifiers.\n",
             "content": {
               "application/json": {
                 "schema": {
@@ -9062,6 +9072,16 @@
           },
           "500": {
             "description": "Internal server error"
+          },
+          "503": {
+            "description": "`attribute` was given and the directory schema, needed to tell\nwhether it is hidden, could not be read.\n",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         },
         "tags": [
