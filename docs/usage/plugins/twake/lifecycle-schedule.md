@@ -47,6 +47,27 @@ set its schema indices to slots free in your deployment before applying it. A
 deployment whose disable date already lives in another attribute names it with
 `--twake-lifecycle-disable-at-attribute` instead.
 
+## Who may set a deletion date
+
+The task deletes as the server, so whoever sets the date asks for the
+deletion. Changing an existing account to give it a new deletion date
+therefore asks for the right to **delete** it, beside the right to write it,
+and answers `403` without, under an authorization plugin that judges entries
+(`authzLinid1`, `authzPerBranch`, `authzDynamic`). Clearing the date, or
+sending back the one the account holds, asks only for the write.
+
+- An account is judged where it stands: one claimed from the
+  [transit branch](../auth/authz-linid1.md#transit-handing-an-entry-over) is
+  given its deletion date once claimed, not in the same change.
+- A date given when the account is created is judged as the creation only.
+- `authzPerRoute` judges routes, not entries: with it alone, a caller allowed
+  to change accounts may also set their deletion date, and so have them
+  deleted.
+- A bulk import's dry run does not judge the date: the import itself may refuse
+  a row the dry run accepted.
+- The rule comes with this plugin. Where the task runs on another instance
+  than the API, load the plugin on both, and leave the task off on the API's.
+
 ## The task
 
 The task is **off by default**: loading the plugin is not enough, because the

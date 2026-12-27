@@ -28,9 +28,14 @@ import type { Express, Request } from 'express';
 import DmPlugin, { defineRoute, type Role } from '../../abstract/plugin.js';
 import type { DM } from '../../bin/index.js';
 import { roleAttribute, type Schema } from '../../config/schema.js';
-import type { LifecycleDue } from '../../hooks.js';
+import type { Hooks, LifecycleDue } from '../../hooks.js';
 import { ServiceUnavailableError } from '../../lib/errors.js';
-import type { AttributeValue, SearchResult } from '../../lib/ldapActions.js';
+import type {
+  AttributesList,
+  AttributeValue,
+  ModifyRequest,
+  SearchResult,
+} from '../../lib/ldapActions.js';
 import {
   escapeLdapFilter,
   isDnSyntax,
@@ -173,6 +178,44 @@ export default class TwakeLifecycleSchedule extends DmPlugin {
     this.reminderDays = parseReminderDays(
       this.options(twakeLifecycleScheduleOptions).twake_lifecycle_reminder_days
     );
+  }
+
+  hooks: Hooks = {
+    // The sweep deletes as the server, so the date is judged when it is set,
+    // as the deletion it asks for. A creation is not: there is no entry yet
+    // to refuse the deletion of.
+    ldapmodifyrequest: async ([dn, changes, op, req]) => {
+      if (req && (await this.schedulesDeletion(dn, changes)))
+        await this.server.ldap.authorize('ldapdeleterequest', [dn, req]);
+      return [dn, changes, op, req];
+    },
+  };
+
+  /**
+   * Whether a modify gives an entry a deletion date it does not hold yet. The
+   * attribute alone tells, whatever branch the entry is in: it may be moved
+   * into a swept one later.
+   */
+  private async schedulesDeletion(
+    dn: string,
+    changes: ModifyRequest
+  ): Promise<boolean> {
+    for (const entity of this.userEntities()) {
+      const attr = roleAttribute(entity.schema, 'accountExpiry');
+      if (!attr) continue;
+      const dates = [
+        ...writtenValues(changes.add, attr),
+        ...writtenValues(changes.replace, attr),
+      ];
+      if (dates.length === 0) continue;
+      // As the server: the judgement's own read. Unread, the date is a new one
+      const stored = (await this.server.ldap.system
+        .search({ paged: false, scope: 'base', attributes: [attr] }, dn)
+        .catch(() => undefined)) as SearchResult | undefined;
+      const held = writtenValues(stored?.searchEntries[0], attr);
+      if (dates.some(date => !held.includes(date))) return true;
+    }
+    return false;
   }
 
   /**
@@ -783,6 +826,18 @@ export default class TwakeLifecycleSchedule extends DmPlugin {
     }
     return { days, upcoming, truncated };
   }
+}
+
+/** The values a list gives an attribute, empty ones left out: they clear it. */
+function writtenValues(
+  list: AttributesList | undefined,
+  attr: string
+): string[] {
+  return Object.entries(list ?? {})
+    .filter(([name]) => name.split(';')[0].toLowerCase() === attr.toLowerCase())
+    .flatMap(([, value]) => (Array.isArray(value) ? value : [value]))
+    .map(value => String(value ?? ''))
+    .filter(value => value !== '');
 }
 
 /**

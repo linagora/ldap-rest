@@ -16,6 +16,9 @@
   announcing an organization, is refused to a role limited to a few attributes,
   such as the helpdesk
   ([details](docs/usage/plugins/integrations/account-services.md#rights)).
+- `twake/lifecycleSchedule`: giving an account a new deletion date asks for the
+  right to delete it
+  ([details](docs/usage/plugins/twake/lifecycle-schedule.md#who-may-set-a-deletion-date)).
 
 ## v2.15.3 (2026-12-24)
 
