@@ -316,7 +316,9 @@ an administrator who writes that branch.
 - Any other change to an entry in transit, not claiming it (attributes,
   password, status, deletion), is judged as before: on the transit branch
   for an entry attached to it, on its parent branch for one attached to
-  nothing.
+  nothing. Sending the transit link along changes nothing to it.
+- Handing an entry over again, from transit to transit, asks for write on some
+  organization: a reader or a helpdesk does not.
 
 `GET /api/v1/authz/scope` returns the transit branch as `transit` (`null`
 when there is none), so that a client can offer these moves. A group attached

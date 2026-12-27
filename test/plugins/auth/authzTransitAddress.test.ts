@@ -44,6 +44,9 @@ const NOTE = 'twakeTransitNote';
 const SENDER = 'addr.sender';
 const ENGINEER = 'addr.engineer';
 const MARKETER = 'addr.marketer';
+/** Named reader, then helpdesk, of Marketing: they write no branch */
+const READER = 'addr.reader';
+const HELPER = 'addr.helper';
 const as = (uid: string): Record<string, string> => ({
   'X-Test-User': uid,
   Accept: 'application/json',
@@ -107,6 +110,8 @@ function addressSuite(
         DM_AUTHZ_TRANSIT_TARGET_ATTRIBUTE: options.target,
         DM_AUTHZ_TRANSIT_NOTE_ATTRIBUTE: options.note,
         DM_AUTHZ_TRANSIT_TARGET_BASES: options.bases?.(top).join(';'),
+        DM_AUTHZ_READER_ATTRIBUTE: 'twakeReaderLink',
+        DM_AUTHZ_HELPDESK_ATTRIBUTE: 'twakeHelpdeskLink',
         DM_LDAP_FLAT_SCHEMA: './static/schemas/twake/users.json',
       };
       for (const [key, value] of Object.entries(env)) {
@@ -136,6 +141,12 @@ function addressSuite(
           ou,
           twakeDepartmentPath: ou,
           ...(admins.length ? { twakeLocalAdminLink: admins.map(dnOf) } : {}),
+          ...(dn === ctx.marketing
+            ? {
+                twakeReaderLink: [dnOf(READER)],
+                twakeHelpdeskLink: [dnOf(HELPER)],
+              }
+            : {}),
         });
       }
 
@@ -150,7 +161,14 @@ function addressSuite(
         twakeDepartmentLink: org,
         twakeDepartmentPath: 'AddrOrg',
       });
-      for (const uid of [SENDER, ENGINEER, MARKETER, ...accounts]) {
+      for (const uid of [
+        SENDER,
+        ENGINEER,
+        MARKETER,
+        READER,
+        HELPER,
+        ...accounts,
+      ]) {
         await ctx.server.ldap.delete(dnOf(uid)).catch(() => undefined);
         await ctx.server.ldap.add(
           dnOf(uid),
@@ -204,7 +222,14 @@ function addressSuite(
 
     after(async () => {
       if (!ctx.server) return;
-      for (const uid of [SENDER, ENGINEER, MARKETER, ...accounts])
+      for (const uid of [
+        SENDER,
+        ENGINEER,
+        MARKETER,
+        READER,
+        HELPER,
+        ...accounts,
+      ])
         await ctx.server.ldap
           .delete(`uid=${uid},${ctx.userBranch}`)
           .catch(() => undefined);
@@ -248,12 +273,25 @@ const NOTED = 'addr.noted';
 const ELSEWHERE = 'addr.elsewhere';
 const NOT_ORG = 'addr.notorg';
 const LONG = 'addr.long';
+const PARKED = 'addr.parked';
+const LOOSE = 'addr.loose';
 const GROUP = 'addr-group';
 
 addressSuite(
   'Transit: handing an entry over to an organization',
   { target: TARGET, note: NOTE },
-  [HANDED, CLAIMED, REDIRECTED, OPEN, NOTED, ELSEWHERE, NOT_ORG, LONG],
+  [
+    HANDED,
+    CLAIMED,
+    REDIRECTED,
+    OPEN,
+    NOTED,
+    ELSEWHERE,
+    NOT_ORG,
+    LONG,
+    PARKED,
+    LOOSE,
+  ],
   [GROUP],
   ctx => {
     const userDn = (uid: string): string => `uid=${uid},${ctx.userBranch}`;
@@ -407,6 +445,90 @@ addressSuite(
       expect(announced).to.have.length(0);
       const res = await move(OPEN, MARKETER, { targetOrgDn: ctx.marketing });
       expect(res.status, JSON.stringify(res.body)).to.equal(200);
+    });
+
+    describe('an entry left in transit', () => {
+      const put = (
+        uid: string,
+        caller: string,
+        replace: Record<string, string>
+      ): supertest.Test =>
+        ctx.request
+          .put(`/api/v1/ldap/users/${uid}`)
+          .set(as(caller))
+          .send({ replace });
+
+      before(async () => {
+        await ctx.server.ldap.modify(userDn(PARKED), {
+          replace: { [LINK]: ctx.transit },
+        });
+        // A link is never removed through the server: created without one
+        await ctx.server.ldap.delete(userDn(LOOSE));
+        await ctx.server.ldap.add(userDn(LOOSE), {
+          objectClass: ['top', 'twakeAccount', 'twakeWhitePages'],
+          uid: LOOSE,
+          cn: LOOSE,
+          sn: 'Address',
+          givenName: 'Test',
+          displayName: 'Test Address',
+          mail: `${LOOSE}@example.com`,
+        });
+      });
+
+      for (const caller of [READER, HELPER, MARKETER])
+        for (const uid of [PARKED, LOOSE])
+          it(`keeps the attributes of ${uid} from ${caller}, its link sent along`, async () => {
+            const changes: Record<string, string>[] = [
+              { displayName: 'Changed' },
+              { userPassword: 'changed' },
+            ];
+            for (const change of changes) {
+              const res = await put(uid, caller, {
+                [LINK]: ctx.transit,
+                ...change,
+              });
+              expect(res.status, JSON.stringify(res.body)).to.equal(403);
+            }
+            expect(await ctx.stored(userDn(uid), 'displayName')).to.deep.equal([
+              'Test Address',
+            ]);
+            expect(await ctx.stored(userDn(uid), 'userPassword')).to.deep.equal(
+              []
+            );
+          });
+
+      for (const caller of [READER, HELPER])
+        it(`is not handed over again by ${caller}`, async () => {
+          const res = await move(PARKED, caller, {
+            targetOrgDn: ctx.transit,
+            transitTarget: ctx.marketing,
+          });
+          expect(res.status).to.equal(403);
+          expect(await ctx.stored(userDn(PARKED), TARGET)).to.deep.equal([]);
+        });
+
+      it('is claimed with other changes by who writes the destination', async () => {
+        const res = await put(LOOSE, MARKETER, {
+          [LINK]: ctx.marketing,
+          displayName: 'Claimed',
+        });
+        expect(res.status, JSON.stringify(res.body)).to.equal(200);
+        expect(await ctx.stored(userDn(LOOSE), 'displayName')).to.deep.equal([
+          'Claimed',
+        ]);
+      });
+
+      it('is handed over again by an administrator, with a note', async () => {
+        const res = await move(PARKED, MARKETER, {
+          targetOrgDn: ctx.transit,
+          transitTarget: ctx.backend,
+          transitNote: 'For Backend',
+        });
+        expect(res.status, JSON.stringify(res.body)).to.equal(200);
+        expect(await ctx.stored(userDn(PARKED), TARGET)).to.deep.equal([
+          ctx.backend,
+        ]);
+      });
     });
 
     it('takes a note without an addressee', async () => {

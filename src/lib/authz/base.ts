@@ -1217,13 +1217,29 @@ export default abstract class AuthzBase extends DmPlugin {
   }
 
   /**
+   * Whether the caller holds write on a branch a rule names for them, or on
+   * the one given, which a default may grant.
+   */
+  private async writesSomeBranch(
+    user: string,
+    given: string
+  ): Promise<boolean> {
+    for (const branch of [given, ...(await this.ruleBranches(user))])
+      if ((await this.getUserPermissions(user, branch)).write) return true;
+    return false;
+  }
+
+  /**
    * Whether a write changes nothing but the organization link and the path
    * that goes with it: what moving an entry between organizations writes.
+   *
+   * @param besides the other attributes the move may write
    */
-  private onlyRelinks(changes: ModifyRequest): boolean {
+  private onlyRelinks(changes: ModifyRequest, besides: string[] = []): boolean {
     const allowed = [
       this.config.ldap_organization_link_attribute,
       this.config.ldap_organization_path_attribute,
+      ...besides,
     ]
       .filter((attr): attr is string => typeof attr === 'string')
       .map(attr => attr.toLowerCase());
@@ -1703,18 +1719,21 @@ export default abstract class AuthzBase extends DmPlugin {
         }
       } else if (fromTransit) {
         // From transit to transit asks nothing of either end, but it is
-        // still an administrator's gesture: every administrator sees the
-        // entries in transit, and nobody else does.
-        const branches = await this.getAuthorizedBranches(user);
-        if (branches.length === 0) {
+        // still an administrator's gesture: a role that only reads a branch
+        // hands nothing over.
+        if (!(await this.writesSomeBranch(user, sourceBranch)))
           throw new AuthzRefusedError(`User ${req.user} administers no branch`);
-        }
       }
       // What the write carries besides the link and its path, a password
       // say, is a write on the entry where it stands: in its branch, or,
       // judged by attachment, in the organization it leaves. Claimed from
-      // transit, it lands in the destination, already judged on write.
-      if (!fromTransit && !this.onlyRelinks(changes)) {
+      // transit, it lands in the destination, already judged on write. Left
+      // in transit, only its address changes hands with it.
+      const address = fromTransit ? this.transitAddress() : undefined;
+      if (
+        (!fromTransit || toTransit) &&
+        !this.onlyRelinks(changes, address && [address.target, address.note])
+      ) {
         const branch = byAttachment
           ? sourceBranch
           : this.extractBranchDn(judged);

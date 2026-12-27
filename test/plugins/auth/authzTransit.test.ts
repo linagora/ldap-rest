@@ -17,6 +17,7 @@ import AuthBase, { type DmRequest } from '../../../src/lib/auth/base';
 import type { Role } from '../../../src/abstract/plugin';
 import AuthzPerBranch from '../../../src/plugins/auth/authzPerBranch';
 import LdapFlatGeneric from '../../../src/plugins/ldap/flatGeneric';
+import { isAuthzRefusal } from '../../../src/lib/errors';
 import { skipIfMissingEnvVars } from '../../helpers/env';
 
 class TestAuthPlugin extends AuthBase {
@@ -41,6 +42,8 @@ describe('Transit branch under authzPerBranch', function () {
   let transit: string;
   const READER = 'transit.reader';
   const USERS_ADMIN = 'transit.users.admin';
+  const ONLY_READS = 'transit.only.reads';
+  const ONLY_WRITES = 'transit.only.writes';
   const MOVED = 'transit.entry.moved';
   const HELD = 'transit.entry.held';
   const LOOSE = 'transit.entry.loose';
@@ -87,6 +90,8 @@ describe('Transit branch under authzPerBranch', function () {
             [orgWrite]: rw,
           },
           [USERS_ADMIN]: { [userBranch]: rw },
+          [ONLY_READS]: { [orgRead]: { read: true } },
+          [ONLY_WRITES]: { [orgWrite]: { write: true } },
         },
         groups: {},
       }),
@@ -165,6 +170,24 @@ describe('Transit branch under authzPerBranch', function () {
   it('does not put in transit an entry of a branch held read-only', async () => {
     const res = await move(HELD, transit, READER);
     expect(res.status).to.equal(403);
+  });
+
+  it('hands an entry over again only for who writes a branch', async () => {
+    const judge = (user: string) =>
+      server.ldap
+        .authorize('ldapmodifyrequest', [
+          `uid=${LOOSE},${userBranch}`,
+          { replace: { twakeDepartmentLink: transit } },
+          0,
+          { user, headers: {} } as unknown as DmRequest,
+        ])
+        .then(
+          () => 'allowed',
+          (error: unknown) => isAuthzRefusal(error) && 'refused'
+        );
+    expect(await judge(ONLY_READS)).to.equal('refused');
+    expect(await judge(ONLY_WRITES)).to.equal('allowed');
+    expect(await judge(USERS_ADMIN)).to.equal('allowed');
   });
 
   it('judges an entry attached to no organization on its parent', async () => {

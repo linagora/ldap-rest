@@ -19,6 +19,10 @@
 - `twake/lifecycleSchedule`: giving an account a new deletion date asks for the
   right to delete it
   ([details](docs/usage/plugins/twake/lifecycle-schedule.md#who-may-set-a-deletion-date)).
+- Transit: a write leaving an entry in transit changes only its addressee and
+  note without write on the transit branch, and is refused to a reader or a
+  helpdesk
+  ([details](docs/usage/plugins/auth/authz-linid1.md#transit-handing-an-entry-over)).
 
 ## v2.15.3 (2026-12-24)
 
