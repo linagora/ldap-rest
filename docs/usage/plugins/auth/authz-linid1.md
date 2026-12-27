@@ -9,7 +9,9 @@ there is no list of rights to keep in a configuration file.
 - An account or a group belongs to the organization
   [its link names](#which-organization-an-entry-belongs-to), wherever it is
   stored.
-- Entries pass from one organization to another [through transit](#transit-handing-an-entry-over).
+- An administrator of two organizations moves an entry from one to the other;
+  between administrators, it passes [through transit](#transit-handing-an-entry-over),
+  when a transit branch is configured.
 - [Mail domains](#mail-domains), [reference data](#global-branches) and
   [groups shared between organizations](#delegated-group-membership) have
   rules of their own.
@@ -37,13 +39,13 @@ The name the authentication gives must be found in the directory: see
 
 ### What the directory holds
 
-| On             | Attribute                                     | Names                                                            |
-| -------------- | --------------------------------------------- | ---------------------------------------------------------------- |
-| Organization   | `twakeLocalAdminLink`                         | its local administrators                                         |
-| Organization   | the one `--authz-helpdesk-attribute` names    | its helpdesk ([roles](#helpdesk-and-reader-roles))               |
-| Organization   | the one `--authz-reader-attribute` names      | its readers ([roles](#helpdesk-and-reader-roles))                |
-| Account, group | `twakeDepartmentLink`                         | the organization it belongs to                                   |
-| Group          | the one `--authz-group-admin-attribute` names | the organizations it [delegates to](#delegated-group-membership) |
+| On             | Attribute                                     | Names                                                                      |
+| -------------- | --------------------------------------------- | -------------------------------------------------------------------------- |
+| Organization   | `twakeLocalAdminLink`                         | its local administrators (several)                                         |
+| Organization   | the one `--authz-helpdesk-attribute` names    | its helpdesk (several, [roles](#helpdesk-and-reader-roles))                |
+| Organization   | the one `--authz-reader-attribute` names      | its readers (several, [roles](#helpdesk-and-reader-roles))                 |
+| Account, group | `twakeDepartmentLink`                         | the organization it belongs to (one)                                       |
+| Group          | the one `--authz-group-admin-attribute` names | the organizations it [delegates to](#delegated-group-membership) (several) |
 
 `--authz-local-admin-attribute` and `--ldap-organization-link-attribute`
 change the two default names. The examples of this page use:
@@ -57,6 +59,7 @@ twakeLocalAdminLink: uid=hr-admin,ou=users,dc=example,dc=com
 
 dn: uid=john,ou=users,dc=example,dc=com
 objectClass: twakeAccount
+objectClass: twakeWhitePages
 uid: john
 cn: John Doe
 twakeDepartmentLink: ou=HR,ou=organization,dc=example,dc=com
@@ -65,28 +68,35 @@ twakeDepartmentLink: ou=HR,ou=organization,dc=example,dc=com
 `hr-admin` manages John, although the account is stored in `ou=users`: its
 link names `ou=HR`. Creating an account is judged on the link it is given:
 `hr-admin` creates one linked to `ou=HR`, and is answered `403` for one linked
-to `ou=IT`.
+to `ou=IT`. One created with no link is judged on where it is stored, so
+refused in `ou=users`.
 
 ## Roles
 
-| Role                | Reads the branch | Writes                                                   |
-| ------------------- | ---------------- | -------------------------------------------------------- |
-| Local administrator | yes              | everything: create, change, move, delete                 |
-| Helpdesk            | yes              | on accounts only: password, lock, enabled/disabled state |
-| Reader              | yes              | nothing                                                  |
+| Role                | Reads the branch | Writes                                                                                                        |
+| ------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------- |
+| Local administrator | yes              | create, change, move, delete, but for [role holders](#naming-a-role-holder) and [mail domains](#mail-domains) |
+| Helpdesk            | yes              | on accounts only: password, lock, enabled/disabled state                                                      |
+| Reader              | yes              | nothing                                                                                                       |
 
 ### Permission Inheritance
 
-A role applies to the organization naming its holder and to all those below:
+A role applies to the entries of the organization naming its holder, and to
+all the organizations below:
 
 ```
 ou=organization,dc=example,dc=com
-├── ou=HR [hr-admin named here]
+├── ou=HR [hr-admin named here: manages its entries, reads its card]
 │   ├── ou=Payroll [hr-admin administers]
 │   │   └── ou=Archives [hr-admin administers]
 │   └── ou=Training [hr-admin administers]
 └── ou=IT [hr-admin has no right]
 ```
+
+The organization's own entry is the exception. Its administrators read it, but
+changing, renaming or deleting it, or naming its administrators, asks for write
+on the organization above: `hr-admin` creates and changes `ou=Payroll`, not
+`ou=HR` itself.
 
 The rights on an entry are the **union** of the grants of every organization
 that contains it: a role naming an account on an organization applies to that
@@ -122,8 +132,7 @@ on the organization object class, as `distinguishedName` links. The Twake
 schema of an existing directory may not declare them; amend the directory schema
 first (see
 [`twake-role-links-schema-amendment.ldif`](../../../client-development/examples/ldif/twake-role-links-schema-amendment.ldif)).
-Until both options name a defined attribute, the links store nothing and grant
-nothing.
+Until an option names a defined attribute, its role grants nothing.
 
 A **reader** reads and exports the branch and is refused every write with
 `403`: no attribute change, no password reset, no state change, no create,
@@ -207,7 +216,8 @@ exists, only an administrator of the whole tree sees and restores it.
 
 ## Which organization an entry belongs to
 
-An organization is judged by its place in the tree. An account or a group is
+A change to an organization is judged on the organization above it
+([inheritance](#permission-inheritance)). An account or a group is
 judged by its link, and by its parent when it has none:
 
 | Entry                                    | Judged on                                                 |
@@ -216,9 +226,10 @@ judged by its link, and by its parent when it has none:
 | `uid=john,ou=users,ou=HR,…`, no link     | the branch it sits in, `ou=HR`: `hr-admin` manages it     |
 | `uid=john,ou=users,…`, no link           | `ou=users`, which no organization holds: nobody writes it |
 
-With a transit branch configured, an entry with no link is in transit
-instead, wherever it is stored: any administrator may
-[claim it](#transit-handing-an-entry-over).
+With a transit branch configured, any administrator may also
+[claim](#transit-handing-an-entry-over) an entry with no link into an
+organization they manage, wherever it is stored. Until then, any other write on
+it is judged as above.
 
 ### What an administrator reads
 
@@ -531,10 +542,10 @@ role, `referentialIntegrity: remove`), and `twakeGroup` and
 `twakeStaticGroup` must allow it (`MAY`).
 
 Let `D` be the organizations a group delegates to, `L` the organization a
-member is attached to (its link attribute), and `C` the caller's written
-branches. Then:
+member is attached to (its link attribute), and `C` the caller. Then:
 
-- `C` reads the group when a branch of `C` lies in one of the `D`.
+- `C` reads the group when they hold a role, whichever it is, on a branch lying
+  in one of the `D`.
 - `C` reads a member or owner of the group only when it is attached to an
   `L` inside some `D` and `C` writes `L`. A member attached to no
   organization (in transit) is neither read nor managed through the
@@ -573,13 +584,17 @@ The plugin resolves `req.user` by searching
 `(<ldap_user_main_attribute>=<identity>)` under `--ldap-base`, so it only
 works behind an authenticator that publishes what the directory calls a user:
 
-| Authenticator             | `req.user`                       | Resolves here                          |
-| ------------------------- | -------------------------------- | -------------------------------------- |
-| `core/auth/token`         | the name given in `--auth-token` | only if that name is a `uid`           |
-| `core/auth/totp`          | the name given in `--auth-totp`  | only if that name is a `uid`           |
-| `core/auth/hmac`          | the service name                 | usually not                            |
-| `core/auth/llng`          | LLNG's `whatToTrace`             | when it traces the `uid`               |
-| `core/auth/openidconnect` | the OIDC `sub`                   | **no** — an opaque provider identifier |
+| Authenticator             | `req.user`                       | Resolves here                |
+| ------------------------- | -------------------------------- | ---------------------------- |
+| `core/auth/token`         | the name given in `--auth-token` | only if that name is a `uid` |
+| `core/auth/totp`          | the name given in `--auth-totp`  | only if that name is a `uid` |
+| `core/auth/hmac`          | the service name                 | usually not                  |
+| `core/auth/llng`          | LLNG's `whatToTrace`             | when it traces the `uid`     |
+| `core/auth/openidconnect` | the OIDC `sub`                   | not by default: see below    |
+
+OpenID Connect publishes an opaque identifier. Name the claim holding the `uid`
+in `--oidc-username-claim`, and set `--authz-identity req.userName` to key the
+rules on it ([details](README.md#what-a-rule-is-keyed-on)).
 
 An identity that does not resolve is **refused** (403), and the refusal is
 logged with the plugin's name; `--authz-unresolved-user` sets it otherwise
@@ -602,25 +617,28 @@ during such a window it can describe a scope the hooks no longer grant.
 
 ### Account status
 
-When the user schema declares an `accountStatus` attribute, the resolved
-caller must carry its `states.enabled` value; any other value is refused with
-`403`, like an identity that does not resolve. A disabled, no-access or
-to-delete administrator therefore loses the API even when the identity
-provider still lets them sign in, and cannot re-enable themselves through the
-console. A write through this server that changes the status drops the
-resolved identity at once; a change made directly in the directory waits for
-`--authz-linid1-cache-ttl`.
+When the user schema declares an `accountStatus` attribute, a resolved caller
+carrying any value but its `states.enabled` one is refused with `403`, like an
+identity that does not resolve; one carrying no status is accepted. A disabled,
+no-access or to-delete administrator therefore loses the API even when the
+identity provider still lets them sign in, and cannot re-enable themselves
+through the console. A write through this server that changes the status drops
+the resolved identity at once; a change made directly in the directory waits
+for `--authz-linid1-cache-ttl`.
 
 ### Permission Caching
 
 What a caller may do is read from the directory once, then kept for
 `--authz-linid1-cache-ttl` seconds (300 by default):
 
-- a write through this server that touches a role attribute, a delete or a
-  rename clears it at once, for every caller;
-- a change made directly in the directory, or through another instance, waits
-  for the TTL. So does the revocation of an administrator made that way: lower
-  the TTL where that delay matters, or restart the server.
+- a change of a role attribute, a delete or a rename through this server clears
+  it at once, for every caller;
+- a role removed directly in the directory, or through another instance, stays
+  granted until the TTL ends: lower the TTL where that delay matters, or restart
+  the server;
+- a role given that way works at once on a branch where the caller held none:
+  the directory is read again before a refusal. The caller's listings, and a
+  branch where they already held a lesser role, wait for the TTL.
 
 ## Troubleshooting
 
@@ -638,7 +656,8 @@ branch ou=IT,ou=organization,dc=example,dc=com`.
 
 2. Compare them with the branch the message gives: it must be one of them, or
    below one.
-3. If the role was given directly in the directory, wait for
+3. If the account was a reader or a helpdesk there, and was made an
+   administrator directly in the directory, wait for
    [the cache](#permission-caching).
 
 `could not be resolved` in the message means that the caller's name matches no
@@ -651,9 +670,18 @@ The account is linked to no organization, or to another one. Read its
 
 - with no link and a [transit branch](#transit-handing-an-entry-over)
   configured, let the administrator claim it;
-- with no link and no transit branch, have an administrator of the directory
-  set the link;
-- linked to another organization, have that one's administrator hand it over.
+- with no link and no transit branch, set the link directly in the directory,
+  for nobody may write the account through LDAP-Rest:
+
+  ```ldif
+  dn: uid=john,ou=users,dc=example,dc=com
+  changetype: modify
+  add: twakeDepartmentLink
+  twakeDepartmentLink: ou=HR,ou=organization,dc=example,dc=com
+  ```
+
+- linked to another organization, have an administrator of both move it, or that
+  organization's administrator hand it over through transit.
 
 ## See Also
 
