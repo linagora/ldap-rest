@@ -9,6 +9,9 @@
 - `core/ldap/audit`: an attribute marked `neverReturn` is recorded and answered
   as changed only
   ([details](docs/usage/plugins/ldap/audit.md#redaction)).
+- `core/auth/authzLinid1`: an administrator gives a role on an organization only
+  to an account they may write
+  ([details](docs/usage/plugins/auth/authz-linid1.md#naming-a-role-holder)).
 
 ## v2.15.3 (2026-12-24)
 

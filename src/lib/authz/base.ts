@@ -1149,6 +1149,74 @@ export default abstract class AuthzBase extends DmPlugin {
   }
 
   /**
+   * The attributes naming the accounts an entry gives a role to, for
+   * {@link guardRoleHolders}. Empty for a model that reads none from the
+   * directory.
+   */
+  protected roleHolderAttributes(): string[] {
+    return [];
+  }
+
+  /**
+   * Refuse a role given to an account the caller may not write.
+   *
+   * {@link guardAdministratorAccount} leaves the account a role names to
+   * those who write every organization naming it: naming one is a write on it.
+   * A name the entry already holds is not judged again, and removing one is
+   * judged as any other write. A caller who writes the whole tree names
+   * anyone, an account attached to nothing included.
+   *
+   * @param user the resolved caller
+   * @param req the request, for the refusal's wording
+   * @param dn the entry being written
+   * @param written the values the write gives it
+   * @param creating whether the entry is being created, so holds none
+   * @throws AuthzRefusedError for an account the caller may not write, in the
+   *   same words whether it is there or not
+   */
+  private async guardRoleHolders(
+    user: string,
+    req: DmRequest,
+    dn: string,
+    written: (AttributesList | undefined)[],
+    creating: boolean
+  ): Promise<void> {
+    for (const attr of this.roleHolderAttributes()) {
+      const named = written
+        .flatMap(list => AuthzBase.valuesOf(list, attr))
+        .filter(value => value.trim() !== '');
+      if (named.length === 0) continue;
+      const held = new Set(
+        (creating ? [] : await this.storedValues(dn, attr)).map(normalizeDn)
+      );
+      const added = named.filter(value => !held.has(normalizeDn(value)));
+      if (added.length === 0) continue;
+      const top = this.config.ldap_top_organization || this.server.ldap.base;
+      if ((await this.getUserPermissions(user, top)).write) return;
+      for (const account of added)
+        if (!(await this.mayWriteAccount(user, account)))
+          throw new AuthzRefusedError(
+            `User ${req.user} may not name ${account} in ${attr} of ${dn}: ` +
+              'no write permission on that account'
+          );
+    }
+  }
+
+  /**
+   * Whether the caller holds write where an account is attached, and on every
+   * branch it administers.
+   */
+  private async mayWriteAccount(user: string, dn: string): Promise<boolean> {
+    const account = await this.storedDn(dn);
+    for (const branch of [
+      await this.effectiveBranch(account),
+      ...(await this.administeredBranches(account)),
+    ])
+      if (!(await this.getUserPermissions(user, branch)).write) return false;
+    return true;
+  }
+
+  /**
    * Whether a write changes nothing but the organization link and the path
    * that goes with it: what moving an entry between organizations writes.
    */
@@ -1770,6 +1838,13 @@ export default abstract class AuthzBase extends DmPlugin {
       await this.authorizeModifyWrite(user, dn, judged, changes, req!);
       await this.refuseNamedWriteRule(user, judged, req!);
       await this.guardModifyDomainLinks(user, dn, changes, req!);
+      await this.guardRoleHolders(
+        user,
+        req!,
+        judged,
+        [changes.add, changes.replace],
+        false
+      );
 
       return [dn, await this.transitBookkeeping(dn, changes), opNumber, req];
     },
@@ -1850,6 +1925,7 @@ export default abstract class AuthzBase extends DmPlugin {
           domainAttr,
           true
         );
+      await this.guardRoleHolders(user, req!, dn, [entry], true);
 
       return [dn, entry, req];
     },

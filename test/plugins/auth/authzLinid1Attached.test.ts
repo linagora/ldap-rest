@@ -16,7 +16,10 @@ import supertest from 'supertest';
 import type { Response } from 'express';
 
 import { DM } from '../../../src/bin';
-import type { AttributesList } from '../../../src/lib/ldapActions';
+import type {
+  AttributesList,
+  SearchResult,
+} from '../../../src/lib/ldapActions';
 import AuthBase, { type DmRequest } from '../../../src/lib/auth/base';
 import type DmPlugin from '../../../src/abstract/plugin';
 import type { Role } from '../../../src/abstract/plugin';
@@ -361,6 +364,220 @@ describe('AuthzLinid1 by attachment', function () {
         .set(as(ADMIN_A))
         .send({ replace: { twakeDepartmentLink: orgA } });
       expect(res.status, JSON.stringify(res.body)).to.equal(200);
+    });
+  });
+
+  describe('role holders', () => {
+    const TOP_ADMIN = 'l1attach.admin.top';
+    let team: string;
+    let created: string;
+    let top: string;
+    const dnOf = (uid: string): string => `uid=${uid},${userBranch}`;
+    const reqOf = (uid: string): DmRequest =>
+      ({ user: uid, headers: {} }) as unknown as DmRequest;
+    const put = (dn: string, uid: string, body: object) =>
+      request
+        .put(`/api/v1/ldap/organizations/${encodeURIComponent(dn)}`)
+        .set(as(uid))
+        .send(body);
+    const refusalOf = async (work: Promise<unknown>): Promise<unknown> => {
+      try {
+        await work;
+      } catch (err) {
+        return err;
+      }
+      return undefined;
+    };
+    const organization = (ou: string, admins: string[]): AttributesList => ({
+      objectClass: ['top', 'organizationalUnit', 'twakeDepartment'],
+      ou,
+      twakeDepartmentPath: `L1AttachOrgA / ${ou}`,
+      ...(admins.length ? { twakeLocalAdminLink: admins } : {}),
+    });
+    const administrators = async (): Promise<string[]> => {
+      const res = (await server.ldap.system.search(
+        { paged: false, scope: 'base', attributes: ['twakeLocalAdminLink'] },
+        team
+      )) as SearchResult;
+      return [res.searchEntries[0].twakeLocalAdminLink ?? []]
+        .flat()
+        .map(String);
+    };
+
+    before(async () => {
+      top = process.env.DM_LDAP_TOP_ORGANIZATION as string;
+      team = `ou=L1AttachTeam,${orgA}`;
+      created = `ou=L1AttachCreated,${orgA}`;
+      await server.ldap.delete(dnOf(TOP_ADMIN)).catch(() => undefined);
+      await server.ldap.add(dnOf(TOP_ADMIN), {
+        objectClass: ['top', 'twakeAccount', 'twakeWhitePages'],
+        uid: TOP_ADMIN,
+        cn: TOP_ADMIN,
+        sn: 'Attach',
+      });
+      await server.ldap.modify(top, {
+        add: {
+          objectClass: 'twakeDepartment',
+          twakeLocalAdminLink: dnOf(TOP_ADMIN),
+        },
+      });
+    });
+
+    after(async () => {
+      await server.ldap
+        .modify(top, {
+          delete: {
+            objectClass: 'twakeDepartment',
+            twakeLocalAdminLink: dnOf(TOP_ADMIN),
+          },
+        })
+        .catch(() => undefined);
+      await server.ldap.delete(dnOf(TOP_ADMIN)).catch(() => undefined);
+    });
+
+    beforeEach(async () => {
+      await server.ldap.delete(team).catch(() => undefined);
+      await server.ldap.add(team, organization('L1AttachTeam', []));
+    });
+
+    afterEach(async () => {
+      for (const dn of [created, team])
+        await server.ldap.delete(dn).catch(() => undefined);
+    });
+
+    it('names an account the caller writes', async () => {
+      const added = await put(team, ADMIN_A, {
+        add: { twakeLocalAdminLink: [dnOf(IN_A)] },
+      });
+      expect(added.status, JSON.stringify(added.body)).to.equal(200);
+      const replaced = await put(team, ADMIN_A, {
+        replace: { twakeLocalAdminLink: [dnOf(ADMIN_A)] },
+      });
+      expect(replaced.status, JSON.stringify(replaced.body)).to.equal(200);
+      expect(await administrators()).to.deep.equal([dnOf(ADMIN_A)]);
+    });
+
+    for (const part of ['add', 'replace'])
+      it(`does not name an account of another branch (${part})`, async () => {
+        const res = await put(team, ADMIN_A, {
+          [part]: { twakeLocalAdminLink: [dnOf(IN_A), dnOf(IN_B)] },
+        });
+        expect(res.status, JSON.stringify(res.body)).to.equal(403);
+        expect(await administrators()).to.deep.equal([]);
+        // Still its own administrator's to write
+        const own = await request
+          .put(`/api/v1/ldap/users/${IN_B}`)
+          .set(as(ADMIN_B))
+          .send({ replace: { displayName: 'Changed by B' } });
+        expect(own.status, JSON.stringify(own.body)).to.equal(200);
+      });
+
+    it('refuses the write itself as its judgement alone', async () => {
+      const changes = () => ({ add: { twakeLocalAdminLink: [dnOf(IN_B)] } });
+      expect(
+        isAuthzRefusal(
+          await refusalOf(
+            server.ldap.authorize('ldapmodifyrequest', [
+              team,
+              changes(),
+              0,
+              reqOf(ADMIN_A),
+            ])
+          )
+        )
+      ).to.equal(true);
+      expect(
+        isAuthzRefusal(
+          await refusalOf(server.ldap.modify(team, changes(), reqOf(ADMIN_A)))
+        )
+      ).to.equal(true);
+    });
+
+    for (const name of ['TWAKELOCALADMINLINK', 'twakeLocalAdminLink;x-role'])
+      it(`does not name it under ${name}`, async () => {
+        const error = await refusalOf(
+          Promise.resolve(
+            authz.hooks.ldapmodifyrequest!([
+              team,
+              { add: { [name]: dnOf(IN_B).toUpperCase() } },
+              0,
+              reqOf(ADMIN_A),
+            ])
+          )
+        );
+        expect(isAuthzRefusal(error)).to.equal(true);
+      });
+
+    it('does not name an account administering another branch', async () => {
+      const res = await put(team, ADMIN_A, {
+        add: { twakeLocalAdminLink: [dnOf(ADMIN_B_ATTACHED_A)] },
+      });
+      expect(res.status, JSON.stringify(res.body)).to.equal(403);
+    });
+
+    it('does not name an account in transit, nor one that is not there', async () => {
+      const refusals: string[] = [];
+      for (const dn of [dnOf(T_PARKED), dnOf('l1attach.absent'), dnOf(IN_B)]) {
+        const error = await refusalOf(
+          server.ldap.modify(
+            team,
+            { add: { twakeLocalAdminLink: [dn] } },
+            reqOf(ADMIN_A)
+          )
+        );
+        expect(isAuthzRefusal(error), dn).to.equal(true);
+        refusals.push((error as Error).message.replace(dn, ''));
+      }
+      // The words do not tell an account elsewhere from one that is not there
+      expect(new Set(refusals).size).to.equal(1);
+    });
+
+    it('keeps and removes a name the entry already holds', async () => {
+      await server.ldap.modify(team, {
+        add: { twakeLocalAdminLink: [dnOf(IN_B)] },
+      });
+      const kept = await put(team, ADMIN_A, {
+        replace: {
+          twakeLocalAdminLink: [
+            dnOf(IN_B).replace('uid=', 'UID=').replace(/,/g, ', '),
+            dnOf(IN_A),
+          ],
+        },
+      });
+      expect(kept.status, JSON.stringify(kept.body)).to.equal(200);
+      expect(await administrators()).to.have.length(2);
+      const removed = await put(team, ADMIN_A, {
+        delete: { twakeLocalAdminLink: [dnOf(IN_B)] },
+      });
+      expect(removed.status, JSON.stringify(removed.body)).to.equal(200);
+      expect(await administrators()).to.deep.equal([dnOf(IN_A)]);
+    });
+
+    it('judges the names an organization is created with', async () => {
+      const refused = await refusalOf(
+        server.ldap.add(
+          created,
+          organization('L1AttachCreated', [dnOf(IN_B)]),
+          reqOf(ADMIN_A)
+        )
+      );
+      expect(isAuthzRefusal(refused)).to.equal(true);
+      await server.ldap.add(
+        created,
+        organization('L1AttachCreated', [dnOf(IN_A)]),
+        reqOf(ADMIN_A)
+      );
+    });
+
+    it('lets who writes the whole tree, and the server, name anyone', async () => {
+      const res = await put(team, TOP_ADMIN, {
+        add: { twakeLocalAdminLink: [dnOf(IN_B), dnOf(TOP_ADMIN)] },
+      });
+      expect(res.status, JSON.stringify(res.body)).to.equal(200);
+      await server.ldap.system.modify(team, {
+        add: { twakeLocalAdminLink: [dnOf(ADMIN_B)] },
+      });
+      expect(await administrators()).to.have.length(3);
     });
   });
 

@@ -641,6 +641,24 @@ describe('AuthzLinid1 helpdesk and reader roles', function () {
     });
   });
 
+  describe('naming a role holder', () => {
+    for (const attribute of ['twakeHelpdeskLink', 'twakeReaderLink'])
+      it(`names in ${attribute} only an account the caller writes`, async () => {
+        const name = (uid: string) =>
+          request
+            .put(`/api/v1/ldap/organizations/${encodeURIComponent(subA)}`)
+            .set(as(ADMIN_A))
+            .send({ add: { [attribute]: [dnOf(uid)] } });
+        const refused = await name(IN_B);
+        expect(refused.status, JSON.stringify(refused.body)).to.equal(403);
+        const named = await name(IN_A);
+        expect(named.status, JSON.stringify(named.body)).to.equal(200);
+        await server.ldap.modify(subA, {
+          delete: { [attribute]: [dnOf(IN_A)] },
+        });
+      });
+  });
+
   // Last: it changes orgA, which the other tests read.
   describe('revocation at the next token', () => {
     it('revokes a helpdesk removed from the organization', async () => {

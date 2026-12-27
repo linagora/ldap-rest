@@ -456,6 +456,26 @@ so removing an account from the attribute revokes its rights at the next
 token, and deleting the account removes it from the attribute as from the
 local administrators.
 
+### Naming a role holder
+
+A role leaves the account it names to those who write every organization
+naming it, so naming one asks for more than writing the organization:
+
+- an account newly named in `--authz-local-admin-attribute`,
+  `--authz-helpdesk-attribute` or `--authz-reader-attribute` must be one the
+  caller may write: attached to an organization they write, and holding no
+  role on another one. An account in transit or attached to no organization is
+  claimed first; one that does not exist is refused in the same words;
+- a caller holding write on the top organization names any account. The
+  administrators of `--authz-global-organization` who do not hold it are judged
+  as any other;
+- a name the organization already holds can be kept, and removing one is
+  judged as any other change.
+
+Creating an organization is judged the same way, and so is restoring one from
+the trash: when it names an account the caller may not write, or that no longer
+exists, only an administrator of the whole tree sees and restores it.
+
 ## Configuration
 
 No configuration file needed - permissions are read from LDAP. Simply load the plugin:
