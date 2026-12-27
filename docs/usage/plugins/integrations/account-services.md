@@ -56,8 +56,9 @@ not the call.
 
 The list follows the read of the account: an account the caller cannot read
 answers 404, as one that is not there. The setup follows its write: the
-authorization plugins judge a modify of the account that changes nothing
-before any service is called.
+authorization plugins judge a write of the account before any service is
+called, without making it. A role limited to a few attributes, as the
+[helpdesk](../auth/authz-linid1.md#helpdesk-and-reader-roles), is refused.
 
 ### Advertising
 

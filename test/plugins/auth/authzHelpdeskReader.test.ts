@@ -26,6 +26,8 @@ import AuthzScope from '../../../src/plugins/auth/authzScope';
 import LdapFlatGeneric from '../../../src/plugins/ldap/flatGeneric';
 import LdapOrganizations from '../../../src/plugins/ldap/organizations';
 import LdapAccountLifecycle from '../../../src/plugins/ldap/accountLifecycle';
+import Scim from '../../../src/plugins/scim/scim';
+import AccountServices from '../../../src/plugins/twake/accountServices';
 import { skipIfMissingEnvVars } from '../../helpers/env';
 import { isAuthzRefusal } from '../../../src/lib/errors';
 
@@ -53,6 +55,8 @@ describe('AuthzLinid1 helpdesk and reader roles', function () {
   let subA: string;
   let active: string;
   let disabled: string;
+  /** The accounts whose mail service was set up */
+  const setUp: string[] = [];
   const ADMIN_A = 'hr.admin.a';
   const ADMIN_B = 'hr.admin.b';
   const HELPDESK_A = 'hr.helpdesk.a';
@@ -172,6 +176,22 @@ describe('AuthzLinid1 helpdesk and reader roles', function () {
       'ldapAccountLifecycle',
       new LdapAccountLifecycle(server)
     );
+    const services = new AccountServices(server);
+    await server.registerPlugin('accountServices', services);
+    services.register({
+      service: 'mail',
+      concerns: () => true,
+      check: () => Promise.resolve({ state: 'ready' }),
+      setup: account => {
+        setUp.push(account.dn);
+        return Promise.resolve();
+      },
+    });
+    Object.assign(server.config, {
+      scim_user_base: userBranch,
+      scim_user_object_class: ['twakeAccount', 'twakeWhitePages'],
+    });
+    await server.registerPlugin('scim', new Scim(server));
     const scope = new AuthzScope(server);
     await server.registerPlugin('authzScope', scope);
     scope.afterLoad();
@@ -638,6 +658,39 @@ describe('AuthzLinid1 helpdesk and reader roles', function () {
         .send({ replace: { displayName: 'Changed by parent reader' } });
       expect(res.status).to.equal(403);
       expect(await read(IN_SUB, 'displayName')).to.equal(`Test ${IN_SUB}`);
+    });
+  });
+
+  describe('account services', () => {
+    const setup = (uid: string) =>
+      request.post(`/api/v1/users/${IN_A}/services/mail/setup`).set(as(uid));
+
+    beforeEach(() => {
+      setUp.length = 0;
+    });
+
+    it('sets a service up for an administrator', async () => {
+      const res = await setup(ADMIN_A);
+      expect(res.status, JSON.stringify(res.body)).to.equal(200);
+      expect(setUp).to.deep.equal([dnOf(IN_A)]);
+    });
+
+    for (const uid of [HELPDESK_A, READER_A])
+      it(`refuses the setup to ${uid}`, async () => {
+        const res = await setup(uid);
+        expect(res.status, JSON.stringify(res.body)).to.equal(403);
+        expect(setUp).to.deep.equal([]);
+      });
+
+    it('still answers a helpdesk whose SCIM change is already made', async () => {
+      const res = await request
+        .patch(`/scim/v2/Users/${IN_A}`)
+        .set(as(HELPDESK_A))
+        .send({
+          schemas: ['urn:ietf:params:scim:api:messages:2.0:PatchOp'],
+          Operations: [{ op: 'replace', path: 'active', value: true }],
+        });
+      expect(res.status, JSON.stringify(res.body)).to.equal(200);
     });
   });
 

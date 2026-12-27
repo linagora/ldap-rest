@@ -6,7 +6,9 @@ import type { Request } from 'express';
 import nock from 'nock';
 import supertest from 'supertest';
 
+import DmPlugin, { type Role } from '../../../src/abstract/plugin';
 import { DM } from '../../../src/bin';
+import type { Hooks } from '../../../src/hooks';
 import { ConflictError, ForbiddenError } from '../../../src/lib/errors';
 import { outboundCalls } from '../../helpers/metrics';
 import { answerAfter } from '../../helpers/nock';
@@ -2442,21 +2444,37 @@ describe('Twake instances plugin', function () {
         }
       });
 
-      const memberOnlyCaller = async (work: (caller: Request) => unknown) => {
-        const memberOnly = (args: unknown[]) => {
-          const req = args[args.length - 1] as Request | undefined;
-          if (args[0] === orgDn && req?.headers?.['x-test'] === 'member-only')
-            throw new ForbiddenError('organization read only');
-          return args;
+      /**
+       * An authorization plugin giving a caller, on the organization, a role
+       * that writes a few attributes only: it finds nothing to refuse in an
+       * empty change
+       */
+      class MemberOnly extends DmPlugin {
+        name = 'memberOnly';
+        roles: Role[] = ['authz'];
+        hooks: Hooks = {
+          ldapmodifyrequest: args => {
+            const [dn, changes, , req] = args;
+            if (
+              dn === orgDn &&
+              req?.headers?.['x-test'] === 'member-only' &&
+              Object.keys({ ...changes.add, ...changes.replace }).length > 0
+            )
+              throw new ForbiddenError('organization read only');
+            return args;
+          },
         };
-        dm.hookBus.subscribe('ldapmodifyrequest', memberOnly as never);
+      }
+
+      const memberOnlyCaller = async (work: (caller: Request) => unknown) => {
+        if (!dm.loadedPlugins.memberOnly)
+          await dm.registerPlugin('memberOnly', new MemberOnly(dm));
         try {
           await work({
             user: 'admin',
             headers: { 'x-test': 'member-only' },
           } as unknown as Request);
         } finally {
-          dm.hookBus.unsubscribe('ldapmodifyrequest', memberOnly as never);
           nock.cleanAll();
         }
       };
