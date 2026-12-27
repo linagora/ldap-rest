@@ -4,6 +4,25 @@ What to check before deploying, newest first. Only releases that need a
 decision or a configuration change appear here; see the
 [CHANGELOG](../../CHANGELOG.md) for everything else.
 
+## From 2.15.3
+
+### Writes that ask for more rights
+
+**Who is affected:** a deployment loading `core/auth/authzLinid1`, or running
+the `twake/lifecycleSchedule` task.
+
+- **Naming an administrator, a helpdesk or a reader** asks for write on the
+  account named. An administrator whose own account is attached to an
+  organization they do not write no longer names themselves on a
+  sub-organization: attach the account to one they write, or let an
+  administrator of both do it
+  ([details](plugins/auth/authz-linid1.md#naming-a-role-holder)).
+- **Setting a deletion date** on an account asks for the right to delete it: a
+  synchronization service with write and no delete is refused. Give it the right,
+  or stop it from sending new dates. Where the task runs on another instance than
+  the API, load the plugin on both, with the task off on the API's
+  ([details](plugins/twake/lifecycle-schedule.md#who-may-set-a-deletion-date)).
+
 ## From 2.15.1
 
 ### Accounts announced with an ISO date

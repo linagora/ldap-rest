@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v2.15.4 (2026-12-27)
 
 ### Security
 
