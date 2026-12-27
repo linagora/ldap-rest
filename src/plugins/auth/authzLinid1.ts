@@ -220,9 +220,7 @@ export default class AuthzLinid1 extends AuthzBase {
     // map then. A rename or delete moves the organization naming them, so
     // it drops the map too. The base hooks run after, as they do for the
     // other in-process writes.
-    const watched = [this.adminAttr, this.helpdeskAttr, this.readerAttr].filter(
-      Boolean
-    );
+    const watched = this.roleHolderAttributes();
     const touches = (changes: ModifyRequest, attrs: string[]): boolean => {
       const names = [
         ...Object.keys(changes.add ?? {}),
@@ -811,6 +809,10 @@ export default class AuthzLinid1 extends AuthzBase {
     };
   }
 
+  protected roleHolderAttributes(): string[] {
+    return [this.adminAttr, this.helpdeskAttr, this.readerAttr].filter(Boolean);
+  }
+
   /**
    * The organizations naming `dn` one of their administrators, helpdesks or
    * readers. Taking one of those accounts over grants its branches and the
@@ -822,9 +824,7 @@ export default class AuthzLinid1 extends AuthzBase {
     const orgBase =
       this.config.ldap_top_organization || this.config.ldap_base || '';
     if (!orgBase) return [];
-    const attrs = [this.adminAttr, this.helpdeskAttr, this.readerAttr].filter(
-      Boolean
-    );
+    const attrs = this.roleHolderAttributes();
     const escaped = escapeLdapFilter(dn);
     const terms = attrs.map(attr => `(${attr}=${escaped})`);
     const filter = terms.length === 1 ? terms[0] : `(|${terms.join('')})`;

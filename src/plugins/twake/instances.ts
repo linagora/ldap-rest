@@ -598,10 +598,16 @@ export default class TwakeInstances extends DmPlugin {
     if (found) {
       const key = id.toLowerCase();
       if (!found.ready || this.announcing.has(key)) return;
-      // The announce writes the organization with this plugin's rights. An
-      // empty modify runs the rights hooks and writes nothing, so it cannot
-      // undo a mark set since the read above
-      if (req) await this.server.ldap.modify(entry.dn as string, {}, req);
+      // The announce writes the organization with this plugin's rights.
+      // Judged on the mark it sets, and only judged: a write could undo a
+      // mark set since the read above
+      if (req)
+        await this.server.ldap.authorize('ldapmodifyrequest', [
+          entry.dn as string,
+          { replace: { [this.sentAttribute]: [] } },
+          this.opNumber(),
+          req,
+        ]);
       if (!this.announcing.has(key))
         this.announcing.set(
           key,

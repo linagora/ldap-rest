@@ -19,6 +19,7 @@ import type {
 import AuthBase, { type DmRequest } from '../../../src/lib/auth/base';
 import type { Role } from '../../../src/abstract/plugin';
 import AuthzLinid1 from '../../../src/plugins/auth/authzLinid1';
+import AuthzPerBranch from '../../../src/plugins/auth/authzPerBranch';
 import AuthzScope from '../../../src/plugins/auth/authzScope';
 import LdapFlatGeneric from '../../../src/plugins/ldap/flatGeneric';
 import LdapGroups from '../../../src/plugins/ldap/groups';
@@ -643,5 +644,155 @@ describe('TwakeLifecycleSchedule', function () {
       );
       expect(ran.disabled).to.equal(1);
     });
+  });
+
+  describe('who may set a deletion date', () => {
+    let server3: DM;
+    let request3: ReturnType<typeof supertest>;
+    let schedule3: TwakeLifecycleSchedule;
+    let branch3: string;
+    let savedSchema: string | undefined;
+    let savedRules: string | undefined;
+
+    const TARGET = 'lc3.target';
+    const CREATED = 'lc3.created';
+    const WRITER = 'lc3.writer';
+    const DELETER = 'lc3.deleter';
+    const STORED = dayFromNow(30);
+    const dn3 = (uid: string): string => `uid=${uid},${branch3}`;
+    const account = (uid: string): AttributesList => ({
+      objectClass: ['top', 'twakeAccount', 'twakeWhitePages'],
+      uid,
+      cn: uid,
+      sn: 'Schedule',
+      displayName: `Test ${uid}`,
+      mail: `${uid}@example.com`,
+      twakeAccountStatus: activeDn,
+      twakeDeletionDate: STORED,
+    });
+    const put = (caller: string, changes: object) =>
+      request3
+        .put(`/api/v1/ldap/lcusers/${TARGET}`)
+        .set(as(caller))
+        .send(changes);
+    const dateOf3 = async (): Promise<unknown> =>
+      attrOf(dn3(TARGET), 'twakeDeletionDate');
+
+    before(async function () {
+      this.timeout(30000);
+      branch3 = `ou=lcschedule,${base}`;
+      savedSchema = process.env.DM_LDAP_FLAT_SCHEMA;
+      process.env.DM_LDAP_FLAT_SCHEMA =
+        './test/fixtures/schemas/lifecycleScheduleUsers.json';
+      savedRules = process.env.DM_AUTHZ_PER_BRANCH_CONFIG;
+      const rights = { read: true, write: true };
+      process.env.DM_AUTHZ_PER_BRANCH_CONFIG = JSON.stringify({
+        default: { read: false, write: false, delete: false },
+        users: {
+          [WRITER]: { [branch3]: { ...rights, delete: false } },
+          [DELETER]: { [branch3]: { ...rights, delete: true } },
+        },
+      });
+      server3 = new DM();
+      await server3.ready;
+      await server3.registerPlugin('testAuth', new TestAuthPlugin(server3));
+      await server3.registerPlugin(
+        'authzPerBranch',
+        new AuthzPerBranch(server3)
+      );
+      await server3.registerPlugin(
+        'ldapFlatGeneric',
+        new LdapFlatGeneric(server3)
+      );
+      schedule3 = new TwakeLifecycleSchedule(server3);
+      await server3.registerPlugin('twakeLifecycleSchedule', schedule3);
+      server3.setupErrorMiddleware();
+      request3 = supertest(server3.app);
+    });
+
+    beforeEach(async () => {
+      await server3.ldap.delete(dn3(TARGET)).catch(() => undefined);
+      await server3.ldap.add(dn3(TARGET), account(TARGET));
+    });
+
+    after(async () => {
+      for (const uid of [TARGET, CREATED])
+        await server3.ldap.delete(dn3(uid)).catch(() => undefined);
+      schedule3.close();
+      const restore = (name: string, value: string | undefined): void => {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      };
+      restore('DM_LDAP_FLAT_SCHEMA', savedSchema);
+      restore('DM_AUTHZ_PER_BRANCH_CONFIG', savedRules);
+    });
+
+    it('refuses a new date to a caller who may not delete the account', async () => {
+      const res = await put(WRITER, {
+        replace: { twakeDeletionDate: dayFromNow(1) },
+      });
+      expect(res.status, JSON.stringify(res.body)).to.equal(403);
+      expect(await dateOf3()).to.equal(STORED);
+    });
+
+    it('refuses a first date, added under another case', async () => {
+      await server3.ldap.modify(dn3(TARGET), {
+        delete: { twakeDeletionDate: [] },
+      });
+      const res = await put(WRITER, {
+        add: { TWAKEDELETIONDATE: dayFromNow(1) },
+      });
+      expect(res.status, JSON.stringify(res.body)).to.equal(403);
+      expect(await dateOf3()).to.equal(undefined);
+    });
+
+    it('takes a new date from a caller who may delete the account', async () => {
+      const date = dayFromNow(1);
+      const res = await put(DELETER, { replace: { twakeDeletionDate: date } });
+      expect(res.status, JSON.stringify(res.body)).to.equal(200);
+      expect(await dateOf3()).to.equal(date);
+    });
+
+    it('takes the stored date sent back with another change', async () => {
+      const res = await put(WRITER, {
+        replace: { twakeDeletionDate: STORED, displayName: 'Changed' },
+      });
+      expect(res.status, JSON.stringify(res.body)).to.equal(200);
+      expect(await attrOf(dn3(TARGET), 'displayName')).to.equal('Changed');
+    });
+
+    for (const [how, changes] of [
+      ['a delete', { delete: ['twakeDeletionDate'] }],
+      ['an empty replace', { replace: { twakeDeletionDate: [] } }],
+    ] as [string, object][])
+      it(`lets a caller who may not delete clear the date by ${how}`, async () => {
+        const res = await put(WRITER, changes);
+        expect(res.status, JSON.stringify(res.body)).to.equal(200);
+        expect(await dateOf3()).to.equal(undefined);
+      });
+
+    it('takes a date on a creation, and any from the server', async () => {
+      await server3.ldap.add(dn3(CREATED), account(CREATED), {
+        user: WRITER,
+        headers: {},
+      } as unknown as DmRequest);
+      const date = dayFromNow(2);
+      await server3.ldap.system.modify(dn3(TARGET), {
+        replace: { twakeDeletionDate: date },
+      });
+      expect(await dateOf3()).to.equal(date);
+    });
+  });
+
+  it('takes a deletion date from the administrator of the organization', async () => {
+    const date = dayFromNow(20);
+    const res = await request
+      .put(`/api/v1/ldap/lcusers/${DISABLE_FUTURE}`)
+      .set(as(ADMIN_A))
+      .send({ replace: { twakeDeletionDate: date } });
+    expect(res.status, JSON.stringify(res.body)).to.equal(200);
+    expect(await attrOf(dn(DISABLE_FUTURE), 'twakeDeletionDate')).to.equal(
+      date
+    );
   });
 });

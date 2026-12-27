@@ -247,11 +247,13 @@ export default class AccountServices
           res.json(concerned);
           return;
         }
-        // A write that changes nothing: a caller who may read the account
-        // but not write it is refused before any service hears of it
+        // A caller who may read the account but not write it is refused
+        // before any service hears of it. An empty change would not tell: a
+        // role writing a few attributes only is let through with nothing to
+        // refuse, so the judgement is asked of one no such role writes.
         await this.server.ldap.authorize('ldapmodifyrequest', [
           account.dn,
-          {},
+          { replace: { objectClass: account.entry.objectClass } },
           this.opNumber(),
           req,
         ]);

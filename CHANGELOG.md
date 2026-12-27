@@ -9,6 +9,16 @@
 - `core/ldap/audit`: an attribute marked `neverReturn` is recorded and answered
   as changed only
   ([details](docs/usage/plugins/ldap/audit.md#redaction)).
+- `core/auth/authzLinid1`: an administrator gives a role on an organization only
+  to an account they may write
+  ([details](docs/usage/plugins/auth/authz-linid1.md#naming-a-role-holder)).
+- `twake/accountServices`, `twake/instances`: setting a service up, or
+  announcing an organization, is refused to a role limited to a few attributes,
+  such as the helpdesk
+  ([details](docs/usage/plugins/integrations/account-services.md#rights)).
+- `twake/lifecycleSchedule`: giving an account a new deletion date asks for the
+  right to delete it
+  ([details](docs/usage/plugins/twake/lifecycle-schedule.md#who-may-set-a-deletion-date)).
 
 ## v2.15.3 (2026-12-24)
 
