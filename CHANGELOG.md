@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Security
+
+- `core/auth/authzDynamic`: the `trusted-proxy` bypass no longer covers a
+  change a browser sends from another site
+  ([details](docs/usage/plugins/auth/authz-dynamic.md#trusted-proxy-and-other-sites)).
+
 ## v2.15.4 (2026-12-27)
 
 ### Security

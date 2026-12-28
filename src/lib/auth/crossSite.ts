@@ -1,6 +1,7 @@
 /**
  * Refusing the requests a browser makes on behalf of another site, for the
- * authentication plugins whose credential is a cookie. See
+ * authentication plugins whose credential is a cookie, and for a reverse
+ * proxy's vouch in authzDynamic. See
  * docs/usage/plugins/auth/README.md#cookie-sessions-and-other-sites.
  */
 import type { Request } from 'express';
