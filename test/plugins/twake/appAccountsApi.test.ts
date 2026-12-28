@@ -920,6 +920,33 @@ describe('App Accounts API Plugin', function () {
         .false;
     });
 
+    // The passwords of this directory are not salted: both entries hold the same
+    it('DELETE leaves the only other password of the principal alone', async function () {
+      this.timeout(15000);
+      await createTestUser();
+      const uid = await createAppAccount('Old');
+      const principalDn = `uid=${principalEmail},${applicativeBase}`;
+      await dm.ldap.modify(`uid=${uid},${applicativeBase}`, {
+        delete: ['labeledURI'],
+      });
+      await dm.ldap.modify(principalDn, {
+        replace: { userPassword: 'set-by-hand' },
+      });
+
+      await request(dm.app)
+        .delete(`/api/v1/users/${principalEmail}/app-accounts/${uid}`)
+        .set('Authorization', `Bearer ${testToken}`)
+        .expect(200);
+
+      const left: any = await dm.ldap.search(
+        { scope: 'base', paged: false },
+        principalDn
+      );
+      expect(String(left.searchEntries[0].userPassword)).to.equal(
+        'set-by-hand'
+      );
+    });
+
     it('DELETE keeps the account and returns 500 when revocation fails', async function () {
       this.timeout(15000);
       await createTestUser();

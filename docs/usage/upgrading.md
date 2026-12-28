@@ -6,6 +6,68 @@ decision or a configuration change appear here; see the
 
 ## From 2.15.4
 
+### App accounts revoked on a directory that salts passwords
+
+**Who is affected:** a deployment loading `twake/appAccountsApi` on a directory
+that hashes the passwords it is given (`olcPPolicyHashCleartext: TRUE`).
+
+Up to 2.15.4, deleting an app account on such a directory left its password on
+the principal account (`uid=<mail>`), which it may still open. Revocations made
+from now on remove it; those already made need a check. List the principal
+accounts holding more passwords than they have app accounts, with a bind DN that
+reads `userPassword`. With another `--mail-attribute`, replace `mail` in the filter,
+in the attributes asked for and in `MAIL`:
+
+```bash
+ldapsearch -x -LLL -o ldif-wrap=no -D "$BIND_DN" -W \
+  -b "ou=applicative,dc=example,dc=com" "(mail=*)" uid mail userPassword |
+python3 -c '
+import base64, sys
+
+MAIL = "mail"  # the --mail-attribute of the server
+
+held, apps = {}, {}
+for block in sys.stdin.read().split("\n\n"):
+    entry = {}
+    for line in block.splitlines():
+        name, _, value = line.partition(":")
+        if value.startswith(":"):  # base64
+            value = base64.b64decode(value[1:]).decode("utf-8", "replace")
+        entry.setdefault(name.lower(), []).append(value.strip().lower())
+    mails = set(entry.get(MAIL.lower(), []))
+    principal = mails & set(entry.get("uid", []))
+    for uid in principal:
+        held[uid] = len(entry.get("userpassword", []))
+    if not principal:  # an app account
+        for mail in mails:
+            apps[mail] = apps.get(mail, 0) + 1
+
+if not any(held.values()):
+    print("WARNING: no userPassword read, check the bind DN", file=sys.stderr)
+for uid, count in held.items():
+    if count > apps.get(uid, 0):
+        print(uid, count, "passwords", apps.get(uid, 0), "app accounts")
+'
+```
+
+Nothing in the directory tells a left-over password from one in use. For each
+account listed, delete every `userPassword` of the principal account, then
+revoke the user's app accounts and create new ones: all their devices need the
+new passwords.
+
+### App accounts created before the upgrade
+
+**Who is affected:** the same deployments, and the clients of
+`DELETE /api/v1/users/{user}/app-accounts/{uid}`.
+
+Accounts created from now on record which password of the principal account is
+theirs, in `labeledURI`: the bind DN must be allowed to write it. An older
+account is revoked as before when its password can be identified; otherwise the
+answer is a new `409`, and nothing changes. Repeating the call with
+`revokeUnidentified=true` removes every password that cannot be identified; the
+other devices set up before the upgrade then need a new app account. See
+[which password is whose](plugins/integrations/app-accounts.md#which-password-is-whose).
+
 ### IPv6 clients of one /64 share a rate limit counter
 
 **Who is affected:** a deployment loading `core/auth/rateLimit` with IPv6
@@ -26,6 +88,7 @@ from, as after a restart. The worst case is a reverse proxy without
 `core/auth/trustedProxy`: all clients share its address, so anybody can lock a
 user out. Load it
 ([details](plugins/auth/totp.md#limit-on-wrong-codes)).
+
 ### The `trusted-proxy` bypass and other sites
 
 **Who is affected:** a deployment with
