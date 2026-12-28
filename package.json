@@ -964,7 +964,7 @@
     "typescript7": "npm:typescript@^7.0.2"
   },
   "optionalDependencies": {
-    "@linagora/rabbitmq-client": "^0.7.2",
+    "@linagora/rabbitmq-client": "^0.8.0",
     "@types/pg": "^8.23.1",
     "express-openid-connect": "^3.4.0",
     "iovalkey": "^0.4.0",
