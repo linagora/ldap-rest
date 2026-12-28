@@ -116,14 +116,15 @@ describe('App accounts revocation on a salting directory', function () {
 
   /** Create an account, something else happening once its password is added */
   const createWhile = async (
-    work: (client: Client) => Promise<unknown>
+    work: (client: Client) => Promise<unknown>,
+    after = (dn: string): boolean => dn === principalDn
   ): Promise<request.Response> => {
     let done = false;
     const res = await withStub(
       'modify',
       async (real, dn, ...rest) => {
         const result = await real(dn, ...rest);
-        if (dn === principalDn && !done) {
+        if (after(dn) && !done) {
           done = true;
           await directly(work);
         }
@@ -133,6 +134,20 @@ describe('App accounts revocation on a salting directory', function () {
     );
     expect(done).to.be.true;
     return res;
+  };
+
+  /** The errors logged meanwhile */
+  const errorsOf = async (run: () => Promise<unknown>): Promise<string[]> => {
+    const logger = dm.logger as any;
+    const { error } = logger;
+    const errors: string[] = [];
+    logger.error = (message: string) => errors.push(message);
+    try {
+      await run();
+    } finally {
+      logger.error = error;
+    }
+    return errors;
   };
 
   const appAccounts = async (): Promise<string[]> => {
@@ -162,6 +177,27 @@ describe('App accounts revocation on a salting directory', function () {
     } finally {
       delete ldap[name];
     }
+  };
+
+  /** Revoke an account up to the deletion of its entry, which fails */
+  const interruptRemoval = async (uid: string): Promise<void> => {
+    const failed = await withStub(
+      'delete',
+      async () => {
+        throw new Error('simulated: directory gone');
+      },
+      () => api().remove(uid)
+    );
+    expect(failed.status).to.equal(500);
+  };
+
+  /** Store a device's password again on the principal, under another salt */
+  const saltAgain = async ({ pwd }: Created): Promise<void> => {
+    const stored = (await read(principalDn, 'userPassword')).filter(value =>
+      verifyLdapPassword(pwd, value)
+    );
+    await dm.ldap.modify(principalDn, { delete: { userPassword: stored } });
+    await dm.ldap.modify(principalDn, { add: { userPassword: pwd } });
   };
 
   const serve = async (max = 5): Promise<DM> => {
@@ -256,6 +292,93 @@ describe('App accounts revocation on a salting directory', function () {
     expect(await exists(dnOf(phone.uid))).to.be.false;
   });
 
+  it('answers 409 when the password was stored again under another salt', async () => {
+    const phone = await created('phone');
+    const laptop = await created('laptop');
+    await saltAgain(phone);
+
+    const refused = await api().remove(phone.uid);
+    expect(refused.status, JSON.stringify(refused.body)).to.equal(409);
+    expect(refused.body.error).to.match(/revokeUnidentified=true/);
+    expect(await exists(dnOf(phone.uid))).to.be.true;
+    expect(await opens(principalDn, phone.pwd)).to.be.true;
+
+    await api().remove(phone.uid, '?revokeUnidentified=true').expect(200);
+    expect(await opens(principalDn, phone.pwd)).to.be.false;
+    expect(await opens(principalDn, laptop.pwd)).to.be.true;
+  });
+
+  it('still finishes a revocation beside a legacy account', async () => {
+    const old = await created('old');
+    const phone = await created('phone');
+    await makeLegacy(old.uid);
+    await interruptRemoval(phone.uid);
+    await api().remove(phone.uid).expect(200);
+    expect(await opens(principalDn, old.pwd)).to.be.true;
+  });
+
+  it('reads a recorded fingerprint in any case', async () => {
+    const phone = await created('phone');
+    const laptop = await created('laptop');
+    const [recorded] = await read(dnOf(phone.uid), 'labeledURI');
+    await dm.ldap.modify(dnOf(phone.uid), {
+      replace: { labeledURI: recorded.toUpperCase() },
+    });
+    await api().remove(phone.uid).expect(200);
+    expect(await opens(principalDn, phone.pwd)).to.be.false;
+    expect(await opens(principalDn, laptop.pwd)).to.be.true;
+  });
+
+  it('has the removal judged on the values it removes', async () => {
+    const phone = await created('phone');
+    await created('laptop');
+    const stored = (await read(principalDn, 'userPassword')).filter(value =>
+      verifyLdapPassword(phone.pwd, value)
+    );
+    const ldap = dm.ldap as any;
+    const real = ldap.authorize.bind(ldap);
+    const judged: unknown[] = [];
+    ldap.authorize = async (hook: string, args: any[]) => {
+      if (hook === 'ldapmodifyrequest') judged.push(args[1]);
+      return real(hook, args);
+    };
+    try {
+      await interruptRemoval(phone.uid);
+      await api().remove(phone.uid).expect(200);
+    } finally {
+      delete ldap.authorize;
+    }
+    expect(judged).to.have.lengthOf(2);
+    expect(judged[0]).to.deep.equal({ delete: { userPassword: stored } });
+    // Nothing left to remove, but never the whole attribute
+    expect((judged[1] as any).delete.userPassword).to.have.lengthOf(1);
+  });
+
+  it('takes no password of an entry below the principal for its own', async () => {
+    const { uid, pwd } = await created();
+    const below = `cn=below,${principalDn}`;
+    await dm.ldap.add(below, {
+      objectClass: ['organizationalRole', 'simpleSecurityObject'],
+      cn: 'below',
+      userPassword: 'elsewhere',
+    });
+    try {
+      await withStub(
+        'search',
+        async (real, ...args) => {
+          const result = await real(...args);
+          result.searchEntries?.reverse?.();
+          return result;
+        },
+        () => api().remove(uid).expect(200)
+      );
+      expect(await opens(principalDn, pwd)).to.be.false;
+      expect(await opens(below, 'elsewhere')).to.be.true;
+    } finally {
+      await dm.ldap.delete(below);
+    }
+  });
+
   it('records the fingerprint, and never answers it', async () => {
     const { uid } = await created();
     const recorded = await read(dnOf(uid), 'labeledURI');
@@ -268,14 +391,7 @@ describe('App accounts revocation on a salting directory', function () {
   it('finishes a revocation interrupted before the app account went', async () => {
     const phone = await created('phone');
     const laptop = await created('laptop');
-    const failed = await withStub(
-      'delete',
-      async () => {
-        throw new Error('simulated: directory gone');
-      },
-      () => api().remove(phone.uid)
-    );
-    expect(failed.status).to.equal(500);
+    await interruptRemoval(phone.uid);
     expect(await exists(dnOf(phone.uid)), 'kept for replay').to.be.true;
 
     await api().remove(phone.uid).expect(200);
@@ -540,22 +656,50 @@ describe('App accounts revocation on a salting directory', function () {
 
   it('says what to do when that password cannot be identified', async () => {
     const plugin = dm.loadedPlugins.appAccountsApi as any;
-    const errors: string[] = [];
-    const { error } = plugin.logger;
     plugin.storedPassword = async () => undefined;
-    plugin.logger.error = (message: string) => errors.push(message);
     try {
-      const res = await createWhile(async client => {
-        for (const dn of await appAccounts()) await client.del(dn);
+      const errors = await errorsOf(async () => {
+        const res = await createWhile(async client => {
+          for (const dn of await appAccounts()) await client.del(dn);
+        });
+        expect(res.status, JSON.stringify(res.body)).to.equal(500);
+        expect(res.body).to.not.have.property('pwd');
       });
-      expect(res.status, JSON.stringify(res.body)).to.equal(500);
-      expect(res.body).to.not.have.property('pwd');
+      expect(errors.join()).to.match(/delete every userPassword/);
     } finally {
       delete plugin.storedPassword;
-      plugin.logger.error = error;
     }
-    expect(errors.join()).to.match(/delete every userPassword/);
   });
+
+  // Before the stored password is read, and once it is known
+  for (const [when, after] of [
+    ['added', (dn: string) => dn === principalDn],
+    ['recorded', (dn: string) => dn !== principalDn],
+  ] as const)
+    it(`reports no password left when the user is trashed once it is ${when}`, async () => {
+      const trash = `ou=revocation-trash,${process.env.DM_LDAP_BASE}`;
+      const before = dm.config.trash_base;
+      await dm.ldap.add(trash, {
+        objectClass: ['organizationalUnit', 'top'],
+        ou: 'revocation-trash',
+      });
+      dm.config.trash_base = trash;
+      try {
+        const errors = await errorsOf(async () => {
+          const res = await createWhile(async client => {
+            await client.modifyDN(userDn, `uid=${user},${trash}`);
+            for (const dn of [...(await appAccounts()), principalDn])
+              await client.del(dn);
+          }, after);
+          expect(res.status, JSON.stringify(res.body)).to.equal(404);
+        });
+        expect(errors).to.deep.equal([]);
+      } finally {
+        dm.config.trash_base = before;
+        await dm.ldap.delete(`uid=${user},${trash}`).catch(() => undefined);
+        await dm.ldap.delete(trash);
+      }
+    });
 
   describe('with a bind DN the directory hides from', () => {
     const serviceDn = () => `cn=blind-service,${process.env.DM_LDAP_BASE}`;

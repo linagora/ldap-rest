@@ -79,6 +79,54 @@ function verifyUnsalted(
   return timingSafeStringEqual(payload, computed);
 }
 
+type Verifier = (payload: string, provided: string) => boolean;
+
+const salted =
+  (algo: 'sha1' | 'sha256' | 'sha512' | 'md5'): Verifier =>
+  (payload, provided) =>
+    verifySalted(algo, payload, provided);
+
+const unsalted =
+  (algo: 'sha1' | 'sha256' | 'sha512' | 'md5'): Verifier =>
+  (payload, provided) =>
+    verifyUnsalted(algo, payload, provided);
+
+const cleartext: Verifier = (payload, provided) =>
+  timingSafeStringEqual(provided, payload);
+
+/** The schemes a stored password can be verified in, by upper-cased name */
+const VERIFIERS: ReadonlyMap<string, Verifier> = new Map([
+  ['SSHA', salted('sha1')],
+  ['SHA', unsalted('sha1')],
+  ['SSHA256', salted('sha256')],
+  ['SHA256', unsalted('sha256')],
+  ['SSHA512', salted('sha512')],
+  ['SHA512', unsalted('sha512')],
+  ['SMD5', salted('md5')],
+  ['MD5', unsalted('md5')],
+  ['CLEARTEXT', cleartext],
+  ['PLAIN', cleartext],
+]);
+
+/** What verifies a stored password, undefined when its scheme is unknown */
+function verifierOf(
+  stored: string
+): { verify: Verifier; payload: string } | undefined {
+  const m = /^\{([A-Za-z0-9-]+)\}(.*)$/.exec(stored);
+  // No scheme prefix → treat as cleartext
+  if (!m) return { verify: cleartext, payload: stored };
+  const verify = VERIFIERS.get(m[1].toUpperCase());
+  return verify && { verify, payload: m[2] };
+}
+
+/**
+ * Whether {@link verifyLdapPassword} knows the scheme of a stored password:
+ * its `false` then means another password, not a scheme it cannot judge.
+ */
+export function canVerifyLdapPassword(stored: string): boolean {
+  return verifierOf(stored) !== undefined;
+}
+
 /**
  * Verify a provided bearer token against a stored LDAP-style hash.
  *
@@ -89,38 +137,9 @@ export function verifyLdapPassword(provided: string, stored: string): boolean {
   if (typeof provided !== 'string' || provided.length === 0) return false;
   if (typeof stored !== 'string' || stored.length === 0) return false;
 
-  const m = /^\{([A-Za-z0-9-]+)\}(.*)$/.exec(stored);
-  if (!m) {
-    // No scheme prefix → treat as cleartext
-    return timingSafeStringEqual(provided, stored);
-  }
-  const scheme = m[1].toUpperCase();
-  const payload = m[2];
-
-  switch (scheme) {
-    case 'SSHA':
-      return verifySalted('sha1', payload, provided);
-    case 'SHA':
-      return verifyUnsalted('sha1', payload, provided);
-    case 'SSHA256':
-      return verifySalted('sha256', payload, provided);
-    case 'SHA256':
-      return verifyUnsalted('sha256', payload, provided);
-    case 'SSHA512':
-      return verifySalted('sha512', payload, provided);
-    case 'SHA512':
-      return verifyUnsalted('sha512', payload, provided);
-    case 'SMD5':
-      return verifySalted('md5', payload, provided);
-    case 'MD5':
-      return verifyUnsalted('md5', payload, provided);
-    case 'CLEARTEXT':
-    case 'PLAIN':
-      return timingSafeStringEqual(provided, payload);
-    default:
-      // Unknown scheme: refuse authentication rather than risk a silent match.
-      return false;
-  }
+  // Unknown scheme: refuse authentication rather than risk a silent match.
+  const verifier = verifierOf(stored);
+  return verifier ? verifier.verify(verifier.payload, provided) : false;
 }
 
 /**

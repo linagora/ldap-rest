@@ -3,6 +3,7 @@ import crypto from 'crypto';
 import { expect } from 'chai';
 
 import {
+  canVerifyLdapPassword,
   verifyLdapPassword,
   ssha,
   sshaHash,
@@ -141,6 +142,31 @@ describe('ssha / sshaHash helpers', () => {
     const hash = sshaHash('sha256', 'medium');
     expect(hash).to.match(/^\{SSHA256\}/);
     expect(verifyLdapPassword('medium', hash)).to.be.true;
+  });
+});
+
+describe('canVerifyLdapPassword', () => {
+  it('knows the schemes verifyLdapPassword judges, in any case', () => {
+    for (const scheme of [
+      'SSHA',
+      'SHA',
+      'SSHA256',
+      'SHA256',
+      'SSHA512',
+      'SHA512',
+      'SMD5',
+      'MD5',
+      'CLEARTEXT',
+      'PLAIN',
+      'ssha',
+    ])
+      expect(canVerifyLdapPassword(`{${scheme}}x`), scheme).to.be.true;
+    expect(canVerifyLdapPassword('no scheme')).to.be.true;
+  });
+
+  it('says so of a scheme it cannot judge', () => {
+    for (const scheme of ['CRYPT', 'ARGON2', 'PBKDF2-SHA256', 'constructor'])
+      expect(canVerifyLdapPassword(`{${scheme}}x`), scheme).to.be.false;
   });
 });
 

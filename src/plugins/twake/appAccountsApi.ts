@@ -24,9 +24,13 @@ import {
   escapeDnValue,
   escapeLdapFilter,
   isDnInBranch,
+  normalizeDn,
   parseDirectoryDate,
 } from '../../lib/utils.js';
-import { verifyLdapPassword } from '../auth/authzDynamicHash.js';
+import {
+  canVerifyLdapPassword,
+  verifyLdapPassword,
+} from '../auth/authzDynamicHash.js';
 
 import {
   appAccountsOptions,
@@ -169,12 +173,14 @@ type PrincipalPasswords = string[] | 'gone' | 'missing' | 'unreadable';
 const FINGERPRINT_ATTR = 'labeledURI';
 const FINGERPRINT_PREFIX = 'urn:ldap-rest:principal-password:sha256:';
 
-/** The fingerprint of a password as the principal account stores it */
+/**
+ * The fingerprint of a password as the principal account stores it.
+ *
+ * A lookup key, not a password hash: its input is the stored form, and no
+ * password is ever verified against it, so a slow hash would bring nothing.
+ */
 const fingerprintOf = (stored: string): string =>
   FINGERPRINT_PREFIX + createHash('sha256').update(stored).digest('hex');
-
-/** The stored passwords `verifyLdapPassword` can judge */
-const VERIFIABLE = /^(?!\{)|^\{(S?SHA(256|512)?|S?MD5|CLEARTEXT|PLAIN)\}/i;
 
 /** The stored passwords two entries given the same one hold alike */
 const UNSALTED = /^(?!\{)|^\{(SHA(256|384|512)?|MD5|CLEARTEXT|PLAIN)\}/i;
@@ -386,11 +392,12 @@ export default class AppAccountsApi extends DmPlugin {
      *   revocation that did not happen.
      *
      *   An account created by an earlier release may not say which value is
-     *   its own. When it cannot be told from the others, nothing is changed
-     *   and the call returns `409`; `revokeUnidentified=true` then removes
-     *   every value no app account can be matched with. The other devices of
-     *   the user set up with such a value stop opening the principal account,
-     *   and need a new app account.
+     *   its own, and a value stored again under another salt no longer matches
+     *   what its account records. When it cannot be told from the others,
+     *   nothing is changed and the call returns `409`;
+     *   `revokeUnidentified=true` then removes every value no app account can
+     *   be matched with. The other devices of the user set up with such a value
+     *   stop opening the principal account, and need a new app account.
      * parameters:
      *   - in: query
      *     name: revokeUnidentified
@@ -749,7 +756,12 @@ export default class AppAccountsApi extends DmPlugin {
     // The principal account stores all app account passwords for single-point authentication
     const principalDn = this.principalDn(mailStr);
     const before = await this.principalPasswords(mailStr).catch(
-      () => 'unreadable' as const
+      (error: unknown) => {
+        this.logger.debug(
+          `${this.name}: Failed to read ${principalDn} before adding a password: ${String(error)}`
+        );
+        return 'unreadable' as const;
+      }
     );
     try {
       await this.server.ldap.modify(
@@ -874,7 +886,9 @@ export default class AppAccountsApi extends DmPlugin {
       .map(entry => ({
         dn: entry.dn,
         passwords: valuesOf(entry, 'userPassword'),
-        fingerprints: valuesOf(entry, FINGERPRINT_ATTR).filter(isFingerprint),
+        fingerprints: valuesOf(entry, FINGERPRINT_ATTR)
+          .filter(isFingerprint)
+          .map(value => value.toLowerCase()),
       }));
   }
 
@@ -892,22 +906,22 @@ export default class AppAccountsApi extends DmPlugin {
   private async principalPasswords(mail: string): Promise<PrincipalPasswords> {
     // As the server: which passwords are there does not depend on the caller.
     // Not a base search, which the cache may answer with an older state.
-    const read = async (filter: string): Promise<SearchEntry[]> =>
+    // It also returns what lies below the entry, which is not wanted.
+    const principalDn = this.principalDn(mail);
+    const read = async (filter: string): Promise<SearchEntry | undefined> =>
       (
         (await this.server.ldap.system.search(
           { scope: 'sub', filter, paged: false, attributes: ['userPassword'] },
-          this.principalDn(mail)
+          principalDn
         )) as SearchResult
-      ).searchEntries || [];
-    try {
-      const values = valuesOf(
-        (await read('(objectClass=*)'))[0],
-        'userPassword'
+      ).searchEntries?.find(
+        ({ dn }) => normalizeDn(dn) === normalizeDn(principalDn)
       );
+    try {
+      const values = valuesOf(await read('(objectClass=*)'), 'userPassword');
       if (values.length > 0) return values;
       // Undefined, so unmatched, when an ACL hides the attribute
-      const none = await read('(!(userPassword=*))');
-      return none.length > 0 ? [] : 'unreadable';
+      return (await read('(!(userPassword=*))')) ? [] : 'unreadable';
     } catch (error) {
       if (extractLdapCode(error) !== 32) throw error;
       // The principal account goes with its user, not before
@@ -954,7 +968,7 @@ export default class AppAccountsApi extends DmPlugin {
       // else changed meanwhile. One that can be judged is another server's.
       return known?.every(value => after.includes(value)) &&
         added.length === 1 &&
-        !VERIFIABLE.test(added[0])
+        !canVerifyLdapPassword(added[0])
         ? added[0]
         : undefined;
     } catch (error) {
@@ -1047,9 +1061,12 @@ export default class AppAccountsApi extends DmPlugin {
         else if (!(await this.withoutPasswords(mail)))
           failure = new Error('it cannot be told from the others');
       } catch (error) {
+        // The entry was there to be given the password: not found by a write
+        // now, it was deleted since, as its user's deletion does
         const gone =
           stored !== undefined &&
-          (await this.alreadyGone(error, mail, [stored]).catch(() => false));
+          (extractLdapCode(error) === 32 ||
+            (await this.alreadyGone(error, mail, [stored]).catch(() => false)));
         if (!gone) failure = error;
       }
       if (failure !== undefined)
@@ -1293,52 +1310,73 @@ export default class AppAccountsApi extends DmPlugin {
 
     let revoked: string[] = [];
     if (principal !== 'gone') {
+      revoked = principal.filter(stored => claims(account, stored));
+      let ambiguous = false;
+      // An unsalted password is the same on both: absent, it was revoked
+      if (
+        revoked.length === 0 &&
+        account.passwords.some(value => !UNSALTED.test(value))
+      ) {
+        const unclaimed = principal.filter(
+          stored => !accounts.some(other => claims(other, stored))
+        );
+        const unmatched = accounts.filter(
+          other =>
+            other !== account &&
+            !principal.some(stored => claims(other, stored))
+        ).length;
+        if (account.fingerprints.length === 0) {
+          // Its password is among those no account claims, or already revoked
+          ambiguous =
+            unclaimed.length > 1 || (unclaimed.length === 1 && unmatched > 0);
+          revoked = unclaimed;
+        } else {
+          // Already revoked, unless its password was stored again under
+          // another salt: more are left than the other accounts explain
+          ambiguous = unclaimed.length > unmatched;
+          if (ambiguous || revokeUnidentified) revoked = unclaimed;
+        }
+      }
+
       // Judged before anything is said of the principal's passwords: a caller
       // who may not change it is refused, whatever it holds
       await this.server.ldap.authorize('ldapmodifyrequest', [
         principalDn,
-        { delete: { userPassword: account.passwords } },
+        {
+          delete: {
+            // Nothing to remove: the account's own value stands for it, as no
+            // value at all would ask for the whole attribute
+            userPassword: revoked.length > 0 ? revoked : account.passwords,
+          },
+        },
         0,
         req,
       ]);
 
-      revoked = principal.filter(stored => claims(account, stored));
-      // An unsalted password is the same on both: absent, it was revoked
-      const salted = account.passwords.some(value => !UNSALTED.test(value));
-      if (revoked.length === 0 && account.fingerprints.length === 0 && salted) {
-        // Nothing says which password is this account's: it is among those no
-        // account claims, or already revoked.
-        revoked = principal.filter(
-          stored => !accounts.some(other => claims(other, stored))
-        );
-        const mayBeAnothers = accounts.some(
-          other =>
-            other !== account &&
-            !principal.some(stored => claims(other, stored))
-        );
-        if (revoked.length > 1 || (revoked.length === 1 && mayBeAnothers)) {
-          if (!revokeUnidentified) {
-            res.status(409).json({
-              error:
-                `Cannot tell which password of the principal account is the one of ${uid}: ` +
-                'the account does not record it, and several passwords or accounts are in that case. ' +
-                'Nothing was changed. Repeat with revokeUnidentified=true to remove every password ' +
-                'no account can be matched with: other devices using one will need a new account',
-            });
-            return;
-          }
-          this.logger.warn(
-            `${this.name}: Revoking ${uid}: removing ${revoked.length} unidentified password(s) from ${principalDn}, as asked`
-          );
-        }
+      if (ambiguous && !revokeUnidentified) {
+        res.status(409).json({
+          error:
+            `Cannot tell which password of the principal account is the one of ${uid}: ` +
+            'none matches what the account records, and some match no account. ' +
+            'Nothing was changed. Repeat with revokeUnidentified=true to remove every password ' +
+            'no account can be matched with: other devices using one will need a new account',
+        });
+        return;
       }
+      if (
+        revokeUnidentified &&
+        revoked.some(stored => !claims(account, stored))
+      )
+        this.logger.warn(
+          `${this.name}: Revoking ${uid}: removing ${revoked.length} unidentified password(s) from ${principalDn}, as asked`
+        );
     }
 
     if (revoked.length === 0) {
-      // An earlier attempt did revoke it and then failed to delete the app
+      // An earlier attempt may have revoked it, then failed to delete the app
       // account: failing here would make the retry loop forever.
       this.logger.warn(
-        `${this.name}: Password of ${uid} was already absent from principal account ${principalDn}, resuming deletion`
+        `${this.name}: No password left on principal account ${principalDn} matches what ${uid} records, resuming deletion`
       );
     } else if (!(await this.removePasswords(req, res, uid, mail, revoked))) {
       return;

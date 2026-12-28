@@ -168,6 +168,12 @@ Accounts created by releases up to 2.15.4 have no fingerprint. Such an account
 is still revoked when only one password can be its own. Otherwise `DELETE`
 answers [`409`](#delete-applicative-account).
 
+A password stored again on the principal account under another salt no longer
+matches the recorded fingerprint, though it still opens the account. When no
+password matches, the revocation counts those that match no app account. No more
+of them than other app accounts without a password: this one is taken for already
+revoked, as after an interrupted `DELETE`. More: the answer is `409` too.
+
 The principal account is expected to hold the passwords of app accounts only.
 One added there by other means cannot be told from the password of an account
 without a fingerprint, and may be removed with it.
@@ -258,12 +264,13 @@ Authorization: Bearer {token}
 **Query parameters:**
 
 - `revokeUnidentified` (optional, default `false`): what to do when the
-  account's password cannot be told from others on the principal account, which
-  only happens with accounts [that do not record it](#which-password-is-whose).
-  By default nothing changes and the answer is `409`. With `true`, every
-  password no app account can be matched with is removed, then this account. The
-  other devices of the user created before the upgrade then stop opening the
-  principal account: revoke their app accounts and create new ones.
+  account's password cannot be told from others on the principal account: the
+  account does not record it, or no password matches what it records
+  ([details](#which-password-is-whose)). By default nothing changes and the
+  answer is `409`. With `true`, every password no app account can be matched with
+  is removed, then this account. The other devices of the user set up with such a
+  password then stop opening the principal account: revoke their app accounts and
+  create new ones.
 
 **Response:**
 

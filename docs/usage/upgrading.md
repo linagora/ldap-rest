@@ -26,7 +26,7 @@ import base64, sys
 
 MAIL = "mail"  # the --mail-attribute of the server
 
-entries = []
+held, apps = {}, {}
 for block in sys.stdin.read().split("\n\n"):
     entry = {}
     for line in block.splitlines():
@@ -34,16 +34,19 @@ for block in sys.stdin.read().split("\n\n"):
         if value.startswith(":"):  # base64
             value = base64.b64decode(value[1:]).decode("utf-8", "replace")
         entry.setdefault(name.lower(), []).append(value.strip().lower())
-    entries.append((entry.get("uid", []), entry.get(MAIL.lower(), []),
-                    len(entry.get("userpassword", []))))
+    mails = set(entry.get(MAIL.lower(), []))
+    principal = mails & set(entry.get("uid", []))
+    for uid in principal:
+        held[uid] = len(entry.get("userpassword", []))
+    if not principal:  # an app account
+        for mail in mails:
+            apps[mail] = apps.get(mail, 0) + 1
 
-if not any(held for _, _, held in entries):
+if not any(held.values()):
     print("WARNING: no userPassword read, check the bind DN", file=sys.stderr)
-for uids, mails, held in entries:
-    for uid in set(uids) & set(mails):  # a principal account
-        apps = sum(uid in m and not set(u) & set(m) for u, m, _ in entries)
-        if held > apps:
-            print(uid, held, "passwords", apps, "app accounts")
+for uid, count in held.items():
+    if count > apps.get(uid, 0):
+        print(uid, count, "passwords", apps.get(uid, 0), "app accounts")
 '
 ```
 
