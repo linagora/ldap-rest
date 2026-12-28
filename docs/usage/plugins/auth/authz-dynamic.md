@@ -85,6 +85,27 @@ The answer no longer depends on registration order: when the bypass names an
 identity another plugin has not published yet, the verdict waits until every
 authenticator has run.
 
+### `trusted-proxy` and other sites
+
+A reverse proxy usually names a browser's user from an SSO cookie or HTTP
+Basic, which the browser sends whichever page asks. So the proxy's word does
+not count for a request other than `GET`, `HEAD` or `OPTIONS` that the browser
+reports as coming from another origin than `--base-url`'s or those of
+`--auth-trusted-origin`, as for the
+[cookie plugins](README.md#cookie-sessions-and-other-sites). Such a request
+can still pass on a token's ACLs or on another bypass entry; otherwise it is
+refused (`403`) and a warning is logged, though it still reaches an
+authenticator registered later that answers its own route.
+
+A console served from another origin than ldap-rest must be listed in
+`--auth-trusted-origin`. Browsers that do not send `Sec-Fetch-Site` (before
+Safari 16.4 or Firefox 90), and current ones for a page reached over plain
+`http://` (other than `localhost`), need `--base-url`, or that list, even for a
+console served by ldap-rest. A script or a server sends none of these headers
+and is served as before. With this bypass, a `--base-url` that is not a URL, or
+a `--auth-trusted-origin` that is not an origin, stops the server at startup.
+The origins are read at startup: a changed value needs a restart.
+
 ## Token entry shape
 
 Each token is a plain LDAP entry under `--authz-dynamic-base`. Minimal

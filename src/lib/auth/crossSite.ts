@@ -1,6 +1,7 @@
 /**
  * Refusing the requests a browser makes on behalf of another site, for the
- * authentication plugins whose credential is a cookie. See
+ * authentication plugins whose credential is a cookie, and for a reverse
+ * proxy's vouch in authzDynamic. See
  * docs/usage/plugins/auth/README.md#cookie-sessions-and-other-sites.
  */
 import type { Request } from 'express';
@@ -80,6 +81,26 @@ export function originsOf(values: readonly string[]): string[] {
   return [
     ...new Set(values.filter(Boolean).map(value => new URL(value).origin)),
   ];
+}
+
+/**
+ * The origins a browser may send a change from: `--base-url`'s when it is
+ * set, and `--auth-trusted-origin`'s. Both are checked here, for a plugin
+ * with nothing else reading them: a typo would go unnoticed while it refuses
+ * the changes of a console served by this server, from the browsers that
+ * send no `Sec-Fetch-Site`.
+ *
+ * @param config the plugin's configuration
+ * @param who the plugin asking, for the message
+ * @returns their origins
+ * @throws Error naming the first value refused
+ */
+export function baseAndTrustedOrigins(config: Config, who: string): string[] {
+  const baseUrl = config.base_url ?? '';
+  if (baseUrl) assertOrigins([baseUrl], who, '--base-url');
+  const trusted = configuredOrigins(config);
+  assertOrigins(trusted, who, '--auth-trusted-origin', true);
+  return originsOf([baseUrl, ...trusted]);
 }
 
 /**

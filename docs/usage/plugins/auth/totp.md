@@ -111,6 +111,36 @@ console.log(`Current TOTP code: ${code}`);
 7. Returns 401 Unauthorized if the name is missing or unknown, or the code is
    missing, invalid, replayed or expired
 
+## Limit on Wrong Codes
+
+Wrong codes are counted per configured user. By default, client addresses share
+one count: after 10 wrong codes in 15 minutes, every code from them is refused for
+that user, right ones included, until the 15 minutes end.
+
+So that nobody can easily lock a service account out, each of the last 5
+addresses the user authenticated from has its own count of 10 instead. A client
+that has authenticated from its address keeps working while the others are
+refused. A client that has not yet, or whose address changed, is on the shared
+count. A success resets no count. An address with wrong codes in the last 15
+minutes is not forgotten; while all 5 are in that case, a new address stays on
+the shared count. A code already used is refused but not counted.
+
+For IPv6, an address here means its /64, so a client changing address within it
+keeps its count, and the hosts of one /64 share it. Addresses translated from
+IPv4 are counted
+[as by the rate limiter](rate-limit.md#combining-with-trusted-proxy).
+
+A refused code is answered `401`, so `core/auth/rateLimit` goes on counting, and
+one warning is logged when a count reaches the limit. The values are not
+configurable.
+
+Behind a reverse proxy, load `core/auth/trustedProxy`: without it every client
+has the address of the proxy, so they all share one count and anybody can lock a
+user out.
+
+The counts and the addresses are kept in memory: each replica, and each instance
+of the plugin, counts on its own, and a restart forgets them.
+
 ## Multi-User Example
 
 ```bash
@@ -141,9 +171,16 @@ INFO: TOTP authentication successful for user: api-service
 - **Secret Storage**: Store Base32 secrets securely (encrypted configuration, environment variables)
 - **HTTPS Required**: Always use HTTPS to protect TOTP codes in transit
 - **Clock Synchronization**: Ensure server and client clocks are synchronized (NTP recommended)
-- **Window Size**: Larger windows are more tolerant but slightly less secure
+- **Window Size**: each step of `--auth-totp-window` adds two codes accepted at
+  any time, one before and one after the current one. With the default of 1,
+  three codes are valid, so a guess is three times as likely to be right as
+  without a window. Keep it as small as your clocks allow
+- **Code Length**: use 8 digits on a server exposed to untrusted networks. With
+  6 digits and the default window, guessing at the rate the shared count allows
+  succeeds with about 0.3% chance a day; with 8 digits, a hundred times less
 - **Secret Rotation**: Rotate TOTP secrets periodically for better security
-- **Rate Limiting**: Load `core/auth/rateLimit`; a six-digit code is still guessable without it
+- **Rate Limiting**: the [limit on wrong codes](#limit-on-wrong-codes) is per
+  user; load `core/auth/rateLimit` too to limit each client
 - **Single use**: A code is accepted once per user, so a second request with
   the same code in the same step is refused. The record is per process: with
   several replicas, a code can be used once against each until they share
@@ -209,11 +246,13 @@ session after the first TOTP call.
 
 **Solutions:**
 
-1. Verify secret is correctly configured (Base32 format)
-2. Check system clock synchronization (use NTP)
-3. Increase `--auth-totp-window` if experiencing timing issues
-4. Ensure code is used immediately (codes expire every 30s)
-5. Verify the `Authorization: Bearer <name>:<code>` format and that the name is one configured in `--auth-totp`
+1. Look for `Too many wrong TOTP codes` in the logs: see the
+   [limit on wrong codes](#limit-on-wrong-codes)
+2. Verify secret is correctly configured (Base32 format)
+3. Check system clock synchronization (use NTP)
+4. Increase `--auth-totp-window` if experiencing timing issues
+5. Ensure code is used immediately (codes expire every 30s)
+6. Verify the `Authorization: Bearer <name>:<code>` format and that the name is one configured in `--auth-totp`
 
 **Problem:** Codes don't match authenticator app
 

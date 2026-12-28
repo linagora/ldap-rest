@@ -15,7 +15,7 @@
 import type { Express, Request, Response, NextFunction } from 'express';
 
 import DmPlugin, { type Role } from '../../abstract/plugin.js';
-import { requestClientIp } from '../../lib/ipAddress.js';
+import { rateLimitKey, requestClientIp } from '../../lib/ipAddress.js';
 
 import { rateLimitOptions } from './auth.options.js';
 
@@ -29,7 +29,10 @@ export default class RateLimit extends DmPlugin {
 
   name = 'rateLimit';
   roles: Role[] = ['protect'] as const;
+  /** Counters below the limit. */
   private store: Map<string, RateLimitEntry> = new Map();
+  /** Counters that reached the limit, evicted after the others. */
+  private limited: Map<string, RateLimitEntry> = new Map();
   /** Attempts admitted but not answered yet, per address. */
   private inFlight: Map<string, number> = new Map();
   /** Requests waiting for an in-flight attempt to free a slot, per address. */
@@ -38,7 +41,7 @@ export default class RateLimit extends DmPlugin {
   private windowMs: number;
   private maxRequests: number;
   private lastSweep = 0;
-  /** Distinct addresses remembered at once, so a rotating header cannot grow the map. */
+  /** Distinct addresses remembered at once, so a rotating header cannot grow the maps. */
   private static readonly MAX_CLIENTS = 10000;
   /** Waiters kept per address, so a flood cannot grow the queue without bound. */
   private static readonly MAX_WAITERS_PER_CLIENT = 1000;
@@ -101,7 +104,7 @@ export default class RateLimit extends DmPlugin {
     for (;;) {
       const now = Date.now();
       this.prune(now);
-      const entry = this.store.get(ip);
+      const entry = this.counter(ip);
       const failed = entry && now <= entry.resetTime ? entry.count : 0;
       if (failed >= this.maxRequests) {
         this.wakeNext(ip);
@@ -175,29 +178,35 @@ export default class RateLimit extends DmPlugin {
     waiter();
   }
 
+  private counter(ip: string): RateLimitEntry | undefined {
+    return this.store.get(ip) ?? this.limited.get(ip);
+  }
+
   private recordFailure(ip: string): void {
-    const entry = this.store.get(ip);
+    let entry = this.counter(ip);
     const now = Date.now();
     if (!entry || now > entry.resetTime) {
       // Restarting a counter moves it to the end of the eviction order
-      if (entry) this.store.delete(ip);
+      this.store.delete(ip);
+      this.limited.delete(ip);
       this.prune(now);
-      if (this.store.size >= RateLimit.MAX_CLIENTS) this.evictOldest();
-      this.store.set(ip, { count: 1, resetTime: now + this.windowMs });
-    } else {
-      // Increment existing entry
-      entry.count++;
+      if (this.size() >= RateLimit.MAX_CLIENTS) this.evictOldest(now);
+      entry = { count: 0, resetTime: now + this.windowMs };
+      this.store.set(ip, entry);
     }
+    entry.count++;
+    if (entry.count >= this.maxRequests && this.store.delete(ip))
+      this.limited.set(ip, entry);
 
     this.logger.debug(
-      `Failed auth from ${ip}: ${this.store.get(ip)?.count}/${this.maxRequests}`
+      `Failed auth from ${ip}: ${entry.count}/${this.maxRequests}`
     );
   }
 
   private refuse(res: Response, ip: string): void {
     if (res.destroyed || res.writableEnded) return;
     const now = Date.now();
-    const entry = this.store.get(ip);
+    const entry = this.counter(ip);
     if (entry && now <= entry.resetTime && entry.count >= this.maxRequests) {
       this.logger.warn(
         `Rate limiting ${ip}: ${entry.count}/${this.maxRequests} failed attempts`
@@ -217,24 +226,42 @@ export default class RateLimit extends DmPlugin {
     });
   }
 
-  /** Drop expired counters, at most once a window, and keep the map bounded. */
+  /** Drop expired counters, at most once a window. */
   private prune(now: number): void {
     if (now - this.lastSweep < this.windowMs) return;
     this.lastSweep = now;
-    for (const [key, entry] of this.store)
-      if (now > entry.resetTime) this.store.delete(key);
-    while (this.store.size >= RateLimit.MAX_CLIENTS) this.evictOldest();
+    for (const map of [this.store, this.limited])
+      for (const [key, entry] of map)
+        if (now > entry.resetTime) map.delete(key);
   }
 
-  /** Drop the oldest counter: `Map` keeps insertion order. */
-  private evictOldest(): void {
-    const oldest = this.store.keys().next().value;
-    if (oldest !== undefined) this.store.delete(oldest);
+  private size(): number {
+    return this.store.size + this.limited.size;
+  }
+
+  /**
+   * Make room, preferring an expired limited counter, then one below the limit,
+   * so that a client already limited is kept longer. Limited ones keep about
+   * half of the room at most: with all of it, two addresses taking turns would
+   * evict each other and never be counted. `Map` keeps insertion order.
+   */
+  private evictOldest(now: number): void {
+    const limited = this.limited.entries().next().value;
+    if (limited && now > limited[1].resetTime) {
+      this.limited.delete(limited[0]);
+      return;
+    }
+    const map =
+      this.store.size === 0 || this.limited.size > RateLimit.MAX_CLIENTS / 2
+        ? this.limited
+        : this.store;
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
   }
 
   private getClientIp(req: Request): string {
     // `trustedProxy` reads the chain and publishes the client it trusts;
     // without it the peer is the client, in the same canonical text.
-    return requestClientIp(req);
+    return rateLimitKey(requestClientIp(req));
   }
 }

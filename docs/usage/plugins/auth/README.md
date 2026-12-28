@@ -276,7 +276,10 @@ listed. A client sending none of these headers — a script, a server — is not
 a browser acting for another page, and is served as before.
 
 The check belongs to the plugin that authenticates the request: a path
-guarded by a token, HMAC, TOTP or JWT plugin is not affected. OpenID Connect
+guarded by a token, HMAC, TOTP or JWT plugin is not affected. The
+[`trusted-proxy` bypass](authz-dynamic.md#trusted-proxy-and-other-sites) of
+`core/auth/authzDynamic` applies it too, since a reverse proxy usually
+identifies a browser by a cookie or HTTP Basic. OpenID Connect
 applies the same check to `/logout`, which is a `GET`
 ([details](oidc.md#logout)), and also trusts the origins of
 `--oidc-logout-origins`; the `/callback` and `/backchannel-logout` routes it
@@ -287,9 +290,10 @@ same check from `AuthBase`: see
 [authentication plugins](../../../plugin-development/README.md#authentication-plugins).
 
 With LemonLDAP::NG, `--base-url` is optional. Browsers that do not send
-`Sec-Fetch-Site` (before Safari 16.4 or Firefox 90) identify a console served
-by ldap-rest by its `Origin` alone: set `--base-url`, or list the console's
-origin, for them.
+`Sec-Fetch-Site` (before Safari 16.4 or Firefox 90, and current ones for a
+page reached over plain `http://`, other than `localhost`) identify a console
+served by ldap-rest by its `Origin` alone: set `--base-url`, or list the
+console's origin, for them.
 
 ## Combining with Authorization
 

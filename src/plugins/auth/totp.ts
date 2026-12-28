@@ -10,6 +10,7 @@ import { createHmac, timingSafeEqual } from 'crypto';
 import type { Response } from 'express';
 
 import { unauthorized } from '../../lib/expressFormatedResponses.js';
+import { rateLimitKey, requestClientIp } from '../../lib/ipAddress.js';
 import AuthBase, { type DmRequest } from '../../lib/auth/base.js';
 import type { Role } from '../../abstract/plugin.js';
 
@@ -20,6 +21,29 @@ interface TotpUser {
   secret: string; // Base32 encoded secret
   digits: number; // Number of digits in TOTP code
 }
+
+/** Wrong codes counted in one window, which starts at the first of them. */
+interface Failures {
+  count: number;
+  resetTime: number;
+}
+
+/**
+ * The wrong codes of one user: each network it authenticated from has its own
+ * budget, so that others cannot lock it out, and they all share another. A
+ * network is what {@link rateLimitKey} makes of an address.
+ */
+interface Attempts {
+  /** Ordered from the least to the most recent success. */
+  known: Map<string, Failures>;
+  others: Failures;
+}
+
+/** Wrong codes a budget takes before every code is refused. */
+const MAX_FAILURES = 10;
+const FAILURE_WINDOW_MS = 15 * 60 * 1000;
+/** Networks remembered per user, for services with several instances. */
+const MAX_KNOWN_NETWORKS = 5;
 
 export default class AuthTotp extends AuthBase {
   static optionDefinitions = totpOptions;
@@ -39,6 +63,8 @@ export default class AuthTotp extends AuthBase {
   private step: number; // Time step in seconds (typically 30)
   /** Last counter accepted per user, so an observed code is not reusable. */
   private lastCounters = new Map<string, number>();
+  /** Keyed by configured user name, so bounded by the configuration. */
+  private attempts = new Map<string, Attempts>();
 
   constructor(...args: ConstructorParameters<typeof AuthBase>) {
     super(...args);
@@ -109,17 +135,88 @@ export default class AuthTotp extends AuthBase {
       return unauthorized(res);
     }
 
+    const address = requestClientIp(req);
+    const network = rateLimitKey(address);
+    // The answer of a wrong code, so that rateLimit goes on counting
+    if (this.isLocked(user.name, network)) {
+      this.logger.debug(
+        `TOTP code refused for user ${name} from ${address}: too many wrong codes`
+      );
+      return unauthorized(res);
+    }
+
     const counter = this.verifyTotp(user.secret, code, user.digits);
     if (counter !== null && this.acceptCounter(user.name, counter)) {
       this.logger.debug(
         `TOTP authentication successful for user: ${user.name}`
       );
+      this.rememberNetwork(user.name, network);
       this.publishIdentity(req, user.name);
       return next();
     }
 
     this.logger.warn(`Unauthorized TOTP token for user: ${name}`);
+    // A right code already used is not a guess: counting it would let a client
+    // sending two requests within one step lock itself out
+    if (counter === null) this.recordFailure(user.name, network);
     return unauthorized(res);
+  }
+
+  /** Whether the budget this network draws on is spent. */
+  private isLocked(name: string, network: string): boolean {
+    const { known, others } = this.attemptsOf(name);
+    const failures = known.get(network) ?? others;
+    return failures.count >= MAX_FAILURES && Date.now() <= failures.resetTime;
+  }
+
+  private recordFailure(name: string, network: string): void {
+    const { known, others } = this.attemptsOf(name);
+    const own = known.get(network);
+    const failures = own ?? others;
+    const now = Date.now();
+    if (now > failures.resetTime) {
+      failures.count = 0;
+      failures.resetTime = now + FAILURE_WINDOW_MS;
+    }
+    if (++failures.count === MAX_FAILURES)
+      this.logger.warn(
+        `Too many wrong TOTP codes for user ${name} from ` +
+          (own
+            ? `${network}, which it authenticated from`
+            : 'other addresses than those it authenticated from') +
+          `: refused until ${new Date(failures.resetTime).toISOString()}`
+      );
+  }
+
+  /**
+   * Give a network that succeeded its own budget. One whose window is running
+   * is never forgotten, so that coming back does not give a fresh one; when all
+   * are, the new network stays on the shared budget, which no success resets.
+   */
+  private rememberNetwork(name: string, network: string): void {
+    const { known } = this.attemptsOf(name);
+    let failures = known.get(network);
+    if (failures) {
+      known.delete(network);
+    } else {
+      if (known.size >= MAX_KNOWN_NETWORKS) {
+        const now = Date.now();
+        const idle = [...known].find(([, entry]) => now > entry.resetTime);
+        if (!idle) return;
+        known.delete(idle[0]);
+      }
+      failures = { count: 0, resetTime: 0 };
+    }
+    known.set(network, failures);
+  }
+
+  private attemptsOf(name: string): Attempts {
+    let attempts = this.attempts.get(name);
+    if (!attempts) {
+      attempts = { known: new Map(), others: { count: 0, resetTime: 0 } };
+      this.attempts.set(name, attempts);
+    }
+    return attempts;
   }
 
   /**

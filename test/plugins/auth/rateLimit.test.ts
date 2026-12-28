@@ -240,7 +240,7 @@ describe('Rate Limit Plugin', () => {
       });
     expect(key('::ffff:203.0.113.7')).to.equal('203.0.113.7');
     expect(key('203.0.113.7')).to.equal('203.0.113.7');
-    expect(key('FE80::1%eth0')).to.equal('fe80::1');
+    expect(key('FE80::1%eth0')).to.equal('fe80::/64');
     expect(key(undefined)).to.equal('unknown');
     expect(key('127.0.0.1', 'unknown')).to.equal('unknown');
   });
@@ -294,5 +294,95 @@ describe('Rate Limit Plugin', () => {
     expect(responses.map(r => r.status)).to.deep.equal(
       Array.from({ length: 12 }, () => 200)
     );
+  });
+
+  const failFrom = (address: string): request.Test =>
+    request(app)
+      .get('/api/test')
+      .set('Authorization', 'Bearer invalid-token')
+      .set('X-Forwarded-For', address);
+
+  it('counts the addresses of one IPv6 /64 on one counter', async () => {
+    for (let i = 1; i <= 5; i++)
+      expect((await failFrom(`2001:db8:1:2::${i}`)).status).to.equal(401);
+    expect((await failFrom('2001:db8:1:2:ffff::9')).status).to.equal(429);
+    expect((await failFrom('2001:db8:1:3::1')).status).to.equal(401);
+  });
+
+  it('shares the in-flight slots across one IPv6 /64', async () => {
+    auth.delayMs = 20;
+    const responses = await Promise.all(
+      Array.from({ length: 12 }, (_, i) => failFrom(`2001:db8:1:2::${i + 1}`))
+    );
+    expect(responses.filter(r => r.status === 401).length).to.be.at.most(5);
+    expect(responses.filter(r => r.status === 429).length).to.be.at.least(7);
+  });
+
+  it('keeps one counter per IPv4 address', async () => {
+    for (let i = 0; i < 5; i++) await failFrom('203.0.113.1');
+    expect((await failFrom('203.0.113.1')).status).to.equal(429);
+    expect((await failFrom('::ffff:203.0.113.2')).status).to.equal(401);
+  });
+
+  describe('full store', () => {
+    type Limiter = {
+      recordFailure(ip: string): void;
+      counter(ip: string): { count: number } | undefined;
+      size(): number;
+    };
+    const statics = RateLimit as unknown as { MAX_CLIENTS: number };
+    const max = statics.MAX_CLIENTS;
+    let limiter: Limiter;
+    const fail = (ip: string, times = 1): void => {
+      for (let i = 0; i < times; i++) limiter.recordFailure(ip);
+    };
+
+    beforeEach(() => {
+      statics.MAX_CLIENTS = 4;
+      limiter = new RateLimit(dm) as unknown as Limiter;
+    });
+
+    afterEach(() => {
+      statics.MAX_CLIENTS = max;
+    });
+
+    it('keeps a limited client while others rotate', () => {
+      fail('limited', 5);
+      for (let i = 0; i < 20; i++) fail(`rotating-${i}`);
+      expect(limiter.counter('limited')?.count).to.equal(5);
+      expect(limiter.size()).to.equal(4);
+    });
+
+    it('drops an expired limited counter before a live one', () => {
+      const dateNow = Date.now;
+      const start = dateNow();
+      const at = (ms: number): void => {
+        Date.now = () => start + ms;
+      };
+      try {
+        at(0);
+        fail('seed');
+        at(30000);
+        fail('expiring', 5);
+        // The sweep runs here, before the limited counter expires
+        at(61000);
+        fail('live-0');
+        at(91000);
+        for (let i = 1; i <= 3; i++) fail(`live-${i}`);
+        expect(limiter.counter('expiring')).to.equal(undefined);
+        expect(limiter.counter('live-0')?.count).to.equal(1);
+      } finally {
+        Date.now = dateNow;
+      }
+    });
+
+    it('still counts new clients when limited ones fill the store', () => {
+      for (let i = 0; i < 6; i++) fail(`limited-${i}`, 5);
+      expect(limiter.size()).to.equal(4);
+      fail('first');
+      fail('second');
+      fail('first');
+      expect(limiter.counter('first')?.count).to.equal(2);
+    });
   });
 });

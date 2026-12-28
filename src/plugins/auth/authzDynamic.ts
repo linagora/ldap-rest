@@ -34,6 +34,11 @@ import type { SearchOptions } from 'ldapts';
 import { defineRoute, type Role } from '../../abstract/plugin.js';
 import type { DM } from '../../bin/index.js';
 import AuthBase, { type DmRequest } from '../../lib/auth/base.js';
+import {
+  baseAndTrustedOrigins,
+  changesState,
+  crossSite,
+} from '../../lib/auth/crossSite.js';
 import { runTogether } from '../../lib/authz/composition.js';
 import {
   AuthzRefusedError,
@@ -48,7 +53,11 @@ import type {
   SearchResult,
 } from '../../lib/ldapActions.js';
 import type { Hooks } from '../../hooks.js';
-import { ok, unauthorized } from '../../lib/expressFormatedResponses.js';
+import {
+  forbidden,
+  ok,
+  unauthorized,
+} from '../../lib/expressFormatedResponses.js';
 import {
   escapeDnValue,
   escapeLdapFilter,
@@ -154,6 +163,8 @@ export default class AuthzDynamic extends AuthBase {
   private loading?: Promise<void>;
   private loadGeneration = 0;
   private landedGeneration = 0;
+  /** Where a browser may send a change the trusted proxy vouches for */
+  private readonly origins: readonly string[];
 
   constructor(server: DM) {
     super(server);
@@ -169,6 +180,12 @@ export default class AuthzDynamic extends AuthBase {
     this.reloadEndpoint = settings.authz_dynamic_reload_endpoint;
     this.tokenAdmins = settings.authz_dynamic_token_admin;
     this.tenantBranches = settings.authz_dynamic_tenant_branch;
+    // Read and checked under this bypass only, so that no other deployment
+    // fails to start on a value this plugin never uses. A bypass added to a
+    // running server trusts no origin: it refuses rather than guesses
+    this.origins = settings.authz_dynamic_bypass.includes('trusted-proxy')
+      ? baseAndTrustedOrigins(this.config, this.name)
+      : [];
 
     if (!this.base) {
       throw new Error(
@@ -669,6 +686,30 @@ export default class AuthzDynamic extends AuthBase {
   }
 
   /**
+   * The caller a trusted proxy named, where the bypass counts its word.
+   *
+   * `trustedProxy` marks the *address* it trusts, and fills `proxyAuthUser`
+   * only when the proxy named someone. Accepting the mark alone would hand
+   * the whole directory to every host of a `--trusted-proxy` range —
+   * `10.0.0.0/8` being all of it — with no token and no ACL. The vouch has to
+   * name a caller.
+   */
+  private proxyVouch(req: DmRequest, allowed: string[]): string | undefined {
+    const proxied = req as DmRequest & {
+      trustedProxy?: boolean;
+      proxyAuthUser?: string;
+    };
+    return allowed.includes('trusted-proxy') && proxied.trustedProxy === true
+      ? proxied.proxyAuthUser
+      : undefined;
+  }
+
+  /** Whether a browser asks for a change on behalf of another site */
+  private crossSiteChange(req: DmRequest): boolean {
+    return changesState(req) && crossSite(req, this.origins);
+  }
+
+  /**
    * Whether this request is allowed past the token ACLs without a token.
    *
    * The plugin used to step aside as soon as anything else had set
@@ -694,21 +735,11 @@ export default class AuthzDynamic extends AuthBase {
    */
   private bypassReason(req: DmRequest, allowed: string[]): string | undefined {
     if (allowed.length === 0) return undefined;
-    // `trustedProxy` marks the *address* it trusts, and fills
-    // `proxyAuthUser` only when the proxy named someone. Accepting the mark
-    // alone would hand the whole directory to every host of a
-    // `--trusted-proxy` range — `10.0.0.0/8` being all of it — with no token
-    // and no ACL. The vouch has to name a caller.
-    const proxied = req as DmRequest & {
-      trustedProxy?: boolean;
-      proxyAuthUser?: string;
-    };
-    if (
-      allowed.includes('trusted-proxy') &&
-      proxied.trustedProxy === true &&
-      proxied.proxyAuthUser
-    )
-      return `trusted-proxy vouching for ${proxied.proxyAuthUser}`;
+    const vouched = this.proxyVouch(req, allowed);
+    // Not for another site's change: the proxy's own credential (an SSO
+    // cookie, HTTP Basic) goes with a browser whichever page asks
+    if (vouched && !this.crossSiteChange(req))
+      return `trusted-proxy vouching for ${vouched}`;
     if (!req.user) return undefined;
     if (allowed.includes('any-authenticated')) return 'any-authenticated';
     if (allowed.includes(req.user)) return `identity ${req.user}`;
@@ -858,10 +889,45 @@ export default class AuthzDynamic extends AuthBase {
     }
     // The reason the deferral was taken rather than a generic sentence: the
     // same request logs the same line whether or not a bypass is configured.
-    this.logger.warn(
+    this.refuse(
+      pending,
+      res,
+      allowed,
       pending.authzDynamicPendingReason ||
         'authzDynamic: no token on a request no bypass covers'
     );
+  }
+
+  /**
+   * Refuse a request neither a token nor a bypass let through: `403` when
+   * the trusted proxy named a caller and only the cross-site check set that
+   * aside, `401` otherwise.
+   *
+   * @param req request refused
+   * @param res response, ended here
+   * @param allowed the bypass entries
+   * @param warning why no token let it through
+   */
+  private refuse(
+    req: DmRequest,
+    res: Response,
+    allowed: string[],
+    warning: string
+  ): void {
+    const vouched = this.proxyVouch(req, allowed);
+    if (vouched && this.crossSiteChange(req)) {
+      // An administrator will have to find out why a console stopped working
+      this.logger.warn(
+        `authzDynamic: cross-site ${req.method} refused although the ` +
+          `trusted proxy named ${vouched}; a console served from another ` +
+          `origin must be listed in --auth-trusted-origin ` +
+          // Already prefixed above
+          `(${warning.replace(/^authzDynamic: /, '')})`
+      );
+      forbidden(res, 'Cross-site request refused');
+      return;
+    }
+    this.logger.warn(warning);
     unauthorized(res);
   }
 
@@ -907,8 +973,7 @@ export default class AuthzDynamic extends AuthBase {
       this.passThrough(req, next);
       return;
     }
-    this.logger.warn(warning);
-    unauthorized(res);
+    this.refuse(req, res, allowed, warning);
   }
 
   authMethod(req: DmRequest, res: Response, next: () => void): void {
