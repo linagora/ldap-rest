@@ -226,14 +226,13 @@ export default class RateLimit extends DmPlugin {
     });
   }
 
-  /** Drop expired counters, at most once a window, and keep the maps bounded. */
+  /** Drop expired counters, at most once a window. */
   private prune(now: number): void {
     if (now - this.lastSweep < this.windowMs) return;
     this.lastSweep = now;
     for (const map of [this.store, this.limited])
       for (const [key, entry] of map)
         if (now > entry.resetTime) map.delete(key);
-    while (this.size() > RateLimit.MAX_CLIENTS) this.evictOldest(now);
   }
 
   private size(): number {
