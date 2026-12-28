@@ -4,6 +4,67 @@ What to check before deploying, newest first. Only releases that need a
 decision or a configuration change appear here; see the
 [CHANGELOG](../../CHANGELOG.md) for everything else.
 
+## From 2.15.4
+
+### App accounts revoked on a directory that salts passwords
+
+**Who is affected:** a deployment loading `twake/appAccountsApi` on a directory
+that hashes the passwords it is given (`olcPPolicyHashCleartext: TRUE`).
+
+Up to 2.15.4, deleting an app account on such a directory left its password on
+the principal account (`uid=<mail>`), which it may still open. Revocations made
+from now on remove it; those already made need a check. List the principal
+accounts holding more passwords than they have app accounts, with a bind DN that
+reads `userPassword`. With another `--mail-attribute`, replace `mail` in the filter,
+in the attributes asked for and in `MAIL`:
+
+```bash
+ldapsearch -x -LLL -o ldif-wrap=no -D "$BIND_DN" -W \
+  -b "ou=applicative,dc=example,dc=com" "(mail=*)" uid mail userPassword |
+python3 -c '
+import base64, sys
+
+MAIL = "mail"  # the --mail-attribute of the server
+
+entries = []
+for block in sys.stdin.read().split("\n\n"):
+    entry = {}
+    for line in block.splitlines():
+        name, _, value = line.partition(":")
+        if value.startswith(":"):  # base64
+            value = base64.b64decode(value[1:]).decode("utf-8", "replace")
+        entry.setdefault(name.lower(), []).append(value.strip().lower())
+    entries.append((entry.get("uid", []), entry.get(MAIL.lower(), []),
+                    len(entry.get("userpassword", []))))
+
+if not any(held for _, _, held in entries):
+    print("WARNING: no userPassword read, check the bind DN", file=sys.stderr)
+for uids, mails, held in entries:
+    for uid in set(uids) & set(mails):  # a principal account
+        apps = sum(uid in m and not set(u) & set(m) for u, m, _ in entries)
+        if held > apps:
+            print(uid, held, "passwords", apps, "app accounts")
+'
+```
+
+Nothing in the directory tells a left-over password from one in use. For each
+account listed, delete every `userPassword` of the principal account, then
+revoke the user's app accounts and create new ones: all their devices need the
+new passwords.
+
+### App accounts created before the upgrade
+
+**Who is affected:** the same deployments, and the clients of
+`DELETE /api/v1/users/{user}/app-accounts/{uid}`.
+
+Accounts created from now on record which password of the principal account is
+theirs, in `labeledURI`: the bind DN must be allowed to write it. An older
+account is revoked as before when its password can be identified; otherwise the
+answer is a new `409`, and nothing changes. Repeating the call with
+`revokeUnidentified=true` removes every password that cannot be identified; the
+other devices set up before the upgrade then need a new app account. See
+[which password is whose](plugins/integrations/app-accounts.md#which-password-is-whose).
+
 ## From 2.15.3
 
 ### Writes that ask for more rights

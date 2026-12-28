@@ -51,9 +51,10 @@ Instead of using a single primary password to access all services that authentic
 
    Revoking an app account means removing _its_ value from the principal
    account, which holds one `userPassword` per device. The server must read the
-   stored hash to know which value to remove — a salted hash cannot be
-   recomputed. Without that access, `DELETE` returns `500` and keeps the
-   account rather than reporting a revocation that did not happen.
+   stored values to know which one to remove
+   ([how](#which-password-is-whose)). Without that access, `DELETE` returns
+   `500` and keeps the account rather than reporting a revocation that did not
+   happen. The bind DN also writes `labeledURI` on the app accounts.
 
    A typical OpenLDAP ACL, scoped to the applicative branch so that the users'
    primary passwords stay unreadable:
@@ -139,7 +140,8 @@ uid: alice_c12345678
 cn: Alice Smith
 sn: Smith
 mail: alice@example.com
-userPassword: {SSHA}hash1...
+userPassword: {SSHA}hashA...
+labeledURI: urn:ldap-rest:principal-password:sha256:5f2c...
 description: My Phone
 ```
 
@@ -149,6 +151,26 @@ Each applicative account:
 - Shares the same mail as the user
 - Has its own password
 - Optional description field for device name
+
+### Which password is whose
+
+The app account and the principal account are given the same password, but a
+directory that salts it (`olcPPolicyHashCleartext: TRUE`) stores a different
+value in each: `hashA` above is none of `hash1`, `hash2` and `hash3`. At
+creation, the server therefore reads the value the principal account got and
+records its SHA-256 fingerprint in the `labeledURI` of the app account. The
+revocation removes the value with that fingerprint, or, without one, the value
+equal to the app account's own.
+
+Leave that `labeledURI` value in place. No route of this API returns it.
+
+Accounts created by releases up to 2.15.4 have no fingerprint. Such an account
+is still revoked when only one password can be its own. Otherwise `DELETE`
+answers [`409`](#delete-applicative-account).
+
+The principal account is expected to hold the passwords of app accounts only.
+One added there by other means cannot be told from the password of an account
+without a fingerprint, and may be removed with it.
 
 ## API Endpoints
 
@@ -218,9 +240,13 @@ Content-Type: application/json
 - `200 OK` - Account created
 - `400 Bad Request` - Max accounts limit reached or user has no mail
 - `401 Unauthorized` - Missing or invalid token
-- `404 Not Found` - User not found
+- `404 Not Found` - User not found, or deleted, trashed, moved or given another
+  mail while the account was being created; the account is rolled back
 - `500 Internal Server Error` - The password could not be added to the principal
-  account; the app account is rolled back and no password is returned
+  account, or the app account was deleted meanwhile; the creation is rolled back
+  and no password is returned
+- `503 Service Unavailable` - Another creation or revocation for the same mail
+  has not ended after 30 seconds; nothing was changed
 
 ### Delete Applicative Account
 
@@ -228,6 +254,16 @@ Content-Type: application/json
 DELETE /api/v1/users/{username}/app-accounts/{uid}
 Authorization: Bearer {token}
 ```
+
+**Query parameters:**
+
+- `revokeUnidentified` (optional, default `false`): what to do when the
+  account's password cannot be told from others on the principal account, which
+  only happens with accounts [that do not record it](#which-password-is-whose).
+  By default nothing changes and the answer is `409`. With `true`, every
+  password no app account can be matched with is removed, then this account. The
+  other devices of the user created before the upgrade then stop opening the
+  principal account: revoke their app accounts and create new ones.
 
 **Response:**
 
@@ -241,10 +277,16 @@ Authorization: Bearer {token}
 
 - `200 OK` - Account deleted (or already deleted - idempotent)
 - `401 Unauthorized` - Missing or invalid token
-- `403 Forbidden` - UID does not belong to user
-- `500 Internal Server Error` - The account password could not be read, or could
-  not be removed from the principal account; the app account is kept so the
-  request stays replayable
+- `400 Bad Request` - `revokeUnidentified` is not a boolean
+- `403 Forbidden` - UID does not belong to user, or is the principal account, or
+  the caller may not make this change
+- `409 Conflict` - The account's password cannot be told from others; nothing was
+  changed, see `revokeUnidentified`
+- `500 Internal Server Error` - The passwords could not be read, the principal
+  account was not found though the user is there, or the account's password could
+  not be removed from it; the app account is kept so the request stays replayable
+- `503 Service Unavailable` - Another creation or revocation for the same mail
+  has not ended after 30 seconds; nothing was changed
 
 ## Password Generation
 
@@ -311,18 +353,30 @@ sync-app-accounts --help
 5. Plugin adds password to principal account:
    - `uid=alice@example.com,ou=applicative,dc=example,dc=com`
    - Adds password as additional `userPassword` value
-6. Returns credentials to client (only time password is visible)
+6. Plugin records on the app account which value the principal account got
+7. Plugin checks that the app account and the user are still there, and rolls
+   back otherwise
+8. Returns credentials to client (only time password is visible)
 
 ### Account Deletion Flow
 
 1. Client requests deletion via `DELETE /api/v1/users/alice/app-accounts/alice_c12345678`
 2. Plugin validates:
-   - UID belongs to user (starts with `alice_`)
+   - The app account has the mail of the user
+   - The UID is not the principal account's
 3. Plugin retrieves account from LDAP
 4. Plugin deletes password from principal account:
    - Removes specific `userPassword` value
 5. Plugin deletes applicative account from LDAP
 6. Returns success (idempotent - no error if already deleted)
+
+Creations and revocations for the same mail run one after the other within a
+server. Several servers sharing a directory do not wait for each other. Requests
+for the same mail sent to them at the same moment may exceed
+`--max-app-accounts`, roll a creation back, or refuse a revocation with `409` or
+`500`: repeat the refused one.
+Do not revoke an account from another server while its creation is still being
+answered: its password could stay on the principal account.
 
 ### An account in the trash
 
@@ -507,6 +561,16 @@ DELETE /api/v1/users/alice/app-accounts/alice_c11111111
 --plugin twake/appAccountsConsistency \
 --plugin twake/appAccountsApi
 ```
+
+### "its principal account is not found" on a revocation
+
+**Cause**: A user holds the mail, but the server does not find the principal
+account: an ACL hides it from the bind DN, or it is really missing
+
+**Solution**: Give the bind DN read access to the applicative branch, or run
+[`sync-app-accounts`](#command-line-utility), which creates missing principal
+accounts, then repeat the request. It also deletes the accounts it takes for
+orphans: run it with `--dry-run` first and check that list
 
 ### Password rejected by LDAP
 

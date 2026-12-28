@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Security
+
+- `twake/appAccountsApi`: revoking an app account also removes its password from
+  the principal account when the directory salts passwords
+  ([upgrade note](docs/usage/upgrading.md#app-accounts-revoked-on-a-directory-that-salts-passwords)).
+
 ## v2.15.4 (2026-12-27)
 
 ### Security

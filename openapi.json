@@ -7398,7 +7398,7 @@
       },
       "post": {
         "summary": "Create an app account for a user",
-        "description": "Creates a new application-specific identity under the configured\napplicative-account LDAP branch.  The server generates a random\nuid (`<prefix>_c<8-digits>`, prefix derived from `:user`) and a\ncryptographically secure password, then:\n\n1. Copies `cn`, `sn`, `givenName`, `mail`, and `displayName` from\n   the principal user entry.\n2. Adds the cleartext password to the principal account\n   (`uid=<mail>`) so single-point authentication still works.\n\nStep 2 is not optional: services bind against the principal account,\nso a password absent there would authenticate nowhere. If it fails,\nthe app account created in step 1 is rolled back and the call returns\n`500` rather than a credential that does not work.\n\nReturns a `400` if the user has already reached the server-side\nmaximum number of app accounts (`max_app_accounts`, default 5).\n\n**The generated password is returned only once** — store it\nimmediately.\n",
+        "description": "Creates a new application-specific identity under the configured\napplicative-account LDAP branch.  The server generates a random\nuid (`<prefix>_c<8-digits>`, prefix derived from `:user`) and a\ncryptographically secure password, then:\n\n1. Copies `cn`, `sn`, `givenName`, `mail`, and `displayName` from\n   the principal user entry.\n2. Adds the cleartext password to the principal account\n   (`uid=<mail>`) so single-point authentication still works.\n3. Records on the app account which of the principal's passwords is\n   its own, for its revocation.\n\nStep 2 is not optional: services bind against the principal account,\nso a password absent there would authenticate nowhere. If it fails,\nthe app account created in step 1 is rolled back and the call returns\n`500` rather than a credential that does not work.\n\nReturns a `400` if the user has already reached the server-side\nmaximum number of app accounts (`max_app_accounts`, default 5).\n\n**The generated password is returned only once** — store it\nimmediately.\n",
         "parameters": [
           {
             "name": "user",
@@ -7441,7 +7441,7 @@
             "description": "Unauthorized"
           },
           "404": {
-            "description": "User not found.",
+            "description": "User not found, or deleted, trashed, moved or given another mail\nwhile the account was being created; the account is rolled back.\n",
             "content": {
               "application/json": {
                 "schema": {
@@ -7451,7 +7451,24 @@
             }
           },
           "500": {
-            "description": "Internal server error"
+            "description": "The password could not be added to the principal account, or the\napp account was deleted meanwhile; the creation is rolled back.\n",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Another creation or revocation for the same mail has not ended;\nnothing was changed.\n",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         },
         "tags": [
@@ -7475,7 +7492,7 @@
     "/api/v1/users/{user}/app-accounts/{uid}": {
       "delete": {
         "summary": "Delete an app account",
-        "description": "Deletes the app account identified by `:uid` and removes its\npassword from the principal account (`uid=<mail>`). `:user` is the\nprincipal account email.\n\nThe target account's mail must match `:user` — attempting to delete an\naccount that belongs to a different principal returns `403`.\n\nThe operation is **idempotent**: if the account does not exist,\nthe response is still `200` with the `uid` echoed back.\n\nRevocation requires reading the account's `userPassword` to know which\nof the principal's values to remove. If it cannot be read — typically\na bind DN without read access on `userPassword` in the applicative\nbranch — or if removing it fails, the account is **kept** and the call\nreturns `500`, so that the request stays replayable once the cause is\nfixed. It never reports a revocation that did not happen.\n",
+        "description": "Deletes the app account identified by `:uid` and removes its\npassword from the principal account (`uid=<mail>`). `:user` is the\nprincipal account email.\n\nThe target account's mail must match `:user` — attempting to delete an\naccount that belongs to a different principal returns `403`.\n\nThe operation is **idempotent**: if the account does not exist,\nthe response is still `200` with the `uid` echoed back.\n\nRevocation requires reading `userPassword` in the applicative branch,\nto know which of the principal's values to remove. If it cannot be\nread — typically a bind DN without read access — or if removing it\nfails, the account is **kept** and the call returns `500`, so that the\nrequest stays replayable once the cause is fixed. It never reports a\nrevocation that did not happen.\n\nAn account created by an earlier release may not say which value is\nits own. When it cannot be told from the others, nothing is changed\nand the call returns `409`; `revokeUnidentified=true` then removes\nevery value no app account can be matched with. The other devices of\nthe user set up with such a value stop opening the principal account,\nand need a new app account.\n",
         "parameters": [
           {
             "name": "user",
@@ -7496,6 +7513,15 @@
               "type": "string"
             },
             "description": "uid parameter"
+          },
+          {
+            "in": "query",
+            "name": "revokeUnidentified",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            },
+            "description": "When the account's password cannot be told from others on the\nprincipal account, remove all of those instead of answering `409`.\n"
           }
         ],
         "responses": {
@@ -7525,7 +7551,7 @@
             "description": "Unauthorized"
           },
           "403": {
-            "description": "The `:uid` does not belong to `:user`.",
+            "description": "The `:uid` does not belong to `:user`, or is the principal account\nitself, or the caller may not delete the app account or change the\nprincipal account.\n",
             "content": {
               "application/json": {
                 "schema": {
@@ -7537,8 +7563,28 @@
           "404": {
             "description": "Not found"
           },
+          "409": {
+            "description": "The account's password cannot be told from others on the principal\naccount; nothing was changed. See `revokeUnidentified`.\n",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "500": {
-            "description": "The account password could not be read or could not be removed\nfrom the principal account; the app account was left in place.\n",
+            "description": "The passwords could not be read, the principal account was not\nfound though the user is there, or the account's password could\nnot be removed from it; the app account was left in place.\n",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Another creation or revocation for the same mail has not ended;\nnothing was changed.\n",
             "content": {
               "application/json": {
                 "schema": {
