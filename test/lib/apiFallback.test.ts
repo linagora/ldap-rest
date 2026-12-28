@@ -1,6 +1,7 @@
 import { connect, type AddressInfo, type Socket } from 'net';
 
 import { expect } from 'chai';
+import nock from 'nock';
 import supertest from 'supertest';
 import express from 'express';
 import type { Response } from 'express';
@@ -373,7 +374,13 @@ describe('API fallback', () => {
       await server.run();
     });
 
+    // nock parses what any socket of the process sends, and throws on these
+    before(() => {
+      nock.restore();
+    });
+
     after(() => {
+      if (!nock.isActive()) nock.activate();
       server?.stop();
     });
 
