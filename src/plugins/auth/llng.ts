@@ -527,6 +527,41 @@ export default class AuthLLNG extends AuthBase {
     return query === -1 ? url : url.slice(0, query);
   }
 
+  /**
+   * Why the handler could judge another request than the one Express routes,
+   * or undefined when both read the same one.
+   *
+   * The handler reads `req.url` as it was sent, Express reads `req.path`,
+   * which goes through the legacy `url.parse` for some request targets. The
+   * two paths must be the same. Three spellings are refused in any case,
+   * since URL parsers do not read them alike:
+   *
+   * - a `.` or `..` segment, percent-encoded or not. The bound on the
+   *   quantifier keeps this linear in the path length;
+   * - a literal `\` in the path;
+   * - a `#`, in the query too, which a location rule may test.
+   *
+   * RFC 3986 allows neither of the last two in a request target: a client
+   * sends `%5C` and `%23`, which are accepted.
+   *
+   * @param req incoming request
+   */
+  private static ambiguity(req: DmRequest): string | undefined {
+    const path = AuthLLNG.pathOf(req);
+    if (/(?:^|\/)(?:\.|%2e){1,2}(?:\/|$)/i.test(path))
+      return 'a "." or ".." segment';
+    if (path.includes('\\')) return 'a backslash';
+    if (typeof req.url === 'string' && req.url.includes('#')) return 'a "#"';
+    // The origin of an absolute request target, as the handler removes it
+    const judged = path.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/]*\/?/i, '/');
+    // `url.parse` encodes these characters, the fast path of Express does not
+    const encoded = (text: string): string =>
+      text.replace(/["'<>^`{|}]/g, c => `%${c.charCodeAt(0).toString(16)}`);
+    if (encoded(judged).toLowerCase() !== encoded(req.path ?? '').toLowerCase())
+      return 'a path the router reads differently';
+    return undefined;
+  }
+
   authMethod(req: DmRequest, res: Response, next: () => void): void {
     // api() runs before any request reaches here and would already have
     // thrown if the dependency were missing, so this only guards against
@@ -534,17 +569,12 @@ export default class AuthLLNG extends AuthBase {
     if (!this.handler) {
       throw new Error(`${this.name}: lemonldap-ng-handler is not loaded`);
     }
-    // A `.` or `..` path segment, in any percent-encoded spelling, is
-    // resolved away by lemonldap-ng-handler (it matches the rules on
-    // `new URL(...).pathname`), but left as a route parameter by Express 5.
-    // The two then disagree on which location rule applies, so a route a
-    // specific rule refuses can run under a parent rule (often `default`).
-    // Refuse such a path before the handler judges it. The query string does
-    // not select the rule or the route, so it is not examined. The bound on
-    // the quantifier keeps this linear in the path length.
-    if (/(?:^|\/)(?:\.|%2e){1,2}(?:\/|$)/i.test(AuthLLNG.pathOf(req))) {
+    // Refused before the handler judges it: the location rules must be matched
+    // against the path Express routes.
+    const ambiguity = AuthLLNG.ambiguity(req);
+    if (ambiguity) {
       this.logger.warn(
-        `${this.name}: refusing a path with a "." or ".." segment: ${req.url}`
+        `${this.name}: refusing a request target with ${ambiguity}: ${req.url}`
       );
       res.status(400).json({ error: 'Bad Request' });
       return;

@@ -179,6 +179,7 @@ describe('LemonLDAP::NG location rules and the letter case of the path', () => {
         '^/api/v1/ldap/users': '/\\bhr\\b/.test($groups)',
         '^/api/v1/ldap/groups/admins': '/\\badmins\\b/.test($groups)',
         '^/api/v1/ldap/groups/équipe': '/\\badmins\\b/.test($groups)',
+        '^/api/v1/ldap/titles/?$': '/\\bhr\\b/.test($groups)',
         // Refuses only guests, so that a refusal by `default` is covered too
         default: '!/\\bguests\\b/.test($groups)',
       });
@@ -204,6 +205,9 @@ describe('LemonLDAP::NG location rules and the letter case of the path', () => {
         res.json({ id: req.params.id });
       });
       app.get('/api/v1/ldap/organizations', (_req, res) => {
+        res.json({});
+      });
+      app.get('/api/v1/ldap/titles', (_req, res) => {
         res.json({});
       });
     });
@@ -251,43 +255,111 @@ describe('LemonLDAP::NG location rules and the letter case of the path', () => {
       });
     });
 
-    // Sent raw: a client parsing the URL with WHATWG `URL` resolves the dot
-    // segments before sending, so the request would never reach the server.
-    it('does not let a dot segment move a request to another location rule', async () => {
-      const server = app.listen(0, '127.0.0.1');
-      await new Promise(resolve => server.once('listening', resolve));
-      const { port } = server.address() as AddressInfo;
-      const raw = (path: string): Promise<number> =>
+    // Sent raw: a client parsing the URL with WHATWG `URL` rewrites these
+    // paths before sending, so they would never reach the server.
+    describe('sent raw', () => {
+      let server: http.Server;
+
+      before(async () => {
+        server = app.listen(0, '127.0.0.1');
+        await new Promise(resolve => server.once('listening', resolve));
+      });
+
+      after(() => {
+        server?.close();
+      });
+
+      const raw = (
+        path: string,
+        cookie: string,
+        method = 'GET'
+      ): Promise<{ status: number; body: string }> =>
         new Promise((resolve, reject) => {
+          const { port } = server.address() as AddressInfo;
           http
-            .get(
+            .request(
               {
                 host: '127.0.0.1',
                 port,
                 path,
-                headers: { Host: llngVhost, Cookie: bob },
+                method,
+                headers: { Host: llngVhost, Cookie: cookie },
               },
               res => {
-                res.resume();
-                resolve(res.statusCode ?? 0);
+                let body = '';
+                res.setEncoding('utf8');
+                res.on('data', chunk => (body += chunk));
+                res.on('end', () =>
+                  resolve({ status: res.statusCode ?? 0, body })
+                );
               }
             )
-            .on('error', reject);
+            .on('error', reject)
+            .end();
         });
-      try {
-        // bob is `staff`, so `^/api/v1/ldap/users` (reserved to `hr`) refuses
-        // him the plain path. Each dot spelling must not reach that route
-        // under another rule.
-        for (const path of [
+
+      const refused = {
+        'a dot segment': [
           '/api/v1/ldap/users/..',
           '/api/v1/ldap/users/%2e%2e',
           '/api/v1/ldap/users/%2E%2E',
           '/api/v1/ldap/users/.',
-        ])
-          expect(await raw(path), path).to.equal(400);
-      } finally {
-        server.close();
-      }
+        ],
+        'a literal backslash in the path': [
+          `http://${llngVhost}/api\\v1\\ldap\\users`,
+          '/api/v1/ldap/users/a\\b',
+        ],
+        'a literal "#"': ['/api/v1/ldap/titles#', '/api/v1/ldap/titles?x#'],
+        'a malformed host': [`http://${llngVhost};/api/v1/ldap/organizations`],
+      };
+      for (const [what, paths] of Object.entries(refused))
+        it(`refuses ${what}`, async () => {
+          for (const path of paths)
+            expect((await raw(path, bob)).status, path).to.equal(400);
+        });
+
+      const users = '/api/v1/ldap/users';
+      const served: Array<[string, string]> = [
+        [`${users}/c%C3%A9line`, 'céline'],
+        [`${users}/a%5Cb`, 'a\\b'],
+        [`${users}/a%23b`, 'a#b'],
+        [`${users}/a%2Fb`, 'a/b'],
+        [`${users}/a%20b`, 'a b'],
+        [
+          `${users}/uid=o'brien,ou=a+b;c,dc=example`,
+          "uid=o'brien,ou=a+b;c,dc=example",
+        ],
+        [`${users}/"<a>\`{b|c}^"`, '"<a>`{b|c}^"'],
+        [`${users}/a..b`, 'a..b'],
+        [`${users}/...`, '...'],
+        [`${users}/john.doe@example.com`, 'john.doe@example.com'],
+        [`${users}/carol?filter=a\\..\\b&next=/../x`, 'carol'],
+        [`http://${llngVhost}${users}/carol?x=1`, 'carol'],
+        [`http://${llngVhost}:8081${users}/o'{b}"`, 'o\'{b}"'],
+      ];
+      for (const [path, id] of served)
+        it(`serves ${path}`, async () => {
+          const { status, body } = await raw(path, carol);
+          expect(status).to.equal(200);
+          expect((JSON.parse(body) as { id: string }).id).to.equal(id);
+          expect((await raw(path, bob)).status).to.equal(403);
+        });
+
+      it('does not refuse the other request targets', async () => {
+        // The router serves none of them; the answer is its own
+        expect((await raw('//api/v1/ldap/organizations', bob)).status).to.equal(
+          404
+        );
+        expect((await raw(`http://${llngVhost}`, bob)).status).to.equal(404);
+        expect((await raw('*', bob, 'OPTIONS')).status).to.not.equal(400);
+      });
+
+      it('applies a key ending with /?$ with and without a final slash', async () => {
+        for (const path of ['/api/v1/ldap/titles', '/api/v1/ldap/titles/']) {
+          expect((await raw(path, bob)).status, path).to.equal(403);
+          expect((await raw(path, carol)).status, path).to.equal(200);
+        }
+      });
     });
   });
 });

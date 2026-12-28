@@ -14,6 +14,9 @@
 - `core/auth/authzDynamic`: the `trusted-proxy` bypass no longer covers a
   change a browser sends from another site
   ([details](docs/usage/plugins/auth/authz-dynamic.md#trusted-proxy-and-other-sites)).
+- `core/auth/llng`: a request holding a literal `#`, or a backslash in its
+  path, is refused: the handler and the router could read it differently
+  ([upgrade note](docs/usage/upgrading.md#coreauthllng-refuses-ambiguous-urls)).
 
 ## v2.15.4 (2026-12-27)
 

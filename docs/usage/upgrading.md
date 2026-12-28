@@ -6,6 +6,20 @@ decision or a configuration change appear here; see the
 
 ## From 2.15.4
 
+### `core/auth/llng` refuses ambiguous URLs
+
+**Who is affected:** a deployment that loads `core/auth/llng`, with a client
+that writes these characters unencoded in the URL, such as a script passing a
+DN with an escaped comma (`cn=Doe\,John`) to `curl`.
+
+Such a request is now answered `400`. Encode the character: `%5C` for a
+backslash in the path, `%23` for a `#`. Browsers and HTTP libraries that encode
+path parameters are not affected
+([details](plugins/auth/llng.md#location-rules-and-letter-case)).
+
+Also check the location keys ending with `$`: they should end with `/?$`, to
+cover the path with a trailing slash too.
+
 ### App accounts revoked on a directory that salts passwords
 
 **Who is affected:** a deployment loading `twake/appAccountsApi` on a directory
