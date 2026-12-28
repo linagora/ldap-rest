@@ -4,6 +4,8 @@
 
 ### Security
 
+- A request whose target is not a valid URL is answered 400, and no longer stops
+  the server.
 - `twake/appAccountsApi`: revoking an app account also removes its password from
   the principal account when the directory salts passwords
   ([upgrade note](docs/usage/upgrading.md#app-accounts-revoked-on-a-directory-that-salts-passwords)).

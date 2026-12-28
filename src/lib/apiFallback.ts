@@ -23,7 +23,7 @@
  */
 import type { Express, NextFunction, Request, Response } from 'express';
 
-import { errorResponse } from './expressFormatedResponses.js';
+import { badRequest, errorResponse } from './expressFormatedResponses.js';
 
 /** The parts of Express's router this reads, which its types do not show */
 interface RouteLayer {
@@ -45,10 +45,16 @@ interface AppInternal {
  * read for its path — taken from Express's own `req.path`. Its getter is
  * called on the request before `app.handle` gives it Express's prototype,
  * so the prefix check and the routing read the same string.
+ *
+ * @returns the path, or undefined for a target the getter throws on
  */
-const requestPath = (app: Express, req: Request): string => {
-  const path: unknown = Reflect.get(app.request, 'path', req);
-  return typeof path === 'string' ? path : req.url;
+const requestPath = (app: Express, req: Request): string | undefined => {
+  try {
+    const path: unknown = Reflect.get(app.request, 'path', req);
+    return typeof path === 'string' ? path : req.url;
+  } catch {
+    return undefined;
+  }
 };
 
 /**
@@ -146,6 +152,10 @@ const apiFallback =
  * Give the requests under the API prefix that no route took a JSON answer.
  * Paths outside it keep Express's.
  *
+ * A request whose target no path can be read from is answered 400 here, for
+ * the whole server: the router runs none of its stack for it, middlewares
+ * included, so nothing after this reads `req.path` on such a request.
+ *
  * @param app the server's Express app
  * @param prefix the API prefix, read at each request: tests change it
  * @param debug whether an unhandled error's answer carries its details
@@ -169,17 +179,18 @@ export function installApiFallback(
   };
   const internal = app as unknown as AppInternal;
   const handle = internal.handle.bind(app);
-  internal.handle = (req, res, callback): void =>
+  internal.handle = (req, res, callback): void => {
+    // A host that mounted the app gets back what the app did not take
+    if (callback) return handle(req, res, callback);
+    const path = requestPath(app, req);
+    if (path === undefined)
+      return handle(req, res, () => badRequest(res, 'Invalid request target'));
     handle(
       req,
       res,
-      callback ??
-        (underPrefix(
-          requestPath(app, req),
-          prefix(),
-          app.enabled('case sensitive routing')
-        )
-          ? apiFallback(app, req, res, debug, onDrift)
-          : undefined)
+      underPrefix(path, prefix(), app.enabled('case sensitive routing'))
+        ? apiFallback(app, req, res, debug, onDrift)
+        : undefined
     );
+  };
 }
