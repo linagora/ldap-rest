@@ -202,6 +202,20 @@ describe('authzDynamic, trusted-proxy bypass and other sites', function () {
     refused(await post(request, { Origin: EVIL }));
   });
 
+  // The proxy's word is counted before the identity another one published
+  it('serves a trusted origin, whoever another authenticator named', async () => {
+    const request = await build({}, { before: [Vouching] });
+    const res = await post(request, { Origin: CONSOLE });
+    expect(res.status, JSON.stringify(res.body)).to.equal(200);
+  });
+
+  it('answers 401 to a cross-site Auth-User from an untrusted peer', async () => {
+    const request = await build({ trusted_proxy: ['10.0.0.1'] });
+    const res = await post(request, { Origin: EVIL });
+    expect(res.status, JSON.stringify(res.body)).to.equal(401);
+    expect(res.body, 'the route is not reached').to.not.have.property('token');
+  });
+
   it('leaves a later authenticator to answer its own route', async () => {
     const request = await build({}, { after: [Answering] });
     const res = await request
@@ -240,6 +254,13 @@ describe('authzDynamic, trusted-proxy bypass and other sites', function () {
     });
     expect(() => new AuthzDynamic(server)).to.throw(
       /--auth-trusted-origin holds .*, which is not an origin/
+    );
+  });
+
+  it('refuses a malformed --base-url at startup', async () => {
+    const server = await configure({ base_url: 'ldap-rest.example.test' });
+    expect(() => new AuthzDynamic(server)).to.throw(
+      /--base-url holds "ldap-rest.example.test", which is not a URL/
     );
   });
 
