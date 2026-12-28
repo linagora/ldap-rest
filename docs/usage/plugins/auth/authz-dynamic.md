@@ -94,7 +94,8 @@ reports as coming from another origin than `--base-url`'s or those of
 `--auth-trusted-origin`, as for the
 [cookie plugins](README.md#cookie-sessions-and-other-sites). Such a request
 can still pass on a token's ACLs or on another bypass entry; otherwise it is
-refused (`403`) and a warning is logged.
+refused (`403`) and a warning is logged, though it still reaches an
+authenticator registered later that answers its own route.
 
 A console served from another origin than ldap-rest must be listed in
 `--auth-trusted-origin`. Browsers that do not send `Sec-Fetch-Site` (before
