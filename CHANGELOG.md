@@ -8,6 +8,9 @@
   ([details](docs/usage/plugins/auth/totp.md#limit-on-wrong-codes)).
 - `core/auth/rateLimit`: IPv6 clients are counted per /64
   ([details](docs/usage/plugins/auth/rate-limit.md)).
+- `core/auth/authzDynamic`: the `trusted-proxy` bypass no longer covers a
+  change a browser sends from another site
+  ([details](docs/usage/plugins/auth/authz-dynamic.md#trusted-proxy-and-other-sites)).
 
 ## v2.15.4 (2026-12-27)
 
