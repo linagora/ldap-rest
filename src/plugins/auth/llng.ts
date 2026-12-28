@@ -9,11 +9,7 @@
 import type { Express, Response } from 'express';
 
 import AuthBase, { DmRequest } from '../../lib/auth/base.js';
-import {
-  assertOrigins,
-  configuredOrigins,
-  originsOf,
-} from '../../lib/auth/crossSite.js';
+import { baseAndTrustedOrigins } from '../../lib/auth/crossSite.js';
 import type { Role } from '../../abstract/plugin.js';
 import type { DM } from '../../bin/index.js';
 
@@ -285,14 +281,7 @@ export default class AuthLLNG extends AuthBase {
 
   constructor(server: DM) {
     super(server);
-    const baseUrl = this.config.base_url ?? '';
-    // Nothing else reads it under this plugin, so a typo would go unnoticed
-    // while it refuses the changes of a console served by this server, from
-    // the browsers that send no `Sec-Fetch-Site`.
-    if (baseUrl) assertOrigins([baseUrl], this.name, '--base-url');
-    const trusted = configuredOrigins(this.config);
-    assertOrigins(trusted, this.name, '--auth-trusted-origin', true);
-    this.origins = originsOf([baseUrl, ...trusted]);
+    this.origins = baseAndTrustedOrigins(this.config, this.name);
   }
 
   protected trustedOrigins(): readonly string[] {

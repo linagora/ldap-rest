@@ -4,6 +4,25 @@ What to check before deploying, newest first. Only releases that need a
 decision or a configuration change appear here; see the
 [CHANGELOG](../../CHANGELOG.md) for everything else.
 
+## From 2.15.4
+
+### The `trusted-proxy` bypass and other sites
+
+**Who is affected:** a deployment with
+`--authz-dynamic-bypass trusted-proxy` where a browser changes the directory,
+either from a console served from another origin than ldap-rest, or with no
+`Sec-Fetch-Site` while `--base-url` is unset: a browser before Safari 16.4 or
+Firefox 90, or any browser on a console reached over plain `http://` (other
+than `localhost`).
+
+Such changes are now refused (`403`). List the console's origin in
+`--auth-trusted-origin` (`DM_AUTH_TRUSTED_ORIGINS`), for instance
+`https://console.example.com`, or set `--base-url` to the public URL of
+ldap-rest. Both are now checked at startup under this bypass: a `--base-url`
+that is not a URL, or a trusted origin with a path, stops the server. Scripts
+and servers, which send no browser header, are not affected
+([details](plugins/auth/authz-dynamic.md#trusted-proxy-and-other-sites)).
+
 ## From 2.15.3
 
 ### Writes that ask for more rights
