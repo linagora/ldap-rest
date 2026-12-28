@@ -1320,6 +1320,8 @@ export default class AppAccountsApi extends DmPlugin {
         const unclaimed = principal.filter(
           stored => !accounts.some(other => claims(other, stored))
         );
+        // Each is taken to explain one unclaimed password. One whose password
+        // is already gone explains none: it can hide that of this account.
         const unmatched = accounts.filter(
           other =>
             other !== account &&
@@ -1357,7 +1359,7 @@ export default class AppAccountsApi extends DmPlugin {
         res.status(409).json({
           error:
             `Cannot tell which password of the principal account is the one of ${uid}: ` +
-            'none matches what the account records, and some match no account. ' +
+            'the account records none, or none matches what it records, and some match no account. ' +
             'Nothing was changed. Repeat with revokeUnidentified=true to remove every password ' +
             'no account can be matched with: other devices using one will need a new account',
         });

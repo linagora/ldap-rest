@@ -170,9 +170,11 @@ answers [`409`](#delete-applicative-account).
 
 A password stored again on the principal account under another salt no longer
 matches the recorded fingerprint, though it still opens the account. When no
-password matches, the revocation counts those that match no app account. No more
-of them than other app accounts without a password: this one is taken for already
-revoked, as after an interrupted `DELETE`. More: the answer is `409` too.
+password matches, `DELETE` compares two counts: the passwords that match no app
+account, and the user's other app accounts that match no password. With more
+passwords than accounts, the answer is `409` too. Otherwise the account is taken
+as already revoked, as after an interrupted `DELETE`. An account whose password
+is already gone counts too, and can hide a password stored again.
 
 The principal account is expected to hold the passwords of app accounts only.
 One added there by other means cannot be told from the password of an account
