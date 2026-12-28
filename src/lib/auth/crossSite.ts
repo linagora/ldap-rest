@@ -84,6 +84,26 @@ export function originsOf(values: readonly string[]): string[] {
 }
 
 /**
+ * The origins a browser may send a change from: `--base-url`'s when it is
+ * set, and `--auth-trusted-origin`'s. Both are checked here, for a plugin
+ * with nothing else reading them: a typo would go unnoticed while it refuses
+ * the changes of a console served by this server, from the browsers that
+ * send no `Sec-Fetch-Site`.
+ *
+ * @param config the plugin's configuration
+ * @param who the plugin asking, for the message
+ * @returns their origins
+ * @throws Error naming the first value refused
+ */
+export function baseAndTrustedOrigins(config: Config, who: string): string[] {
+  const baseUrl = config.base_url ?? '';
+  if (baseUrl) assertOrigins([baseUrl], who, '--base-url');
+  const trusted = configuredOrigins(config);
+  assertOrigins(trusted, who, '--auth-trusted-origin', true);
+  return originsOf([baseUrl, ...trusted]);
+}
+
+/**
  * Whether a browser reports the request as coming from another site than
  * the trusted origins.
  *

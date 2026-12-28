@@ -35,11 +35,9 @@ import { defineRoute, type Role } from '../../abstract/plugin.js';
 import type { DM } from '../../bin/index.js';
 import AuthBase, { type DmRequest } from '../../lib/auth/base.js';
 import {
-  assertOrigins,
+  baseAndTrustedOrigins,
   changesState,
-  configuredOrigins,
   crossSite,
-  originsOf,
 } from '../../lib/auth/crossSite.js';
 import { runTogether } from '../../lib/authz/composition.js';
 import {
@@ -186,7 +184,7 @@ export default class AuthzDynamic extends AuthBase {
     // fails to start on a value this plugin never uses. A bypass added to a
     // running server trusts no origin: it refuses rather than guesses
     this.origins = settings.authz_dynamic_bypass.includes('trusted-proxy')
-      ? this.readOrigins()
+      ? baseAndTrustedOrigins(this.config, this.name)
       : [];
 
     if (!this.base) {
@@ -216,15 +214,6 @@ export default class AuthzDynamic extends AuthBase {
           'authzDynamic: --authz-dynamic-token-admin stores tokens in userPassword and description; drop --authz-dynamic-token-attribute and --authz-dynamic-config-attribute'
         );
     }
-  }
-
-  /** `--base-url`'s origin when it is set, and `--auth-trusted-origin` */
-  private readOrigins(): string[] {
-    const baseUrl = this.config.base_url ?? '';
-    if (baseUrl) assertOrigins([baseUrl], this.name, '--base-url');
-    const trusted = configuredOrigins(this.config);
-    assertOrigins(trusted, this.name, '--auth-trusted-origin', true);
-    return originsOf([baseUrl, ...trusted]);
   }
 
   api(app: Express): void {
@@ -931,7 +920,9 @@ export default class AuthzDynamic extends AuthBase {
       this.logger.warn(
         `authzDynamic: cross-site ${req.method} refused although the ` +
           `trusted proxy named ${vouched}; a console served from another ` +
-          `origin must be listed in --auth-trusted-origin (${warning})`
+          `origin must be listed in --auth-trusted-origin ` +
+          // Already prefixed above
+          `(${warning.replace(/^authzDynamic: /, '')})`
       );
       forbidden(res, 'Cross-site request refused');
       return;
