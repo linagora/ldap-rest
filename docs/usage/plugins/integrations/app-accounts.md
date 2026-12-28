@@ -270,7 +270,8 @@ Authorization: Bearer {token}
   answer is `409`. With `true`, every password no app account can be matched with
   is removed, then this account. The other devices of the user set up with such a
   password then stop opening the principal account: revoke their app accounts and
-  create new ones.
+  create new ones. Send it only after a `409`: it removes those passwords even
+  where the plain call would have succeeded.
 
 **Response:**
 
