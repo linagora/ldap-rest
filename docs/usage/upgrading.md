@@ -68,6 +68,24 @@ answer is a new `409`, and nothing changes. Repeating the call with
 other devices set up before the upgrade then need a new app account. See
 [which password is whose](plugins/integrations/app-accounts.md#which-password-is-whose).
 
+### App accounts deleted by `sync-app-accounts`
+
+**Who is affected:** a deployment where `sync-app-accounts` ran without
+`--dry-run`, by hand or from cron.
+
+Up to 2.15.4, the command could delete app accounts, and principal accounts,
+whose user was still there, and miss those of deleted users. The password of an
+app account deleted this way may remain on the principal account, which it still
+opens, though the API no longer lists the device. Look for them with
+[the check above](#app-accounts-revoked-on-a-directory-that-salts-passwords),
+whether the directory salts passwords or not, and follow its instructions.
+Users whose principal account was deleted need new app accounts.
+
+Before the next run, check the output of `sync-app-accounts --dry-run`: it may
+list accounts of deleted users that were missed until now. Entries it cannot
+attribute are now kept and reported
+([details](plugins/integrations/app-accounts.md#command-line-utility)).
+
 ### IPv6 clients of one /64 share a rate limit counter
 
 **Who is affected:** a deployment loading `core/auth/rateLimit` with IPv6

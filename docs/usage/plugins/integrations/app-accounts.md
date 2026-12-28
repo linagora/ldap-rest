@@ -334,10 +334,39 @@ sync-app-accounts --help
 **Operations performed:**
 
 1. **Create missing principal accounts** - For users with mail but no `uid=mail` in applicative base
-2. **Delete orphaned applicative accounts** - `username_cXXXXXXXX` entries where username no longer exists
-3. **Delete orphaned principal accounts** - `uid=mail` entries where no user has that mail
+2. **Delete orphaned principal accounts** - `uid=mail` entries where no user has that mail
+3. **Delete orphaned applicative accounts** - `*_cXXXXXXXX` entries where no user has their mail
+
+As for the API, the owner of an entry is told by its mail, compared without
+case with every mail of the users. The users are the entries with a mail under
+`--ldap-base`, except those of the applicative branch and of the trash. Give the
+command the configuration of the server, `DM_TRASH_BASE` included, and a bind DN
+that reads the mail of every user: one it cannot see is taken for deleted.
+
+**What is kept:** in doubt, an entry stays and is reported in a `Kept:` line:
+
+- it has no mail;
+- it is neither a principal account nor an app account;
+- no user holds the uid of this principal account, but one holds another of its
+  mails;
+- it is an app account whose principal account stays, and may hold its password.
+  [Revoke it](#delete-applicative-account) with its own mail, the first one if it
+  has several, as the user of the route. With `--app-accounts-user-attribute`
+  set to another attribute than the mail, the API refuses that: remove
+  [its password](#which-password-is-whose) from the principal account by hand,
+  then the entry.
+
+Nothing is deleted, and the command exits with an error, when no user with a
+mail is found, when the search of the users fails, or when the directory refers
+to another server for a part of them.
+
+The changes, the entries kept and the summary are printed on the standard output
+whatever the log level; errors are logged. With `--quiet`, only the summary is
+printed; the changes and the entries kept are logged at the `info` level.
 
 **Recommended usage:**
+
+Check the output of `--dry-run` before the first run.
 
 ```bash
 # Add to cron (run nightly)

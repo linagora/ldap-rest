@@ -7,6 +7,8 @@
 - `twake/appAccountsApi`: revoking an app account also removes its password from
   the principal account when the directory salts passwords
   ([upgrade note](docs/usage/upgrading.md#app-accounts-revoked-on-a-directory-that-salts-passwords)).
+- `sync-app-accounts`: no longer deletes the app accounts of existing users
+  ([upgrade note](docs/usage/upgrading.md#app-accounts-deleted-by-sync-app-accounts)).
 - `core/auth/totp`: wrong codes are limited per user
   ([details](docs/usage/plugins/auth/totp.md#limit-on-wrong-codes)).
 - `core/auth/rateLimit`: IPv6 clients are counted per /64
