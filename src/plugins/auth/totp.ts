@@ -10,7 +10,7 @@ import { createHmac, timingSafeEqual } from 'crypto';
 import type { Response } from 'express';
 
 import { unauthorized } from '../../lib/expressFormatedResponses.js';
-import { requestClientIp } from '../../lib/ipAddress.js';
+import { rateLimitKey, requestClientIp } from '../../lib/ipAddress.js';
 import AuthBase, { type DmRequest } from '../../lib/auth/base.js';
 import type { Role } from '../../abstract/plugin.js';
 
@@ -29,8 +29,9 @@ interface Failures {
 }
 
 /**
- * The wrong codes of one user: each address it authenticated from has its own
- * budget, so that others cannot lock it out, and they all share another.
+ * The wrong codes of one user: each network it authenticated from has its own
+ * budget, so that others cannot lock it out, and they all share another. A
+ * network is what {@link rateLimitKey} makes of an address.
  */
 interface Attempts {
   /** Ordered from the least to the most recent success. */
@@ -41,8 +42,8 @@ interface Attempts {
 /** Wrong codes a budget takes before every code is refused. */
 const MAX_FAILURES = 10;
 const FAILURE_WINDOW_MS = 15 * 60 * 1000;
-/** Addresses remembered per user, for services with several instances. */
-const MAX_KNOWN_ADDRESSES = 5;
+/** Networks remembered per user, for services with several instances. */
+const MAX_KNOWN_NETWORKS = 5;
 
 export default class AuthTotp extends AuthBase {
   static optionDefinitions = totpOptions;
@@ -135,8 +136,9 @@ export default class AuthTotp extends AuthBase {
     }
 
     const address = requestClientIp(req);
+    const network = rateLimitKey(address);
     // The answer of a wrong code, so that rateLimit goes on counting
-    if (this.isLocked(user.name, address)) {
+    if (this.isLocked(user.name, network)) {
       this.logger.debug(
         `TOTP code refused for user ${name} from ${address}: too many wrong codes`
       );
@@ -148,7 +150,7 @@ export default class AuthTotp extends AuthBase {
       this.logger.debug(
         `TOTP authentication successful for user: ${user.name}`
       );
-      this.rememberAddress(user.name, address);
+      this.rememberNetwork(user.name, network);
       this.publishIdentity(req, user.name);
       return next();
     }
@@ -156,20 +158,20 @@ export default class AuthTotp extends AuthBase {
     this.logger.warn(`Unauthorized TOTP token for user: ${name}`);
     // A right code already used is not a guess: counting it would let a client
     // sending two requests within one step lock itself out
-    if (counter === null) this.recordFailure(user.name, address);
+    if (counter === null) this.recordFailure(user.name, network);
     return unauthorized(res);
   }
 
-  /** Whether the budget this address draws on is spent. */
-  private isLocked(name: string, address: string): boolean {
+  /** Whether the budget this network draws on is spent. */
+  private isLocked(name: string, network: string): boolean {
     const { known, others } = this.attemptsOf(name);
-    const failures = known.get(address) ?? others;
+    const failures = known.get(network) ?? others;
     return failures.count >= MAX_FAILURES && Date.now() <= failures.resetTime;
   }
 
-  private recordFailure(name: string, address: string): void {
+  private recordFailure(name: string, network: string): void {
     const { known, others } = this.attemptsOf(name);
-    const own = known.get(address);
+    const own = known.get(network);
     const failures = own ?? others;
     const now = Date.now();
     if (now > failures.resetTime) {
@@ -180,24 +182,24 @@ export default class AuthTotp extends AuthBase {
       this.logger.warn(
         `Too many wrong TOTP codes for user ${name} from ` +
           (own
-            ? `${address}, an address it authenticated from`
+            ? `${network}, which it authenticated from`
             : 'other addresses than those it authenticated from') +
           `: refused until ${new Date(failures.resetTime).toISOString()}`
       );
   }
 
   /**
-   * Give an address that succeeded its own budget. One whose window is running
+   * Give a network that succeeded its own budget. One whose window is running
    * is never forgotten, so that coming back does not give a fresh one; when all
-   * are, the new address stays on the shared budget, which no success resets.
+   * are, the new network stays on the shared budget, which no success resets.
    */
-  private rememberAddress(name: string, address: string): void {
+  private rememberNetwork(name: string, network: string): void {
     const { known } = this.attemptsOf(name);
-    let failures = known.get(address);
+    let failures = known.get(network);
     if (failures) {
-      known.delete(address);
+      known.delete(network);
     } else {
-      if (known.size >= MAX_KNOWN_ADDRESSES) {
+      if (known.size >= MAX_KNOWN_NETWORKS) {
         const now = Date.now();
         const idle = [...known].find(([, entry]) => now > entry.resetTime);
         if (!idle) return;
@@ -205,7 +207,7 @@ export default class AuthTotp extends AuthBase {
       }
       failures = { count: 0, resetTime: 0 };
     }
-    known.set(address, failures);
+    known.set(network, failures);
   }
 
   private attemptsOf(name: string): Attempts {

@@ -18,11 +18,13 @@ flight at once ([details](plugins/auth/rate-limit.md)).
 
 ### Wrong TOTP codes are limited per user
 
-**Who is affected:** a deployment loading `core/auth/totp` behind a reverse proxy
-without `core/auth/trustedProxy`.
+**Who is affected:** a deployment loading `core/auth/totp`.
 
-All clients then share the address of the proxy, so anybody can lock a user out.
-Load `core/auth/trustedProxy`
+Wrong codes sent from anywhere can now have a client refused for up to 15
+minutes, when its address is not among the last five the user authenticated
+from, as after a restart. The worst case is a reverse proxy without
+`core/auth/trustedProxy`: all clients share its address, so anybody can lock a
+user out. Load it
 ([details](plugins/auth/totp.md#limit-on-wrong-codes)).
 
 ## From 2.15.3

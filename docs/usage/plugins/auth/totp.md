@@ -113,23 +113,26 @@ console.log(`Current TOTP code: ${code}`);
 
 ## Limit on Wrong Codes
 
-Wrong codes are counted per configured user, whatever address they come from.
-After 10 wrong codes in 15 minutes, every code is refused for that user, right
-ones included, until the 15 minutes end. The answer stays `401`, so
-`core/auth/rateLimit` goes on counting, and one warning is logged when the lock
-starts. The values are not configurable.
+Wrong codes are counted per configured user. By default, client addresses share
+one count: after 10 wrong codes in 15 minutes, every code from them is refused for
+that user, right ones included, until the 15 minutes end.
 
-So that nobody can easily lock a service account out, each user has several
-counts:
+So that nobody can easily lock a service account out, each of the last 5
+addresses the user authenticated from has its own count of 10 instead. A client
+that has authenticated from its address keeps working while the others are
+refused. A client that has not yet, or whose address changed, is on the shared
+count. A success resets no count. An address with wrong codes in the last 15
+minutes is not forgotten; while all 5 are in that case, a new address stays on
+the shared count. A code already used is refused but not counted.
 
-- one for each of the last 5 addresses it authenticated from,
-- one shared by all the other addresses.
+For IPv6, an address here means its /64, so a client changing address within it
+keeps its count, and the hosts of one /64 share it. Addresses translated from
+IPv4 are counted
+[as by the rate limiter](rate-limit.md#combining-with-trusted-proxy).
 
-A client that has authenticated from its address keeps working while other
-addresses are locked. A client that has not yet, or whose address changed, is
-refused with them. A success resets no count. An address with wrong codes in the
-last 15 minutes is not forgotten; while all 5 are in that case, a new address
-stays on the shared count. A code already used is refused but not counted.
+A refused code is answered `401`, so `core/auth/rateLimit` goes on counting, and
+one warning is logged when a count reaches the limit. The values are not
+configurable.
 
 Behind a reverse proxy, load `core/auth/trustedProxy`: without it every client
 has the address of the proxy, so they all share one count and anybody can lock a

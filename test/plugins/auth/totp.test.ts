@@ -150,6 +150,13 @@ describe('AuthTotp', () => {
     const home = '192.0.2.1';
     const dateNow = Date.now;
     let now: number;
+    const variables = [
+      'DM_AUTH_TOTP',
+      'DM_AUTH_TOTP_STEP',
+      'DM_AUTH_TOTP_WINDOW',
+      'DM_TRUSTED_PROXIES',
+    ];
+    let saved: (string | undefined)[];
 
     const send = (
       address: string,
@@ -190,6 +197,7 @@ describe('AuthTotp', () => {
     beforeEach(async () => {
       now = dateNow();
       Date.now = () => now;
+      saved = variables.map(variable => process.env[variable]);
       process.env.DM_AUTH_TOTP = `${secret}:service,${otherSecret}:other`;
       process.env.DM_AUTH_TOTP_STEP = '30';
       process.env.DM_AUTH_TOTP_WINDOW = '1';
@@ -204,7 +212,10 @@ describe('AuthTotp', () => {
 
     afterEach(() => {
       Date.now = dateNow;
-      delete process.env.DM_TRUSTED_PROXIES;
+      variables.forEach((variable, i) => {
+        if (saved[i] === undefined) delete process.env[variable];
+        else process.env[variable] = saved[i];
+      });
     });
 
     it('locks the user after 10, whatever address they come from', async () => {
@@ -237,6 +248,16 @@ describe('AuthTotp', () => {
       await succeedFrom(home, '192.0.2.2');
       await guess(10, '198.51.100');
       await succeedFrom(home, '192.0.2.2');
+    });
+
+    it('counts the addresses of one /64 as one network', async () => {
+      await succeedFrom('2001:db8:1:2::1');
+      await guess(10, '198.51.100');
+      await succeedFrom('2001:db8:1:2:aaaa::2');
+      await fail('2001:db8:1:2::3', 5);
+      await fail('2001:db8:1:2::4', 5);
+      nextStep();
+      expect((await send('2001:db8:1:2::1', right())).status).to.equal(401);
     });
 
     it('keeps the count of an address across other successes', async () => {
