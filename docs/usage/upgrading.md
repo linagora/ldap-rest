@@ -4,6 +4,17 @@ What to check before deploying, newest first. Only releases that need a
 decision or a configuration change appear here; see the
 [CHANGELOG](../../CHANGELOG.md) for everything else.
 
+## From 2.15.4
+
+### Wrong TOTP codes are limited per user
+
+**Who is affected:** a deployment loading `core/auth/totp` behind a reverse proxy
+without `core/auth/trustedProxy`.
+
+All clients then share the address of the proxy, so anybody can lock a user out.
+Load `core/auth/trustedProxy`
+([details](plugins/auth/totp.md#limit-on-wrong-codes)).
+
 ## From 2.15.3
 
 ### Writes that ask for more rights

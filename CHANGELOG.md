@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Security
+
+- `core/auth/totp`: wrong codes are limited per user
+  ([details](docs/usage/plugins/auth/totp.md#limit-on-wrong-codes)).
+
 ## v2.15.4 (2026-12-27)
 
 ### Security
