@@ -17,8 +17,10 @@ import { escapeDnValue, isDnInBranch } from './utils.js';
 export interface AppAccountsSyncOptions {
   /** Say what would be changed, and change nothing */
   dryRun?: boolean;
-  /** Log the changes, the doubts and the errors only */
+  /** Leave the progress out, and log the changes and doubts as `info` only */
   quiet?: boolean;
+  /** Where the progress, the changes and the doubts go; the logger if unset */
+  print?: (line: string) => void;
 }
 
 export interface AppAccountsSyncResult {
@@ -44,7 +46,7 @@ const messageOf = (err: unknown): string =>
  */
 export async function syncAppAccounts(
   server: DM,
-  { dryRun = false, quiet = false }: AppAccountsSyncOptions = {}
+  { dryRun = false, quiet = false, print }: AppAccountsSyncOptions = {}
 ): Promise<AppAccountsSyncResult> {
   const { config, logger } = server;
   // As the server: a command line has no caller
@@ -52,8 +54,13 @@ export async function syncAppAccounts(
   const mailAttr = config.mail_attribute || 'mail';
   const applicativeBase = config.applicative_account_base as string | undefined;
   const userBase = config.ldap_base;
-  const info = (message: string): void => {
-    if (!quiet) logger.info(message);
+  const userAttr = config.app_accounts_user_attribute || mailAttr;
+  const report = (line: string): void => {
+    if (print && !quiet) print(line);
+    else logger.info(line);
+  };
+  const info = (line: string): void => {
+    if (!quiet) report(line);
   };
 
   if (!applicativeBase)
@@ -114,9 +121,9 @@ export async function syncAppAccounts(
     const principalDn = `uid=${escapeDnValue(mail)},${applicativeBase}`;
     try {
       if (await exists(principalDn)) continue;
-      logger.warn(`Missing principal account for ${mail}`);
+      report(`Missing principal account for ${mail}`);
       if (dryRun) {
-        logger.info(`  Would create: ${principalDn}`);
+        report(`  Would create: ${principalDn}`);
       } else {
         const attrs: AttributesList = {
           objectClass: ['inetOrgPerson'],
@@ -127,10 +134,14 @@ export async function syncAppAccounts(
           if (values.length > 0) attrs[attr] = values;
         }
         await ldap.add(principalDn, attrs);
-        logger.info(`  Created: ${principalDn}`);
+        report(`  Created: ${principalDn}`);
       }
       result.principalsCreated++;
     } catch (err) {
+      if (extractLdapCode(err) === 68) {
+        report(`  Already created: ${principalDn}`);
+        continue;
+      }
       logger.error(`Error processing user ${mail}: ${messageOf(err)}`);
       result.errors++;
     }
@@ -164,18 +175,26 @@ export async function syncAppAccounts(
   const principals: SearchEntry[] = [];
   const appAccounts: SearchEntry[] = [];
   const keep = (dn: string, reason: string): void => {
-    logger.warn(`Kept: ${dn}: ${reason}`);
+    report(`Kept: ${dn}: ${reason}`);
     result.kept++;
   };
 
   for (const entry of accounts) {
     const uids = valuesOf(entry, 'uid').map(uid => uid.toLowerCase());
     const mails = valuesOf(entry, mailAttr).map(mail => mail.toLowerCase());
-    if ([...uids, ...mails].some(value => userMails.has(value))) continue;
+    const isAppAccount = uids.some(uid => APP_ACCOUNT_UID.test(uid));
+    if (uids.some(uid => userMails.has(uid))) continue;
+    if (mails.some(mail => userMails.has(mail))) {
+      if (!isAppAccount)
+        keep(
+          entry.dn,
+          `a user holds one of its mails, but none holds ${uids[0]}`
+        );
+      continue;
+    }
     if (mails.length === 0) keep(entry.dn, 'no mail tells whose it is');
     else if (uids.some(uid => mails.includes(uid))) principals.push(entry);
-    else if (uids.some(uid => APP_ACCOUNT_UID.test(uid)))
-      appAccounts.push(entry);
+    else if (isAppAccount) appAccounts.push(entry);
     else
       keep(
         entry.dn,
@@ -199,19 +218,30 @@ export async function syncAppAccounts(
       if (kind === 'applicative' && principal !== undefined) {
         keep(
           dn,
-          `the principal account ${principal} stays and may hold its password, revoke it with the API`
+          `the principal account ${principal} stays and may hold its password, ` +
+            (userAttr === mailAttr
+              ? `revoke it with the API, with ${mails[0]} as the user`
+              : 'remove that password, then this entry, by hand')
         );
         return false;
       }
-      logger.warn(
+      report(
         `Orphaned ${kind} account: ${valuesOf(entry, 'uid')[0]} (no user with mail ${mails.join(', ')})`
       );
       if (dryRun) {
-        logger.info(`  Would delete: ${dn}`);
+        report(`  Would delete: ${dn}`);
       } else {
-        await ldap.delete(dn);
-        logger.info(`  Deleted: ${dn}`);
+        try {
+          await ldap.delete(dn);
+        } catch (err) {
+          if (extractLdapCode(err) !== 32 || (await exists(dn))) throw err;
+          report(`  Already deleted: ${dn}`);
+          return true;
+        }
+        report(`  Deleted: ${dn}`);
       }
+      if (kind === 'principal') result.principalsDeleted++;
+      else result.appAccountsDeleted++;
       return true;
     } catch (err) {
       logger.error(`Error processing account ${dn}: ${messageOf(err)}`);
@@ -223,12 +253,9 @@ export async function syncAppAccounts(
   // The principal accounts first: one holds the passwords of its app
   // accounts, and only they tell which password is whose
   for (const entry of principals)
-    if (await deleteOrphan(entry, 'principal')) {
-      result.principalsDeleted++;
+    if (await deleteOrphan(entry, 'principal'))
       for (const uid of valuesOf(entry, 'uid')) left.delete(uid.toLowerCase());
-    }
-  for (const entry of appAccounts)
-    if (await deleteOrphan(entry, 'applicative')) result.appAccountsDeleted++;
+  for (const entry of appAccounts) await deleteOrphan(entry, 'applicative');
 
   return result;
 }

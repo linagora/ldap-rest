@@ -347,12 +347,22 @@ that reads the mail of every user: one it cannot see is taken for deleted.
 
 - it has no mail;
 - it is neither a principal account nor an app account;
-- it is an app account whose principal account stays, and may hold its password:
-  [revoke it](#delete-applicative-account) with the API.
+- no user holds the uid of this principal account, but one holds another of its
+  mails;
+- it is an app account whose principal account stays, and may hold its password.
+  [Revoke it](#delete-applicative-account) with its own mail, the first one if it
+  has several, as the user of the route. With `--app-accounts-user-attribute`
+  set to another attribute than the mail, the API refuses that: remove
+  [its password](#which-password-is-whose) from the principal account by hand,
+  then the entry.
 
 Nothing is deleted, and the command exits with an error, when no user with a
 mail is found, when the search of the users fails, or when the directory refers
 to another server for a part of them.
+
+The changes, the entries kept and the summary are printed on the standard output
+whatever the log level; errors are logged. With `--quiet`, only the summary is
+printed; the changes and the entries kept are logged at the `info` level.
 
 **Recommended usage:**
 

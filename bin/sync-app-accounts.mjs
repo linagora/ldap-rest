@@ -43,34 +43,44 @@ Environment variables:
   process.exit(0);
 }
 
+// The server reads the command line too, and refuses an option it does not
+// know under --strict-options
+process.argv = process.argv.filter(
+  arg => !['--quiet', '-q', '--dry-run', '-n'].includes(arg)
+);
+
 async function main() {
   const dm = new DM();
   await dm.ready;
 
   let result;
   try {
-    result = await syncAppAccounts(dm, { dryRun, quiet });
+    result = await syncAppAccounts(dm, {
+      dryRun,
+      quiet,
+      print: line => console.log(line),
+    });
   } catch (err) {
     dm.logger.error(`Error during synchronization: ${err.message}`);
     return 1;
   }
 
-  dm.logger.info('\n' + '='.repeat(60));
-  dm.logger.info('Synchronization summary:');
-  dm.logger.info(
+  console.log('\n' + '='.repeat(60));
+  console.log('Synchronization summary:');
+  console.log(
     `  Principal accounts ${dryRun ? 'to create' : 'created'}: ${result.principalsCreated}`
   );
-  dm.logger.info(
+  console.log(
     `  Applicative accounts ${dryRun ? 'to delete' : 'deleted'}: ${result.appAccountsDeleted}`
   );
-  dm.logger.info(
+  console.log(
     `  Principal accounts ${dryRun ? 'to delete' : 'deleted'}: ${result.principalsDeleted}`
   );
   if (result.kept > 0) {
-    dm.logger.info(`  Entries kept, to check: ${result.kept}`);
+    console.log(`  Entries kept, to check: ${result.kept}`);
   }
-  dm.logger.info(`  Errors: ${result.errors}`);
-  dm.logger.info('='.repeat(60));
+  console.log(`  Errors: ${result.errors}`);
+  console.log('='.repeat(60));
   return result.errors > 0 ? 1 : 0;
 }
 

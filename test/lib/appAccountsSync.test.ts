@@ -19,6 +19,7 @@ describe('sync-app-accounts', function () {
   let apps: string;
   let trash: string;
 
+  let printed: string[] = [];
   const saved: Record<string, string | undefined> = {};
   const set = (key: string, value: string): void => {
     saved[key] = process.env[key];
@@ -26,7 +27,12 @@ describe('sync-app-accounts', function () {
   };
 
   const sync = (dryRun = false): Promise<AppAccountsSyncResult> =>
-    syncAppAccounts(server, { dryRun, quiet: true });
+    syncAppAccounts(server, {
+      dryRun,
+      print: line => {
+        printed.push(line);
+      },
+    });
 
   /** The DNs below a branch, itself left out, deepest first */
   const below = async (base: string): Promise<string[]> =>
@@ -98,6 +104,10 @@ describe('sync-app-accounts', function () {
     await server.ldap.add(users, branch('users'));
     await server.ldap.add(apps, branch('applicative'));
     await server.ldap.add(trash, branch('trash'));
+  });
+
+  beforeEach(() => {
+    printed = [];
   });
 
   afterEach(async () => {
@@ -205,6 +215,61 @@ describe('sync-app-accounts', function () {
       principalsDeleted: 1,
       appAccountsDeleted: 1,
     });
+    expect(printed.filter(line => line.startsWith('  '))).to.deep.equal([
+      `  Would create: uid=new@example.com,${apps}`,
+      `  Would delete: uid=gone@example.com,${apps}`,
+      `  Would delete: uid=gone_example_com_c12345678,${apps}`,
+    ]);
+  });
+
+  it('prints nothing with quiet', async () => {
+    await bystander();
+    await person(users, 'new', 'new@example.com');
+    await person(apps, 'nomail', undefined);
+
+    const result = await syncAppAccounts(server, {
+      quiet: true,
+      print: line => {
+        printed.push(line);
+      },
+    });
+
+    expect(result).to.include({ principalsCreated: 1, kept: 1 });
+    expect(printed).to.deep.equal([]);
+  });
+
+  it('takes a change another process made meanwhile for done', async () => {
+    await person(users, 'new', 'new@example.com');
+    await person(apps, 'gone@example.com', 'gone@example.com');
+    await person(apps, 'gone_example_com_c12345678', 'gone@example.com');
+    const { add, delete: del } = server.ldap;
+    // Each write finds itself already made
+    server.ldap.add = async (...args: Parameters<typeof add>) => {
+      await add.apply(server.ldap, structuredClone(args));
+      return add.apply(server.ldap, args);
+    };
+    server.ldap.delete = async (...args: Parameters<typeof del>) => {
+      await del.apply(server.ldap, args);
+      return del.apply(server.ldap, args);
+    };
+    let result: AppAccountsSyncResult;
+    try {
+      result = await sync();
+    } finally {
+      server.ldap.add = add;
+      server.ldap.delete = del;
+    }
+
+    expect(await appUids()).to.deep.equal(['new@example.com']);
+    expect(result).to.deep.equal({
+      principalsCreated: 0,
+      appAccountsDeleted: 0,
+      principalsDeleted: 0,
+      kept: 0,
+      errors: 0,
+    });
+    expect(printed.join('\n')).to.match(/Already created/);
+    expect(printed.join('\n')).to.match(/Already deleted/);
   });
 
   it('deletes nothing when no user is found', async () => {
@@ -337,7 +402,11 @@ describe('sync-app-accounts', function () {
       'old@example.com',
       'old_example_com_c12345678',
     ]);
-    expect(result).to.include({ kept: 1, principalsCreated: 1 });
+    expect(result).to.include({ kept: 2, principalsCreated: 1 });
+    const kept = printed.filter(line => line.startsWith('Kept: '));
+    expect(kept).to.have.length(2);
+    expect(kept[0]).to.match(/uid=old@example\.com,.*none holds old@/);
+    expect(kept[1]).to.contain('with old@example.com as the user');
   });
 
   it('keeps an app account when its principal cannot be deleted', async () => {
@@ -363,28 +432,72 @@ describe('sync-app-accounts', function () {
     expect((await sync()).principalsCreated).to.equal(0);
   });
 
+  /** Call a handler of the API, and what it answers */
+  const call = async (
+    handler: 'createAccount' | 'deleteAccount',
+    params: Record<string, string>
+  ): Promise<{ status: number; body: { uid?: string } }> => {
+    const api = new AppAccountsApi(server) as unknown as Record<
+      typeof handler,
+      (req: unknown, res: unknown, revoke: boolean) => Promise<void>
+    >;
+    const answer = { status: 200, body: {} };
+    const res = {
+      status: (status: number) => Object.assign(answer, { status }) && res,
+      json: (body: object) => Object.assign(answer, { body }),
+    };
+    await api[handler]({ params, body: {} }, res, false);
+    return answer;
+  };
+
   it('keeps the accounts the API creates', async () => {
     await person(users, 'jdoe', 'john.doe@example.com');
     await sync();
-    const api = new AppAccountsApi(server);
-    const answer: { uid?: string } = {};
-    const res = {
-      status: () => res,
-      json: (body: object) => Object.assign(answer, body),
-    };
-    await (
-      api as unknown as {
-        createAccount(req: unknown, res: unknown): Promise<void>;
-      }
-    ).createAccount(
-      { params: { user: 'john.doe@example.com' }, body: {} },
-      res
-    );
-    expect(answer.uid).to.match(/^john_doe_example_com_c\d{8}$/);
+    const { uid } = (
+      await call('createAccount', { user: 'john.doe@example.com' })
+    ).body;
+    expect(uid).to.match(/^john_doe_example_com_c\d{8}$/);
 
     const result = await sync();
 
-    expect(await appUids()).to.include(answer.uid);
+    expect(await appUids()).to.include(uid);
     expect(result).to.include({ appAccountsDeleted: 0, kept: 0 });
+  });
+
+  it('says how to revoke an app account it keeps', async () => {
+    await person(users, 'jdoe', 'old@example.com');
+    await sync();
+    const uid = (await call('createAccount', { user: 'old@example.com' })).body
+      .uid as string;
+    await server.ldap.modify(`uid=jdoe,${users}`, {
+      replace: { mail: 'new@example.com' },
+    });
+    await server.ldap.modify(`uid=old@example.com,${apps}`, {
+      add: { mail: 'new@example.com' },
+    });
+
+    expect((await sync()).kept).to.equal(2);
+    expect(printed.join('\n')).to.contain('with old@example.com as the user');
+    server.config.app_accounts_user_attribute = 'uid';
+    try {
+      await sync(true);
+      expect(printed.pop()).to.match(/then this entry, by hand$/);
+      expect(
+        (await call('deleteAccount', { user: 'jdoe', uid })).status
+      ).to.equal(403);
+    } finally {
+      delete server.config.app_accounts_user_attribute;
+    }
+    expect(
+      (await call('deleteAccount', { user: 'old@example.com', uid })).status
+    ).to.equal(200);
+    expect(await appUids()).not.to.include(uid);
+    const [principal] = (
+      (await server.ldap.search(
+        { paged: false, scope: 'base', attributes: ['userPassword'] },
+        `uid=old@example.com,${apps}`
+      )) as SearchResult
+    ).searchEntries;
+    expect([principal.userPassword ?? []].flat()).to.have.length(0);
   });
 });
