@@ -192,3 +192,17 @@ export function requestClientIp(req: {
   if (!ip) return 'unknown';
   return canonicalIp(ip) ?? ip;
 }
+
+/**
+ * The key a client is rate limited under: the /64 of an IPv6 address, since
+ * one client holds at least that many and can change address at will. Any
+ * other text, IPv4 included, is returned as it is.
+ *
+ * @param address an address in canonical text, as {@link requestClientIp}
+ * gives it
+ */
+export function rateLimitKey(address: string): string {
+  if (isIP(address) !== 6) return address;
+  const { ip } = parseIP(address);
+  return `${formatIPv6((ip >> 64n) << 64n)}/64`;
+}

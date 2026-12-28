@@ -6,6 +6,16 @@ decision or a configuration change appear here; see the
 
 ## From 2.15.4
 
+### IPv6 clients of one /64 share a rate limit counter
+
+**Who is affected:** a deployment loading `core/auth/rateLimit` with IPv6
+clients.
+
+Failed attempts and concurrent requests are now counted per /64 instead of per
+address. Clients of one network, such as the hosts of one subnet, reach
+`--rate-limit-max` together, are refused together, and share the requests in
+flight at once ([details](plugins/auth/rate-limit.md)).
+
 ### Wrong TOTP codes are limited per user
 
 **Who is affected:** a deployment loading `core/auth/totp` behind a reverse proxy

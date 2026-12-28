@@ -3,6 +3,7 @@ import { expect } from 'chai';
 import {
   bareAddress,
   canonicalIp,
+  rateLimitKey,
   requestClientIp,
 } from '../../src/lib/ipAddress';
 
@@ -154,5 +155,20 @@ describe('requestClientIp', () => {
   it('answers unknown without an address, and keeps a text it cannot read', () => {
     expect(requestClientIp(req(undefined))).to.equal('unknown');
     expect(requestClientIp(req('unknown'))).to.equal('unknown');
+  });
+});
+
+describe('rateLimitKey', () => {
+  it('gives the addresses of one IPv6 /64 one key', () => {
+    expect(rateLimitKey('2001:db8::1')).to.equal('2001:db8::/64');
+    expect(rateLimitKey('2001:db8::ffff:ffff:ffff:ffff')).to.equal(
+      '2001:db8::/64'
+    );
+    expect(rateLimitKey('2001:db8:0:1::1')).to.equal('2001:db8:0:1::/64');
+  });
+
+  it('keeps any other text as it is', () => {
+    expect(rateLimitKey('203.0.113.7')).to.equal('203.0.113.7');
+    expect(rateLimitKey('unknown')).to.equal('unknown');
   });
 });

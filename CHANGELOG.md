@@ -6,6 +6,8 @@
 
 - `core/auth/totp`: wrong codes are limited per user
   ([details](docs/usage/plugins/auth/totp.md#limit-on-wrong-codes)).
+- `core/auth/rateLimit`: IPv6 clients are counted per /64
+  ([details](docs/usage/plugins/auth/rate-limit.md)).
 
 ## v2.15.4 (2026-12-27)
 

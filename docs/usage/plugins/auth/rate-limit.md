@@ -1,6 +1,6 @@
 # Rate Limiting
 
-Prevent brute force attacks by limiting the number of requests per IP address.
+Prevent brute force attacks by limiting the number of failed authentications per client address (per /64 for IPv6).
 
 ## Configuration
 
@@ -19,7 +19,8 @@ DM_RATE_LIMIT_MAX=100            # Maximum failed attempts per window (default: 
 
 ## How It Works
 
-1. Tracks failed authentication attempts per client address
+1. Tracks failed authentication attempts per client address, or per /64
+   network for IPv6
 2. Reserves a slot when an attempt is admitted, so a parallel burst cannot
    exceed the limit before the first answer is counted
 3. Uses a fixed window: the counter resets after the configured window
@@ -70,6 +71,17 @@ addresses (`::ffff:203.0.113.7`) as dotted IPv4 (`203.0.113.7`), any other
 IPv6 address in [RFC 5952](https://www.rfc-editor.org/rfc/rfc5952) form (lower
 case, no leading zeros, longest run of zero groups compressed), without zone
 index, brackets or port.
+
+An IPv6 client usually holds a whole /64 and can change address within it, so
+all the addresses of one /64 share one counter, logged as `2001:db8::/64`.
+Everything said here per client address applies per /64 for IPv6. IPv4 clients,
+IPv4-mapped ones included, keep one counter per address. IPv4 clients arriving
+through an IPv6 translation prefix (NAT64) share a /64, so they share one
+counter.
+
+At most 10000 counters are kept. When they are full, a new one replaces the
+oldest counter that has not reached the limit; counters that have reached it are
+kept first, up to half of the total.
 
 Load `trustedProxy` when a reverse proxy sits in front. It is no longer
 necessary for the proxy to overwrite the header: appending
