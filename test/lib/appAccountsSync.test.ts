@@ -9,6 +9,7 @@ import { DM } from '../../src/bin';
 import { syncAppAccounts } from '../../src/lib/appAccountsSync';
 import type { AppAccountsSyncResult } from '../../src/lib/appAccountsSync';
 import type { AttributesList, SearchResult } from '../../src/lib/ldapActions';
+import { escapeDnValue } from '../../src/lib/utils';
 import AppAccountsApi from '../../src/plugins/twake/appAccountsApi';
 import { skipIfMissingEnvVars } from '../helpers/env';
 
@@ -63,7 +64,7 @@ describe('sync-app-accounts', function () {
     mail: string | string[] | undefined,
     more: AttributesList = {}
   ): Promise<void> => {
-    await server.ldap.add(`uid=${uid.replace(/\+/g, '\\+')},${branch}`, {
+    await server.ldap.add(`uid=${escapeDnValue(uid)},${branch}`, {
       objectClass: ['inetOrgPerson'],
       uid,
       cn: uid,
