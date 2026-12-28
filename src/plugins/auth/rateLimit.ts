@@ -233,7 +233,7 @@ export default class RateLimit extends DmPlugin {
     for (const map of [this.store, this.limited])
       for (const [key, entry] of map)
         if (now > entry.resetTime) map.delete(key);
-    while (this.size() >= RateLimit.MAX_CLIENTS) this.evictOldest(now);
+    while (this.size() > RateLimit.MAX_CLIENTS) this.evictOldest(now);
   }
 
   private size(): number {
@@ -241,11 +241,10 @@ export default class RateLimit extends DmPlugin {
   }
 
   /**
-   * Drop the oldest limited counter if it has expired, else the oldest one
-   * below the limit, so that new addresses do not erase a client already
-   * limited. Limited ones keep at most half of the
-   * room: with all of it, two addresses taking turns would evict each other
-   * and never be counted. `Map` keeps insertion order.
+   * Make room, preferring an expired limited counter, then one below the limit,
+   * so that a client already limited is kept longer. Limited ones keep about
+   * half of the room at most: with all of it, two addresses taking turns would
+   * evict each other and never be counted. `Map` keeps insertion order.
    */
   private evictOldest(now: number): void {
     const limited = this.limited.entries().next().value;

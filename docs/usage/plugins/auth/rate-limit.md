@@ -75,9 +75,11 @@ index, brackets or port.
 An IPv6 client usually holds a whole /64 and can change address within it, so
 all the addresses of one /64 share one counter, logged as `2001:db8::/64`.
 Everything said here per client address applies per /64 for IPv6. IPv4 clients,
-IPv4-mapped ones included, keep one counter per address. IPv4 clients arriving
-through an IPv6 translation prefix (NAT64) share a /64, so they share one
-counter.
+IPv4-mapped ones included, keep one counter per address.
+
+So do IPv4 clients translated under the NAT64 well-known prefix `64:ff9b::/96`,
+counted apart from the same IPv4 address arriving directly. Under another,
+network-specific, translation prefix, the clients of one /64 share a counter.
 
 At most 10000 counters are kept. When they are full, a new one replaces the
 oldest counter that has not reached the limit; counters that have reached it are

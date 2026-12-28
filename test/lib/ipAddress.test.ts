@@ -167,8 +167,22 @@ describe('rateLimitKey', () => {
     expect(rateLimitKey('2001:db8:0:1::1')).to.equal('2001:db8:0:1::/64');
   });
 
-  it('keeps any other text as it is', () => {
+  it('gives an IPv4 address its own key, however it is written', () => {
     expect(rateLimitKey('203.0.113.7')).to.equal('203.0.113.7');
+    expect(rateLimitKey('::ffff:203.0.113.7')).to.equal('203.0.113.7');
+    expect(rateLimitKey('0:0:0:0:0:FFFF:CB00:7107')).to.equal('203.0.113.7');
+  });
+
+  it('keys a NAT64 well-known prefix on the IPv4 address it carries', () => {
+    const key = rateLimitKey('64:ff9b::203.0.113.7');
+    expect(key).to.equal('64:ff9b::cb00:7107');
+    expect(rateLimitKey('64:FF9B::CB00:7107')).to.equal(key);
+    expect(rateLimitKey('64:ff9b::203.0.113.8')).to.not.equal(key);
+    // Any other translation prefix is an IPv6 network like another
+    expect(rateLimitKey('64:ff9b:1::203.0.113.7')).to.equal('64:ff9b:1::/64');
+  });
+
+  it('keeps a text that is not an address as it is', () => {
     expect(rateLimitKey('unknown')).to.equal('unknown');
   });
 });

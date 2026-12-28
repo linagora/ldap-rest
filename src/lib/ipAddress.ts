@@ -16,6 +16,9 @@ export interface ParsedIP {
   isIPv6: boolean;
 }
 
+/** The high 96 bits of the NAT64 well-known prefix `64:ff9b::/96` (RFC 6052). */
+const NAT64_PREFIX = 0x0064ff9bn << 64n;
+
 /** Parse an IPv4 address into a bigint. */
 function parseIPv4(ip: string): bigint {
   if (isIP(ip) !== 4) {
@@ -194,15 +197,17 @@ export function requestClientIp(req: {
 }
 
 /**
- * The key a client is rate limited under: the /64 of an IPv6 address, since
- * one client holds at least that many and can change address at will. Any
- * other text, IPv4 included, is returned as it is.
- *
- * @param address an address in canonical text, as {@link requestClientIp}
- * gives it
+ * The key a client's attempts are counted under: the /64 of an IPv6 address,
+ * since one client holds at least that many and can change address at will. An
+ * address under the NAT64 well-known prefix `64:ff9b::/96` carries an IPv4
+ * client in its last bits, so it is its own key, apart from the direct IPv4
+ * one. An IPv4 address, mapped or not, is its dotted text, and a text that is
+ * not an address is returned as it is.
  */
 export function rateLimitKey(address: string): string {
-  if (isIP(address) !== 6) return address;
-  const { ip } = parseIP(address);
+  const canonical = canonicalIp(address) ?? address;
+  if (isIP(canonical) !== 6) return canonical;
+  const { ip } = parseIP(canonical);
+  if (ip >> 32n === NAT64_PREFIX) return canonical;
   return `${formatIPv6((ip >> 64n) << 64n)}/64`;
 }
