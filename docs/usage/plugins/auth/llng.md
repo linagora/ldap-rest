@@ -65,10 +65,23 @@ encoded), which would never match: it stops the server at startup, and a
 configuration reloaded with one makes the plugin answer 503 until it is
 corrected.
 
-A request whose path holds a `.` or `..` segment, in any percent-encoded
-spelling (`%2e`, `%2E`), is refused with `400`: the handler resolves such a
-segment away before matching the rules, while the router keeps it as a route
-parameter, so the two would otherwise disagree on which rule applies.
+The handler and the router must read the same path. A request they could read
+differently is refused with `400`:
+
+- a path holding a `.` or `..` segment, in any percent-encoded spelling
+  (`%2e`, `%2E`);
+- a path holding a literal backslash: send it as `%5C`;
+- a request holding a literal `#`: send it as `%23`;
+- an absolute request target (`http://host/path`) whose host is malformed.
+
+A backslash in the query string is accepted.
+
+Two points are left to the keys themselves:
+
+- The router ignores a trailing slash, the handler does not. End an anchored
+  key with `/?$`, not `$`: `^/api/v1/ldap/titles/?$`.
+- Do not rely on a key to refuse a query parameter: the handler matches the
+  query as text, while the route reads it parsed. Refuse the path instead.
 
 Write the location keys in lower case, `^/scim/v2/users` rather than
 `^/scim/v2/Users`, or start them with `(?i)`. The plugin refuses a key that
