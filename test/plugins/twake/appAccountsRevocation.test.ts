@@ -247,7 +247,9 @@ describe('App accounts revocation on a salting directory', function () {
     await config([
       `dn: ${PPOLICY}`,
       'changetype: modify',
-      'delete: olcPPolicyHashCleartext',
+      // Deleting the attribute would leave the running overlay hashing
+      'replace: olcPPolicyHashCleartext',
+      'olcPPolicyHashCleartext: FALSE',
     ]);
   });
 
