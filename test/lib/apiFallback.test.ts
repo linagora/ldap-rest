@@ -1,6 +1,7 @@
 import { connect, type AddressInfo, type Socket } from 'net';
 
 import { expect } from 'chai';
+import nock from 'nock';
 import supertest from 'supertest';
 import express from 'express';
 import type { Response } from 'express';
@@ -360,6 +361,56 @@ describe('API fallback', () => {
     const res = await supertest(app).put('/api/mounted');
     expect(res.status).to.equal(404);
     expect(res.type).to.equal('application/json');
+  });
+
+  describe('a request target no path can be read from', function () {
+    let server: DM;
+
+    before(async function () {
+      skipIfMissingEnvVars(this, [...LDAP_ENV_VARS]);
+      server = new DM();
+      await server.ready;
+      server.config.port = 0;
+      await server.run();
+    });
+
+    // nock parses what any socket of the process sends, and throws on these
+    before(() => {
+      nock.restore();
+    });
+
+    after(() => {
+      if (!nock.isActive()) nock.activate();
+      server?.stop();
+    });
+
+    // Not a URL, then an escape that is not UTF-8; OPTIONS, which Express
+    // answers itself
+    for (const line of [
+      'GET http://[::1/x',
+      'GET //%FF@h/x#',
+      'POST //%FF@h/x#',
+      'OPTIONS http://[::1/x',
+    ])
+      it(`answers 400 to ${line}, and serves the next request`, async () => {
+        const socket = await open(server.server!);
+        try {
+          const refused = await exchange(
+            socket,
+            `${line} HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n`
+          );
+          expect(refused).to.match(/^HTTP\/1\.1 400 Bad Request\r\n/);
+          expect(refused).to.match(/content-type: application\/json/i);
+          expect(refused).to.match(/\{"error":"Invalid request target"\}$/);
+          const next = await exchange(
+            socket,
+            'GET /healthz HTTP/1.1\r\nHost: localhost\r\n\r\n'
+          );
+          expect(next).to.match(/^HTTP\/1\.1 200 /);
+        } finally {
+          socket.destroy();
+        }
+      });
   });
 
   describe('on the server', function () {
