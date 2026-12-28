@@ -11,6 +11,11 @@ import type { Express, Request, Response } from 'express';
 
 import DmPlugin, { defineRoute, type Role } from '../../abstract/plugin.js';
 import type { DM } from '../../bin/index.js';
+import {
+  heldByUser,
+  valuesOf,
+  type SearchEntry,
+} from '../../lib/appAccounts.js';
 import type { SearchResult } from '../../lib/ldapActions.js';
 import {
   AUTHZ_REFUSED,
@@ -154,8 +159,6 @@ const answeredRefusal = (error: unknown, res: Response): boolean => {
   return false;
 };
 
-type SearchEntry = SearchResult['searchEntries'][number];
-
 /** An app account, with what tells its password among the principal's */
 interface AppAccount {
   dn: string;
@@ -187,13 +190,6 @@ const UNSALTED = /^(?!\{)|^\{(SHA(256|384|512)?|MD5|CLEARTEXT|PLAIN)\}/i;
 
 const isFingerprint = (value: string): boolean =>
   value.toLowerCase().startsWith(FINGERPRINT_PREFIX);
-
-/** An attribute's values as strings, none when it is absent */
-const valuesOf = (entry: SearchEntry | undefined, name: string): string[] =>
-  [entry?.[name] ?? []]
-    .flat()
-    .map(String)
-    .filter(value => value !== '');
 
 /** Whether a password of the principal account is this app account's */
 const claims = (account: AppAccount, stored: string): boolean =>
@@ -931,18 +927,11 @@ export default class AppAccountsApi extends DmPlugin {
 
   /** Whether an entry outside the applicative branch holds a mail. */
   private async heldByUser(mail: string): Promise<boolean> {
-    // As the server: across branches, and nothing found is answered
-    const result = (await this.server.ldap.system.search(
-      {
-        scope: 'sub',
-        filter: `(${this.mailAttr}=${escapeLdapFilter(mail)})`,
-        paged: false,
-        attributes: [this.mailAttr],
-      },
-      this.config.ldap_base || ''
-    )) as SearchResult;
-    return (result.searchEntries || []).some(
-      entry => !isDnInBranch(entry.dn, this.applicativeAccountBase)
+    return heldByUser(
+      this.server,
+      mail,
+      this.mailAttr,
+      this.applicativeAccountBase
     );
   }
 

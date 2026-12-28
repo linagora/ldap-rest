@@ -334,10 +334,29 @@ sync-app-accounts --help
 **Operations performed:**
 
 1. **Create missing principal accounts** - For users with mail but no `uid=mail` in applicative base
-2. **Delete orphaned applicative accounts** - `username_cXXXXXXXX` entries where username no longer exists
-3. **Delete orphaned principal accounts** - `uid=mail` entries where no user has that mail
+2. **Delete orphaned principal accounts** - `uid=mail` entries where no user has that mail
+3. **Delete orphaned applicative accounts** - `*_cXXXXXXXX` entries where no user has their mail
+
+As for the API, the owner of an entry is told by its mail, compared without
+case with every mail of the users. The users are the entries with a mail under
+`--ldap-base`, except those of the applicative branch and of the trash. Give the
+command the configuration of the server, `DM_TRASH_BASE` included, and a bind DN
+that reads the mail of every user: one it cannot see is taken for deleted.
+
+**What is kept:** in doubt, an entry stays and is reported in a `Kept:` line:
+
+- it has no mail;
+- it is neither a principal account nor an app account;
+- it is an app account whose principal account stays, and may hold its password:
+  [revoke it](#delete-applicative-account) with the API.
+
+Nothing is deleted, and the command exits with an error, when no user with a
+mail is found, when the search of the users fails, or when the directory refers
+to another server for a part of them.
 
 **Recommended usage:**
+
+Check the output of `--dry-run` before the first run.
 
 ```bash
 # Add to cron (run nightly)
