@@ -6,6 +6,7 @@ import { expect } from 'chai';
 
 import { DM } from '../../../src/bin';
 import AuthTotp from '../../../src/plugins/auth/totp';
+import TrustedProxy from '../../../src/plugins/auth/trustedProxy';
 import HelloWorld from '../../../src/plugins/demo/helloworld';
 
 /**
@@ -139,6 +140,209 @@ describe('AuthTotp', () => {
         .get('/api/hello')
         .set('Authorization', `Bearer replay:${code}`);
       expect(second.status).to.equal(401);
+    });
+  });
+
+  describe('Wrong codes', () => {
+    let app: Express;
+    const secret = 'JBSWY3DPEHPK3PXP';
+    const otherSecret = 'HXDMVJECJJWSRB3H';
+    const home = '192.0.2.1';
+    const dateNow = Date.now;
+    let now: number;
+    const variables = [
+      'DM_AUTH_TOTP',
+      'DM_AUTH_TOTP_STEP',
+      'DM_AUTH_TOTP_WINDOW',
+      'DM_TRUSTED_PROXIES',
+    ];
+    let saved: (string | undefined)[];
+
+    const send = (
+      address: string,
+      code: string,
+      name = 'service'
+    ): request.Test =>
+      request(app)
+        .get('/api/hello')
+        .set('Authorization', `Bearer ${name}:${code}`)
+        .set('X-Forwarded-For', address);
+
+    const right = (key = secret): string => generateTestTotp(key, 6, 30);
+
+    // None of the codes accepted around the current time
+    const wrong = (): string => {
+      const codes: string[] = [];
+      const time = now;
+      for (const offset of [-30000, 0, 30000]) {
+        now = time + offset;
+        codes.push(right());
+      }
+      now = time;
+      return ['000000', '111111', '222222', '333333'].find(
+        code => !codes.includes(code)
+      )!;
+    };
+
+    /** Past the current step, so that the next code is a new one. */
+    const nextStep = (): void => {
+      now += 30000;
+    };
+
+    const guess = async (times: number, prefix: string): Promise<void> => {
+      for (let i = 1; i <= times; i++)
+        expect((await send(`${prefix}.${i}`, wrong())).status).to.equal(401);
+    };
+
+    beforeEach(async () => {
+      now = dateNow();
+      Date.now = () => now;
+      saved = variables.map(variable => process.env[variable]);
+      process.env.DM_AUTH_TOTP = `${secret}:service,${otherSecret}:other`;
+      process.env.DM_AUTH_TOTP_STEP = '30';
+      process.env.DM_AUTH_TOTP_WINDOW = '1';
+      process.env.DM_TRUSTED_PROXIES = '127.0.0.1';
+      const dm = new DM();
+      await dm.ready;
+      await dm.registerPlugin('trustedProxy', new TrustedProxy(dm));
+      await dm.registerPlugin('authTotp', new AuthTotp(dm));
+      await dm.registerPlugin('helloWorld', new HelloWorld(dm));
+      app = dm.app;
+    });
+
+    afterEach(() => {
+      Date.now = dateNow;
+      variables.forEach((variable, i) => {
+        if (saved[i] === undefined) delete process.env[variable];
+        else process.env[variable] = saved[i];
+      });
+    });
+
+    it('locks the user after 10, whatever address they come from', async () => {
+      await guess(10, '198.51.100');
+      expect((await send('203.0.113.5', right())).status).to.equal(401);
+      expect((await send(home, right(otherSecret), 'other')).status).to.equal(
+        200
+      );
+    });
+
+    it('does not lock before the 10th', async () => {
+      await guess(9, '198.51.100');
+      expect((await send('203.0.113.5', right())).status).to.equal(200);
+    });
+
+    /** Succeed once from each address, each in its own step. */
+    const succeedFrom = async (...addresses: string[]): Promise<void> => {
+      for (const address of addresses) {
+        nextStep();
+        expect((await send(address, right())).status, address).to.equal(200);
+      }
+    };
+
+    const fail = async (address: string, times: number): Promise<void> => {
+      for (let i = 0; i < times; i++)
+        expect((await send(address, wrong())).status).to.equal(401);
+    };
+
+    it('keeps every address that succeeded working', async () => {
+      await succeedFrom(home, '192.0.2.2');
+      await guess(10, '198.51.100');
+      await succeedFrom(home, '192.0.2.2');
+    });
+
+    it('counts the addresses of one /64 as one network', async () => {
+      await succeedFrom('2001:db8:1:2::1');
+      await guess(10, '198.51.100');
+      await succeedFrom('2001:db8:1:2:aaaa::2');
+      await fail('2001:db8:1:2::3', 5);
+      await fail('2001:db8:1:2::4', 5);
+      nextStep();
+      expect((await send('2001:db8:1:2::1', right())).status).to.equal(401);
+    });
+
+    it('keeps the count of an address across other successes', async () => {
+      await succeedFrom(home, '192.0.2.2');
+      await fail(home, 9);
+      await succeedFrom('192.0.2.2', home);
+      await fail(home, 1);
+      nextStep();
+      expect((await send(home, right())).status).to.equal(401);
+      await succeedFrom('192.0.2.2');
+    });
+
+    it('forgets the oldest address for a sixth one', async () => {
+      const five = [1, 2, 3, 4, 5].map(i => `192.0.2.${i}`);
+      await succeedFrom(...five, five[0], '192.0.2.6');
+      await guess(10, '198.51.100');
+      await succeedFrom(five[0], '192.0.2.6');
+      nextStep();
+      expect((await send(five[1], right())).status).to.equal(401);
+    });
+
+    it('forgets no address whose window is running', async () => {
+      const five = [1, 2, 3, 4, 5].map(i => `192.0.2.${i}`);
+      await succeedFrom(...five);
+      for (const address of five) await fail(address, 1);
+      await succeedFrom('192.0.2.6');
+      await guess(10, '198.51.100');
+      nextStep();
+      expect((await send('192.0.2.6', right())).status).to.equal(401);
+      await succeedFrom(...five);
+    });
+
+    it('runs the window from the first wrong code', async () => {
+      await guess(1, '198.51.100');
+      now += 10 * 60 * 1000;
+      await guess(9, '203.0.113');
+      expect((await send(home, right())).status).to.equal(401);
+      now += 5 * 60 * 1000 + 1;
+      expect((await send(home, right())).status).to.equal(200);
+    });
+
+    it('keeps the address of the last success working', async () => {
+      expect((await send(home, right())).status).to.equal(200);
+      await guess(10, '198.51.100');
+      nextStep();
+      expect((await send(home, right())).status).to.equal(200);
+      nextStep();
+      expect((await send('203.0.113.5', right())).status).to.equal(401);
+    });
+
+    it('limits the address of the last success too', async () => {
+      expect((await send(home, right())).status).to.equal(200);
+      for (let i = 0; i < 10; i++) await send(home, wrong());
+      nextStep();
+      expect((await send(home, right())).status).to.equal(401);
+      expect((await send('203.0.113.5', right())).status).to.equal(200);
+    });
+
+    it('does not reset the shared count on a success', async () => {
+      await guess(9, '198.51.100');
+      expect((await send(home, right())).status).to.equal(200);
+      await guess(1, '203.0.113');
+      nextStep();
+      expect((await send('203.0.113.99', right())).status).to.equal(401);
+    });
+
+    it('lifts the lock when the window ends', async () => {
+      await guess(10, '198.51.100');
+      now += 15 * 60 * 1000;
+      expect((await send('203.0.113.5', right())).status).to.equal(401);
+      now += 1;
+      expect((await send('203.0.113.5', right())).status).to.equal(200);
+    });
+
+    it('does not count a replayed code', async () => {
+      const code = right();
+      expect((await send(home, code)).status).to.equal(200);
+      for (let i = 1; i <= 10; i++) {
+        expect((await send(home, code)).status).to.equal(401);
+        expect((await send(`198.51.100.${i}`, code)).status).to.equal(401);
+      }
+      nextStep();
+      expect((await send(home, right())).status).to.equal(200);
+      nextStep();
+      expect((await send('203.0.113.5', right())).status).to.equal(200);
     });
   });
 

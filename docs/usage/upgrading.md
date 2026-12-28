@@ -6,6 +6,26 @@ decision or a configuration change appear here; see the
 
 ## From 2.15.4
 
+### IPv6 clients of one /64 share a rate limit counter
+
+**Who is affected:** a deployment loading `core/auth/rateLimit` with IPv6
+clients.
+
+Failed attempts and concurrent requests are now counted per /64 instead of per
+address. Clients of one network, such as the hosts of one subnet, reach
+`--rate-limit-max` together, are refused together, and share the requests in
+flight at once ([details](plugins/auth/rate-limit.md)).
+
+### Wrong TOTP codes are limited per user
+
+**Who is affected:** a deployment loading `core/auth/totp`.
+
+Wrong codes sent from anywhere can now have a client refused for up to 15
+minutes, when its address is not among the last five the user authenticated
+from, as after a restart. The worst case is a reverse proxy without
+`core/auth/trustedProxy`: all clients share its address, so anybody can lock a
+user out. Load it
+([details](plugins/auth/totp.md#limit-on-wrong-codes)).
 ### The `trusted-proxy` bypass and other sites
 
 **Who is affected:** a deployment with
