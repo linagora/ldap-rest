@@ -1,26 +1,26 @@
 # Changelog
 
-## Unreleased
+## v2.15.5 (2026-12-28)
 
 ### Security
 
-- A request whose target is not a valid URL is answered 400, and no longer stops
-  the server.
-- `twake/appAccountsApi`: revoking an app account also removes its password from
-  the principal account when the directory salts passwords
-  ([upgrade note](docs/usage/upgrading.md#app-accounts-revoked-on-a-directory-that-salts-passwords)).
-- `sync-app-accounts`: no longer deletes the app accounts of existing users
-  ([upgrade note](docs/usage/upgrading.md#app-accounts-deleted-by-sync-app-accounts)).
+- A request whose target is not a valid URL no longer stops the server: it is
+  answered 400.
+- `core/auth/llng`: a request the handler and the router could read differently
+  is refused
+  ([upgrade note](docs/usage/upgrading.md#coreauthllng-refuses-ambiguous-urls)).
 - `core/auth/totp`: wrong codes are limited per user
-  ([details](docs/usage/plugins/auth/totp.md#limit-on-wrong-codes)).
+  ([upgrade note](docs/usage/upgrading.md#wrong-totp-codes-are-limited-per-user)).
 - `core/auth/rateLimit`: IPv6 clients are counted per /64
   ([details](docs/usage/plugins/auth/rate-limit.md)).
 - `core/auth/authzDynamic`: the `trusted-proxy` bypass no longer covers a
   change a browser sends from another site
   ([details](docs/usage/plugins/auth/authz-dynamic.md#trusted-proxy-and-other-sites)).
-- `core/auth/llng`: a request holding a literal `#`, or a backslash in its
-  path, is refused: the handler and the router could read it differently
-  ([upgrade note](docs/usage/upgrading.md#coreauthllng-refuses-ambiguous-urls)).
+- `twake/appAccountsApi`: revoking an app account also removes its password from
+  the principal account when the directory salts passwords
+  ([upgrade note](docs/usage/upgrading.md#app-accounts-revoked-on-a-directory-that-salts-passwords)).
+- `sync-app-accounts`: no longer deletes the app accounts of existing users
+  ([upgrade note](docs/usage/upgrading.md#app-accounts-deleted-by-sync-app-accounts)).
 
 ## v2.15.4 (2026-12-27)
 
