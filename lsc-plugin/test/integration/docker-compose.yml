@@ -96,8 +96,7 @@ services:
     ports:
       - '18081:8081'
     healthcheck:
-      test:
-        ['CMD', 'wget', '-q', '--spider', 'http://localhost:8081/api/health']
+      test: ['CMD', 'node', '/app/node_modules/ldap-rest/bin/healthcheck.mjs']
       interval: 5s
       timeout: 3s
       retries: 30

@@ -4,6 +4,9 @@
 
 ### Changed
 
+- Docker image: based on Debian trixie instead of Alpine, without `npm` nor
+  `npx`, and with the Lasso library
+  ([upgrade note](docs/usage/upgrading.md#the-docker-image-is-based-on-debian-without-npm)).
 - `core/metrics`: `prom-client`, deprecated, is replaced by
   `@prometheus-io/client`. The metrics keep their names and labels;
   `nodejs_eventloop_utilization_summary` and
