@@ -251,6 +251,66 @@ describe('AuthzLinid1 group delegation', function () {
     restore('DM_GROUP_SCHEMA', previousGroupSchema);
   });
 
+  // First, while no search has made the plugin read the schema yet
+  describe('filters on the members of the delegated group', () => {
+    /** Whether a raw search by Sophie returns the group. */
+    const found = async (filter: string): Promise<boolean> => {
+      const res = await request
+        .get('/api/v1/ldap/raw/search')
+        .query({ base: groupBranch, scope: 'sub', filter })
+        .set(as(SOPHIE));
+      expect(res.status, JSON.stringify(res.body)).to.equal(200);
+      return res.body.entries.some((entry: { dn: string }) =>
+        entry.dn.startsWith(`cn=${GROUP},`)
+      );
+    };
+    const withTypes = async (
+      attributeTypes: string[],
+      test: () => Promise<void>
+    ): Promise<void> => {
+      const ldap = server.ldap as unknown as {
+        schemaIndex?: unknown;
+        lastSchemaIndex?: unknown;
+      };
+      const index = new SchemaIndex(parseSchema({ attributeTypes }));
+      ldap.schemaIndex = async () => index;
+      ldap.lastSchemaIndex = () => undefined;
+      try {
+        await test();
+      } finally {
+        delete ldap.schemaIndex;
+        delete ldap.lastSchemaIndex;
+      }
+    };
+    const member = (): string => `(2.5.4.31=${dnOf(CAROL)})`;
+
+    it('judges them without a schema, and once it is back', async () => {
+      await withTypes([], async () => {
+        expect(await found(member())).to.equal(false);
+        expect(await found(`(cn=${GROUP})`)).to.equal(true);
+      });
+      expect(await found(member())).to.equal(false);
+      expect(await found('(twakeDepartmentPath=L1DelegTop)')).to.equal(true);
+    });
+
+    it('judges them when a supertype is not published', () =>
+      withTypes(
+        [
+          "( 2.5.4.31 NAME 'member' SUP distinguishedName )",
+          "( 2.5.4.32 NAME 'owner' SUP distinguishedName )",
+          "( 1.1.2.3 NAME 'description' )",
+        ],
+        async () => {
+          expect(await found(member())).to.equal(false);
+          expect(
+            await found(`(2.5.4.49=${dnOf(CAROL)})`),
+            'supertype'
+          ).to.equal(false);
+          expect(await found('(description=Everyone)')).to.equal(false);
+        }
+      ));
+  });
+
   describe('reading the delegated group', () => {
     it('lists it to each delegated administrator, with their own members', async () => {
       const salesList = await request

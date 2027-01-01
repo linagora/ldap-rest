@@ -50,8 +50,8 @@ interface CachedPermissions {
   timestamp: number;
 }
 
-/** The filter names that test a group's member or owner values. */
-type ReducedFilterNames = Set<string>;
+/** Whether a filter on an attribute may test a group's member or owner values. */
+type TestsReduced = (attribute: string) => boolean;
 
 /**
  * Whether one of a caller's written branches lies in a delegated
@@ -87,32 +87,29 @@ interface FilterNode {
 }
 
 /** Whether a leaf tests a value the group's delegation would hide. */
-function testsReduced(node: FilterNode, names: ReducedFilterNames): boolean {
+function testsReduced(node: FilterNode, reduced: TestsReduced): boolean {
   if (typeof node.attribute === 'string' && node.attribute.length > 0)
-    return names.has(filterAttributeKey(node.attribute));
+    return reduced(node.attribute);
   // An extensible match keeps its attribute in `matchType`; an empty one
   // runs over every attribute and may test a hidden member whatever its
   // matching rule.
   if (typeof node.matchType === 'string' && node.matchType.length > 0)
-    return names.has(filterAttributeKey(node.matchType));
+    return reduced(node.matchType);
   if (node.type === SearchFilter.extensibleMatch) return true;
   return false;
 }
 
 /** Whether any test of a parsed filter names a reduced value. */
-function filterTouchesReduced(
-  filter: unknown,
-  names: ReducedFilterNames
-): boolean {
+function filterTouchesReduced(filter: unknown, reduced: TestsReduced): boolean {
   const node = filter as FilterNode | undefined;
   if (!node) return false;
   if (node.type === SearchFilter.and || node.type === SearchFilter.or)
     return (node.filters ?? []).some(child =>
-      filterTouchesReduced(child, names)
+      filterTouchesReduced(child, reduced)
     );
   if (node.type === SearchFilter.not)
-    return filterTouchesReduced(node.filter, names);
-  return testsReduced(node, names);
+    return filterTouchesReduced(node.filter, reduced);
+  return testsReduced(node, reduced);
 }
 
 import { linid1Options } from './auth.options.js';
@@ -135,7 +132,6 @@ export default class AuthzLinid1 extends AuthzBase {
   /** The per-organization helpdesk and reader attributes, empty when off. */
   private readonly helpdeskAttr: string;
   private readonly readerAttr: string;
-  private reducedFilterNames?: Promise<ReducedFilterNames>;
 
   /**
    * Marks a search whose projection we widened for the delegation attribute.
@@ -359,13 +355,13 @@ export default class AuthzLinid1 extends AuthzBase {
       const keptDns = new Set(
         entries.map(entry => this.dnKey(String(entry.dn)))
       );
-      const reducedNames = await this.memberFilterNames();
+      const index = await this.memberTypesIndex();
       let touchesReduced = false;
       if (opts?.filter) {
         try {
           touchesReduced = filterTouchesReduced(
             FilterParser.parseString(String(opts.filter)),
-            reducedNames
+            this.memberFilterTest(index)
           );
         } catch {
           // A filter this cannot read is not judged against the trimmed
@@ -403,7 +399,6 @@ export default class AuthzLinid1 extends AuthzBase {
         );
       };
 
-      const index = await this.memberTypesIndex();
       for (const [key, entry] of delegated) {
         if (keptDns.has(key) || touchesReduced) continue;
         const delegations = this.delegationsOf(entry, attr);
@@ -520,51 +515,36 @@ export default class AuthzLinid1 extends AuthzBase {
   }
 
   /**
-   * The filter names that test the member and owner values we reduce: their
-   * own names and OIDs, and every supertype they answer under. A filter on
-   * `distinguishedName`, which both inherit, tests both.
+   * Tells whether a filter on an attribute may test the member and owner
+   * values we reduce: under any name of their types, of a subtype, or of a
+   * supertype they answer under (a filter on `distinguishedName`, which both
+   * inherit, tests both). One that cannot be told is taken as testing them.
+   *
+   * @param index the directory schema, when one was read
    */
-  private memberFilterNames(): Promise<ReducedFilterNames> {
-    this.reducedFilterNames ??= this.resolveMemberFilterNames();
-    return this.reducedFilterNames;
-  }
-
-  private async resolveMemberFilterNames(): Promise<ReducedFilterNames> {
+  private memberFilterTest(index?: SchemaIndex): TestsReduced {
     const { members, owners } = this.groupAttributes();
-    const names = new Set<string>();
-    const add = (name: string): void => {
-      const key = filterAttributeKey(name);
-      if (key) names.add(key);
-    };
-    for (const attribute of [members, owners]) add(attribute);
     // Both are distinguishedName subtypes; the common case needs no schema
-    add('distinguishedName');
-
-    try {
-      const index = await this.server.ldap.schemaIndex();
-      for (const attribute of [members, owners]) {
-        let current = index.getAttributeType(attribute);
-        const seen = new Set<string>();
-        while (current && !seen.has(current.oid)) {
-          seen.add(current.oid);
-          add(current.oid);
-          for (const name of current.names) add(name);
-          current = current.sup
-            ? index.getAttributeType(current.sup)
-            : undefined;
-        }
+    const supertypes = new Set(['distinguishedname']);
+    let complete = true;
+    for (const attribute of [members, owners]) {
+      const seen = new Set<string>();
+      let type = index?.getAttributeType(attribute);
+      let root = false;
+      while (type && !seen.has(type.oid)) {
+        seen.add(type.oid);
+        for (const name of [type.oid, ...type.names])
+          supertypes.add(name.toLowerCase());
+        root = !type.sup;
+        type = type.sup ? index?.getAttributeType(type.sup) : undefined;
       }
-    } catch (err) {
-      // Retry on the next request rather than keep a failure for the life of
-      // the process: the configured names still answer the common case.
-      this.reducedFilterNames = undefined;
-      this.logger.debug(
-        // eslint-disable-next-line @typescript-eslint/restrict-template-expressions
-        `AuthzLinid1: could not resolve member attribute types: ${err}`
-      );
+      if (!root) complete = false;
     }
-
-    return names;
+    // With a supertype missing, no type of the schema can be told from it
+    const known = complete ? index : undefined;
+    return attribute =>
+      supertypes.has(filterAttributeKey(attribute)) ||
+      this.holdsMembers(attribute, known) !== false;
   }
 
   /**

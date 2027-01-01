@@ -568,7 +568,8 @@ Removing the last real member keeps the group plugin's rule: the placeholder
 takes its place, or the request is refused with `409`.
 
 A search whose filter tests `member`, `owner`, or a supertype they inherit
-(`distinguishedName`) does not return a delegated group: the directory judged
+(`distinguishedName`), or an attribute the directory's schema does not tell
+apart from them, does not return a delegated group: the directory judged
 the full group, and answering from the filtered membership would tell the
 caller whether a user of another organization belongs to it. The group stays
 in the ordinary listing and can be read directly.
