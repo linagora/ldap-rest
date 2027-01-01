@@ -25,6 +25,7 @@
   part is in no domain; `core/twake/instances` and
   `core/twake/lifecycleEvents` read the domain after the last `@`.
 - `core/auth/authzScope`: the memory of size-limit warnings is bounded.
+- `--logger file`: control characters are written escaped.
 
 ## v2.15.6 (2027-01-01)
 
