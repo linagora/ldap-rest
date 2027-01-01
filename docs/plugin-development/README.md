@@ -69,6 +69,11 @@ export default class MyPlugin extends DmPlugin {
 - **computesReference(holder, attribute)** (optional): Whether the plugin
   computes this reference itself (the `member` of a rule group). A trash
   restore does not put such a reference back from its snapshot
+- **judgeReferences(dn, references, req)** (optional): Judges the references
+  an entry held before it was trashed, for an authorization plugin that reads
+  rights from them: it throws an `AuthzRefusedError` when the caller may not
+  write an account holding them. A plugin extending the authorization base
+  class overrides `referencedBranches` instead
 - **init()** (optional): Awaited before `api()` and the hooks are registered,
   for what the plugin needs before it serves and a constructor cannot wait
   for: a file to read, a connection to open. It is called once and not

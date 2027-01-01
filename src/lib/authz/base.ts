@@ -31,6 +31,7 @@ import {
 } from '../errors.js';
 import { filterAttributeKey } from '../ldapFilter.js';
 import type { SchemaIndex } from '../ldapSchema.js';
+import type { TrashReference } from '../trashSnapshot.js';
 import {
   escapeLdapFilter,
   getParentDn,
@@ -1132,6 +1133,57 @@ export default abstract class AuthzBase extends DmPlugin {
   }
 
   /**
+   * The branches `dn` would administer if the references recorded when it was
+   * trashed were put back: what {@link administeredBranches} would read from
+   * them in the directory. Empty for a model that reads none there.
+   *
+   * @param _dn the DN the entry had
+   * @param _references the references recorded
+   * @returns the branches they give it
+   */
+  protected referencedBranches(
+    _dn: string,
+    _references: TrashReference[]
+  ): Promise<string[]> {
+    return Promise.resolve([]);
+  }
+
+  /**
+   * The entries holding a reference in one of these attributes, under any
+   * name of its type.
+   */
+  protected async holdersIn(
+    references: TrashReference[],
+    attributes: string[]
+  ): Promise<string[]> {
+    const index = await this.attributeTypes();
+    return references
+      .filter(({ attribute }) =>
+        attributes.some(name => AuthzBase.sameAttribute(attribute, name, index))
+      )
+      .map(({ dn }) => dn);
+  }
+
+  /**
+   * See {@link DmPlugin.judgeReferences}: {@link guardAdministratorAccount},
+   * on the references recorded rather than those the directory holds.
+   */
+  async judgeReferences(
+    dn: string,
+    references: TrashReference[],
+    req?: DmRequest
+  ): Promise<void> {
+    if (references.length === 0 || this.shouldSkipAuthorization(req)) return;
+    const user = await this.resolveCaller(req!);
+    if (!user) return;
+    await this.guardBranchesOf(
+      user,
+      dn,
+      await this.referencedBranches(dn, references)
+    );
+  }
+
+  /**
    * Refuse a write on an account some organization names as one of its
    * administrators, unless the caller holds every such branch with write.
    *
@@ -1148,7 +1200,16 @@ export default abstract class AuthzBase extends DmPlugin {
     user: string,
     dn: string
   ): Promise<void> {
-    for (const branch of await this.administeredBranches(dn)) {
+    await this.guardBranchesOf(user, dn, await this.administeredBranches(dn));
+  }
+
+  /** Refuse a write on `dn` unless the caller writes every branch given. */
+  private async guardBranchesOf(
+    user: string,
+    dn: string,
+    branches: string[]
+  ): Promise<void> {
+    for (const branch of branches) {
       if (!(await this.getUserPermissions(user, branch)).write)
         throw new AuthzRefusedError(
           `User ${user} may not write administrator account ${dn}: no ` +

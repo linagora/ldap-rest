@@ -24,6 +24,7 @@ import { AuthzRefusedError } from '../../lib/errors.js';
 import { schemaForHiding } from '../../lib/hiddenAttributes.js';
 import { filterAttributeKey } from '../../lib/ldapFilter.js';
 import type { SchemaIndex } from '../../lib/ldapSchema.js';
+import type { TrashReference } from '../../lib/trashSnapshot.js';
 import {
   escapeLdapFilter,
   isDnInBranch,
@@ -883,8 +884,7 @@ export default class AuthzLinid1 extends AuthzBase {
    * such account at all.
    */
   protected async administeredBranches(dn: string): Promise<string[]> {
-    const orgBase =
-      this.config.ldap_top_organization || this.config.ldap_base || '';
+    const orgBase = this.organizationBase();
     if (!orgBase) return [];
     const attrs = this.roleHolderAttributes();
     const escaped = escapeLdapFilter(dn);
@@ -900,6 +900,24 @@ export default class AuthzLinid1 extends AuthzBase {
       orgBase
     )) as SearchResult;
     return (result.searchEntries ?? []).map(entry => String(entry.dn));
+  }
+
+  /** The organizations the references recorded name `dn` a role holder of. */
+  protected async referencedBranches(
+    _dn: string,
+    references: TrashReference[]
+  ): Promise<string[]> {
+    const orgBase = this.organizationBase();
+    if (!orgBase) return [];
+    return this.holdersIn(
+      references.filter(({ dn }) => isDnInBranch(dn, orgBase)),
+      this.roleHolderAttributes()
+    );
+  }
+
+  /** The branch the organizations giving roles are looked for under */
+  private organizationBase(): string {
+    return this.config.ldap_top_organization || this.config.ldap_base || '';
   }
 
   /**

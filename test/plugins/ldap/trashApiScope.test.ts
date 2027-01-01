@@ -18,7 +18,10 @@ import supertest from 'supertest';
 import type { Response } from 'express';
 
 import { DM } from '../../../src/bin';
-import type { AttributesList } from '../../../src/lib/ldapActions';
+import type {
+  AttributesList,
+  SearchResult,
+} from '../../../src/lib/ldapActions';
 import AuthBase, { type DmRequest } from '../../../src/lib/auth/base';
 import type { Role } from '../../../src/abstract/plugin';
 import AuthzLinid1 from '../../../src/plugins/auth/authzLinid1';
@@ -99,6 +102,8 @@ describe('Trash API scope (by organization)', function () {
     set('DM_LDAP_FLAT_SCHEMA', './static/schemas/twake/users.json');
     // Another suite may have left it empty
     set('DM_GROUP_SCHEMA', './static/schemas/twake/groups.json');
+    // As deployed: a delete strips the roles an organization gives
+    set('DM_ORGANIZATION_SCHEMA', './static/schemas/twake/organizations.json');
     set('DM_STORAGE_BACKEND', 'file');
     set('DM_STORAGE_FILE_DIRECTORY', dir);
     set('DM_STORAGE_SWEEP_INTERVAL', '0');
@@ -465,6 +470,141 @@ describe('Trash API scope (by organization)', function () {
       expect(purge.status).to.equal(200);
       const res = await create(`${tag}.retake`, ADMIN_A);
       expect(res.status, JSON.stringify(res.body)).to.be.oneOf([200, 201]);
+    });
+  });
+
+  describe('an account that held a role', () => {
+    const orgSub = (): string => `ou=${tag}Sub,${orgA}`;
+    const ADMIN_SUB = `${tag}.admin.sub`;
+    const ADMIN_ALL = `${tag}.admin.all`;
+    const outsiders = `cn=${tag}outsiders`;
+    const groupDn = (): string =>
+      `${outsiders},${process.env.DM_LDAP_GROUP_BASE}`;
+    const created: string[] = [];
+
+    const account = async (uid: string, org: string): Promise<void> => {
+      await server.ldap.add(dnOf(uid), {
+        objectClass: ['top', 'twakeAccount', 'twakeWhitePages'],
+        uid,
+        cn: uid,
+        sn: 'Role',
+        givenName: 'Test',
+        displayName: 'Test Role',
+        mail: `${uid}@example.com`,
+        twakeDepartmentLink: org,
+        twakeDepartmentPath: tag,
+      });
+      created.push(uid);
+    };
+    const name = (org: string, uid: string): Promise<boolean> =>
+      server.ldap.modify(org, { add: { twakeLocalAdminLink: dnOf(uid) } });
+    const values = async (dn: string, attribute: string): Promise<string[]> =>
+      (
+        (await server.ldap.system.search(
+          { paged: false, scope: 'base', attributes: [attribute] },
+          dn
+        )) as SearchResult
+      ).searchEntries
+        .flatMap(entry => entry[attribute] as string | string[])
+        .map(String);
+    /** Trash an account, once the plugins took its links away */
+    const trash = async (uid: string, holder?: string): Promise<void> => {
+      await server.ldap.delete(dnOf(uid));
+      await server.hookBus.settled();
+      if (holder)
+        expect(await values(holder, 'twakeLocalAdminLink')).to.not.include(
+          dnOf(uid)
+        );
+    };
+    const expectHidden = async (uid: string, admin: string): Promise<void> => {
+      const restore = await request
+        .post(`/api/v1/trash/${idOf(uid)}/restore`)
+        .set(as(admin));
+      expect(restore.status, JSON.stringify(restore.body)).to.equal(404);
+      const purge = await request
+        .delete(`/api/v1/trash/${idOf(uid)}`)
+        .set(as(admin));
+      expect(purge.status, JSON.stringify(purge.body)).to.equal(404);
+      const list = await request.get('/api/v1/trash').set(as(admin));
+      expect(list.status).to.equal(200);
+      expect(ids(list)).to.not.include(idOf(uid));
+    };
+    const restoreAs = async (uid: string, admin: string): Promise<void> => {
+      const list = await request.get('/api/v1/trash').set(as(admin));
+      expect(ids(list)).to.include(idOf(uid));
+      const res = await request
+        .post(`/api/v1/trash/${idOf(uid)}/restore`)
+        .set(as(admin));
+      expect(res.status, JSON.stringify(res.body)).to.equal(200);
+    };
+
+    before(async () => {
+      await account(ADMIN_SUB, orgA);
+      await account(ADMIN_ALL, orgA);
+      await server.ldap.add(orgSub(), {
+        objectClass: ['top', 'organizationalUnit', 'twakeDepartment'],
+        ou: `${tag}Sub`,
+        twakeDepartmentPath: `${tag}OrgA / ${tag}Sub`,
+        twakeLocalAdminLink: dnOf(ADMIN_SUB),
+      });
+      await name(orgA, ADMIN_ALL);
+      await name(orgB, ADMIN_ALL);
+    });
+
+    after(async () => {
+      for (const uid of created) {
+        await server.ldap.system.delete(dnOf(uid)).catch(() => undefined);
+        await server.ldap.system.delete(trashDnOf(uid)).catch(() => undefined);
+      }
+      for (const dn of [groupDn(), orgSub()])
+        await server.ldap.system.delete(dn).catch(() => undefined);
+    });
+
+    it('above is out of reach of the administrator below, not of the one above', async () => {
+      const uid = `${tag}.above`;
+      await account(uid, orgSub());
+      await name(orgA, uid);
+      await trash(uid, orgA);
+      await expectHidden(uid, ADMIN_SUB);
+      await restoreAs(uid, ADMIN_A);
+      expect(await values(orgA, 'twakeLocalAdminLink')).to.include(dnOf(uid));
+    });
+
+    it('in another branch is restored only by who writes both', async () => {
+      const uid = `${tag}.both`;
+      await account(uid, orgA);
+      await name(orgB, uid);
+      await trash(uid, orgB);
+      await expectHidden(uid, ADMIN_A);
+      await restoreAs(uid, ADMIN_ALL);
+      expect(await values(orgB, 'twakeLocalAdminLink')).to.include(dnOf(uid));
+    });
+
+    it('in the caller’s own branch is restored with it', async () => {
+      const uid = `${tag}.own`;
+      await account(uid, orgSub());
+      await name(orgSub(), uid);
+      await trash(uid, orgSub());
+      await restoreAs(uid, ADMIN_SUB);
+      expect(await values(orgSub(), 'twakeLocalAdminLink')).to.include(
+        dnOf(uid)
+      );
+    });
+
+    it('does not keep back a member of a group the caller does not administer', async () => {
+      const uid = `${tag}.member`;
+      await account(uid, orgSub());
+      await server.ldap.add(groupDn(), {
+        objectClass: ['top', 'groupOfNames', 'twakeStaticGroup'],
+        cn: outsiders.slice(3),
+        member: [dnOf(uid), dnOf(ADMIN_B)],
+        twakeDepartmentLink: orgB,
+        twakeDepartmentPath: tag,
+      });
+      await trash(uid);
+      expect(await values(groupDn(), 'member')).to.not.include(dnOf(uid));
+      await restoreAs(uid, ADMIN_SUB);
+      expect(await values(groupDn(), 'member')).to.include(dnOf(uid));
     });
   });
 

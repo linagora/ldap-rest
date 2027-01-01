@@ -181,8 +181,22 @@ restore is refused with `409`.
 
 **Scope.** An entry is listed, restored or purged only to a caller who could
 write it in the organization it was deleted from, judged by the authorization
-plugins on its original DN. A caller who may not manage it is answered as for
-an entry that is not there.
+plugins on its original DN. The links recorded at the deletion (see
+**Restoring the links** below) count as if the account still had
+them: an account that administered an organization, or belonged to a group
+whose rules write a branch, is managed only by a caller who may write there
+too. Its other links are not judged: a restore gives back the membership of a
+group the caller does not administer. A caller who may not manage an entry is
+answered as for an entry that is not there.
+
+When the storage plugin is loaded but the recorded links cannot be read, a
+restore or a purge is refused with `503` and the listing leaves the entry out.
+Without it no link is recorded, so none is judged.
+
+The entry judged is the one restored or purged. When another deletion took its
+place in the trash meanwhile, the answer is `409` and nothing is written; list
+the trash again. The directory checks it with the assertion control (RFC 4528)
+where it supports it; otherwise the entry is read again right before the write.
 
 **Refusing a clash.** The move back enforces no uniqueness, so a restore is
 checked first. It is refused with `409` when another entry already holds the

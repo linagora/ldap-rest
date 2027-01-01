@@ -117,6 +117,12 @@ export function trashOriginOf(
 /** The operational attribute {@link trashedAtOf} reads: request it by name. */
 export const TRASHED_AT_ATTRIBUTE = 'modifyTimestamp';
 
+/**
+ * The operational attribute telling the entry of a slot from the one that
+ * replaced it there: request it by name, with {@link TRASHED_AT_ATTRIBUTE}.
+ */
+export const ENTRY_ID_ATTRIBUTE = 'entryUUID';
+
 /** When the entry entered the trash, or undefined when unreadable. */
 export function trashedAtOf(entry: Record<string, unknown>): Date | undefined {
   const raw = entry[TRASHED_AT_ATTRIBUTE];

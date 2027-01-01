@@ -13,6 +13,7 @@ import type { AuthConfig, BranchPermissions } from '../../config/args.js';
 import type { DmRequest } from '../../lib/auth/base.js';
 import AuthzBase, { mostSpecificBranchRule } from '../../lib/authz/base.js';
 import { AmbiguousIdentityError } from '../../lib/errors.js';
+import type { TrashReference } from '../../lib/trashSnapshot.js';
 import {
   escapeLdapFilter,
   getRdn,
@@ -252,25 +253,52 @@ export default class AuthzPerBranch extends AuthzBase {
     if (!this.authConfig) return [];
     const branches = new Set<string>();
     const add = (rules?: GroupRules): void => {
-      for (const [branch, perms] of Object.entries(rules ?? {}))
-        if (perms?.write || perms?.delete) branches.add(branch);
+      for (const branch of this.writtenBranches(rules)) branches.add(branch);
     };
     add(this.groupRules(dn));
-    const attr = getRdn(dn).split('=', 1)[0].trim().toLowerCase();
     // The RDN value is decoded but not folded: it is matched against a
     // `users` key and resolved to groups the same way a caller's login is,
     // and resolveCaller does not fold. Folding here would miss the entry's
     // own rules and leave a privileged account unguarded.
     const value = rdnValue(dn);
-    const mainAttr = (
-      this.config.ldap_user_main_attribute ?? 'uid'
-    ).toLowerCase();
-    if (value && attr === mainAttr) {
+    if (value && this.isNamedAsUser(dn)) {
       add(this.authConfig.users?.[value]);
       for (const groupDn of await this.getUserGroups(value))
         add(this.groupRules(groupDn));
     }
     return [...branches];
+  }
+
+  /**
+   * The branches written or deleted in by the groups the references recorded
+   * name `dn` a member of.
+   */
+  protected async referencedBranches(
+    dn: string,
+    references: TrashReference[]
+  ): Promise<string[]> {
+    if (!this.authConfig?.groups || !this.isNamedAsUser(dn)) return [];
+    const groups = await this.holdersIn(references, [this.memberAttribute]);
+    return [
+      ...new Set(
+        groups.flatMap(group => this.writtenBranches(this.groupRules(group)))
+      ),
+    ];
+  }
+
+  /** The branches rules write or delete in */
+  private writtenBranches(rules?: GroupRules): string[] {
+    return Object.entries(rules ?? {})
+      .filter(([, perms]) => perms?.write || perms?.delete)
+      .map(([branch]) => branch);
+  }
+
+  /** Whether `dn` is named by the attribute a caller's identity is read in */
+  private isNamedAsUser(dn: string): boolean {
+    return (
+      getRdn(dn).split('=', 1)[0].trim().toLowerCase() ===
+      (this.config.ldap_user_main_attribute ?? 'uid').toLowerCase()
+    );
   }
 
   /**
