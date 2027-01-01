@@ -1,36 +1,35 @@
 # Changelog
 
-## Unreleased
+## v2.15.6 (2027-01-01)
 
 ### Security
 
+- `core/auth/llng`: a request whose query changes the location rule applied is
+  refused ([upgrade note](docs/usage/upgrading.md#coreauthllng-refuses-some-queries)).
 - `core/auth/llng`: a request whose encoded slash (`%2F`) changes the location
   rule applied is refused
   ([upgrade note](docs/usage/upgrading.md#coreauthllng-refuses-some-encoded-slashes)).
-- `core/auth/llng`: a request whose query changes the location rule applied is
-  refused ([upgrade note](docs/usage/upgrading.md#coreauthllng-refuses-some-queries)).
+- Authorization plugins: an entry is judged by its organization link under any
+  name the directory or `--ldap-organization-link-attribute` gives it
+  ([upgrade note](docs/usage/upgrading.md#listings-when-the-schema-does-not-list-the-organization-link)).
+- `core/auth/authzLinid1`: the members and owners of a delegated group are
+  trimmed under every name of their types, and every member a delegated
+  administrator adds or removes is judged
+  ([details](docs/usage/plugins/auth/authz-linid1.md#delegated-group-membership)).
+- Hidden attributes stay hidden under every name of their types after the
+  directory schema is read without attribute types. `ldap/raw` answers 503 until
+  it reads one with them
+  ([details](docs/usage/plugins/ldap/raw.md#hidden-attributes)).
+- A write naming an attribute by an OID that neither the schema nor the server
+  knows is refused
+  ([upgrade note](docs/usage/upgrading.md#writes-naming-an-attribute-by-an-unknown-oid-are-refused)).
+
 ### Fixed
 
 - `core/twake/instances`: deleting an account whose numbered address has no
   instance destroys the one its slug names.
 - `core/twake/instances`: deleting an account no longer destroys an instance at
   an address it did not hold when another entry has its uid.
-- `core/auth/authzLinid1`: the members and owners of a delegated group are
-  trimmed under every name of their types
-  ([details](docs/usage/plugins/auth/authz-linid1.md#delegated-group-membership)),
-  and searches testing them no longer depend on the schema being readable.
-- `core/auth/authzLinid1`: every member a delegated administrator adds or
-  removes is judged, whatever the options of the attribute.
-- Attributes hidden by type stay hidden when the directory schema is read back
-  empty.
-- `ldap/raw`: attributes stay hidden under every name of their types after the
-  directory schema was read without attribute types. If none with
-  attribute types was read since the start, entries and searches get a 503
-  ([details](docs/usage/plugins/ldap/raw.md#hidden-attributes)).
-- Entries judged by their organization link are judged whatever name the
-  directory answers it under, or `--ldap-organization-link-attribute` gives it.
-- A write naming an attribute by an OID the directory schema does not give is
-  refused.
 
 ## v2.15.5 (2026-12-28)
 

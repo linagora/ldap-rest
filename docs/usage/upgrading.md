@@ -33,6 +33,7 @@ Write `[^/?]+` instead of `[^/]+`, `[^?]+` instead of `.+`, and start the keys
 with `^`: the query then never changes the rule. Keys without a wildcard, such
 as `^/api/v1/ldap/users`, need no change. The log names the two rules
 ([details](plugins/auth/llng.md#location-rules-and-letter-case)).
+
 ### Writes naming an attribute by an unknown OID are refused
 
 **Who is affected:** a client that names attributes by their OID in its writes,
