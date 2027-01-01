@@ -20,6 +20,18 @@ the download grows by about 30%.
   `apt-get install`, and install npm packages in a stage of their own, from the
   `node:26-trixie-slim` image: a native module built on Alpine does not load.
 
+### `core/bcl`: upgrade the instances sharing a store together
+
+**Who is affected:** a deployment that loads `core/bcl` in several instances
+sharing one `ldap`, `postgres` or `valkey` store.
+
+A logout token delivered late no longer undoes a newer one, but an instance
+still on the previous version keeps overwriting, or deleting, what the others
+wrote. Upgrade all the instances at once, or accept that until the last one is
+upgraded, a late token may revive sessions a newer one ended.
+
+A Valkey user restricted by ACL needs one more right, see below.
+
 ### `core/bcl` needs `EVAL` on a restricted Valkey user
 
 **Who is affected:** a deployment that loads `core/bcl` with

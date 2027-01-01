@@ -6,6 +6,8 @@
 
 - `core/auth/saml`: login through a SAML 2.0 identity provider
   ([documentation](docs/usage/plugins/auth/saml.md)).
+- `core/storage`: `Store.update`, a conditional write for plugins
+  ([documentation](docs/usage/plugins/utilities/storage.md#for-plugin-authors)).
 
 ### Changed
 
@@ -16,12 +18,14 @@
   `@prometheus-io/client`. The metrics keep their names and labels;
   `nodejs_eventloop_utilization_summary` and
   `nodejs_eventloop_utilization_histogram` are added.
+- `core/storage`: an expired record is reclaimed by the sweep only, so it is
+  kept forever with `--storage-sweep-interval 0`.
 
 ### Security
 
 - `core/bcl`: an older logout token delivered after a newer one no longer
   revives the sessions the newer one ended
-  ([upgrade note](docs/usage/upgrading.md#corebcl-needs-eval-on-a-restricted-valkey-user)).
+  ([upgrade note](docs/usage/upgrading.md#corebcl-upgrade-the-instances-sharing-a-store-together)).
 
 ## v2.15.6 (2027-01-01)
 

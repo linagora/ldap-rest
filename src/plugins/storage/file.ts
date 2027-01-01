@@ -175,10 +175,9 @@ export default class FileStore extends Store {
     for (const name of names) {
       const file = join(this.dir, name);
       if (name.endsWith('.tmp')) {
-        // A write between its temporary file and its rename, possibly in
-        // another process sharing the directory. Taking it now would make
-        // that rename fail and lose the record it was writing, so only the
-        // ones old enough to be nobody's are swept.
+        // Left by a process that died before its rename, or held by a write
+        // of this one. Taking the latter would make its rename fail and lose
+        // the record, so only the ones old enough to be nobody's are swept.
         const age = await fs
           .stat(file)
           .then(st => now - st.mtimeMs)
