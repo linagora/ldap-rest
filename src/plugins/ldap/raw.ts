@@ -34,9 +34,9 @@ import type { LdapSchema, SchemaIndex } from '../../lib/ldapSchema.js';
 import { outsideRequest } from '../../lib/requestContext.js';
 import {
   assertFilterTestsNoHidden,
-  hiddenTypesUnknown,
   parseClientFilter,
   resolveHiddenTypes,
+  schemaForHiding,
 } from '../../lib/hiddenAttributes.js';
 import { filterAttributeKey } from '../../lib/ldapFilter.js';
 
@@ -168,6 +168,11 @@ export default class LdapRaw extends DmPlugin {
    * tests (RFC 4511 §4.5.1.7.1).
    */
   private hiddenFilterNames?: ReadonlySet<string>;
+  /**
+   * The schema both were resolved with: the object the schema cache answers,
+   * not its content. A new read resolves them again, even if nothing changed.
+   */
+  private hiddenTypesFrom?: SchemaIndex;
   /** True when credential attributes are served instead of being hidden */
   showSecrets: boolean;
   /** Maximum entries returned by a search or a children listing */
@@ -231,27 +236,35 @@ export default class LdapRaw extends DmPlugin {
    * type answers under its OID and under each of its names, so comparing the
    * configured spelling alone would let an alias or an OID through.
    *
+   * Resolved again when the schema is, adding to the names already resolved.
+   * Those alone are used while it cannot be read, or lists no attribute types.
+   *
    * @returns the names to compare, configured spellings included
+   * @throws ServiceUnavailableError when no schema resolved them yet: serving
+   *   an entry then could answer a hidden value under an alias or an OID
    */
   private async hiddenNames(): Promise<ReadonlySet<string>> {
     if (this.hiddenAttributes.size === 0) return this.hiddenAttributes;
-    if (this.hiddenTypeNames) return this.hiddenTypeNames;
     let index: SchemaIndex;
     try {
-      index = await this.getSchemaIndex();
+      index = await schemaForHiding(() => this.getSchemaIndex());
     } catch (err) {
-      // Serving an entry without resolving the type could answer a hidden
-      // value under an alias or an OID: refuse instead of guessing
-      throw hiddenTypesUnknown(err);
+      if (this.hiddenTypeNames) return this.hiddenTypeNames;
+      throw err;
     }
+    if (this.hiddenTypeNames && this.hiddenTypesFrom === index)
+      return this.hiddenTypeNames;
     const { filterNames } = resolveHiddenTypes(
       new Set(this.hiddenAttributes),
       index
     );
     // An entry served here leaves out the supertypes too
-    this.hiddenTypeNames = filterNames;
-    this.hiddenFilterNames = filterNames;
-    return filterNames;
+    // A schema missing a type must not show what an earlier one hid
+    const names = new Set([...(this.hiddenTypeNames ?? []), ...filterNames]);
+    this.hiddenTypeNames = names;
+    this.hiddenFilterNames = names;
+    this.hiddenTypesFrom = index;
+    return names;
   }
 
   /** Whether an attribute description names one of the hidden types */

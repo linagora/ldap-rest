@@ -23,6 +23,10 @@
   removes is judged, whatever the options of the attribute.
 - Attributes hidden by type stay hidden when the directory schema is read back
   empty.
+- `ldap/raw`: attributes stay hidden under every name of their types after the
+  directory schema was read without attribute types. If none with
+  attribute types was read since the start, entries and searches get a 503
+  ([details](docs/usage/plugins/ldap/raw.md#hidden-attributes)).
 
 ## v2.15.5 (2026-12-28)
 
