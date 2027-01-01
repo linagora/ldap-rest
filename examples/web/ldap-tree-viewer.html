@@ -116,11 +116,11 @@
             <div class="details-info">
               <div class="details-row">
                 <span class="details-label">Total elements:</span>
-                <span class="details-value">${totalCount}</span>
+                <span class="details-value">${escapeHtml(totalCount)}</span>
               </div>
               <div class="details-row">
                 <span class="details-label">Displayed:</span>
-                <span class="details-value">${displayedCount}</span>
+                <span class="details-value">${escapeHtml(displayedCount)}</span>
               </div>
               <div class="details-row">
                 <span class="details-label">Hidden:</span>
@@ -188,17 +188,17 @@
         <div class="details-content">
           <div class="details-header">
             <span class="material-icons" style="color: ${color}">${icon}</span>
-            <h3>${node.displayName}</h3>
+            <h3>${escapeHtml(node.displayName)}</h3>
           </div>
 
           <div class="details-info">
             <div class="details-row">
               <span class="details-label">Type:</span>
-              <span class="details-value">${node.type}</span>
+              <span class="details-value">${escapeHtml(node.type)}</span>
             </div>
             <div class="details-row">
               <span class="details-label">DN:</span>
-              <span class="details-value">${node.dn}</span>
+              <span class="details-value">${escapeHtml(node.dn)}</span>
             </div>
             <div class="details-row">
               <span class="details-label">Has Children:</span>
@@ -209,7 +209,7 @@
                 ? `
               <div class="details-row">
                 <span class="details-label">Parent DN:</span>
-                <span class="details-value">${node.parentDn}</span>
+                <span class="details-value">${escapeHtml(node.parentDn)}</span>
               </div>
             `
                 : ''
@@ -221,7 +221,7 @@
               ? `
             <div class="details-attributes">
               <h4>Attributes</h4>
-              <pre>${JSON.stringify(node.attributes, null, 2)}</pre>
+              <pre>${escapeHtml(JSON.stringify(node.attributes, null, 2))}</pre>
             </div>
           `
               : ''
@@ -282,8 +282,8 @@
             <div style="padding: 8px; border-bottom: 1px solid #eee; display: flex; align-items: center; gap: 8px;">
               <span class="material-icons" style="font-size: 18px; color: #666;">${icon}</span>
               <div style="flex: 1;">
-                <div style="font-weight: 500; font-size: 13px;">${name}</div>
-                <div style="font-size: 11px; color: #999;">${item.dn}</div>
+                <div style="font-weight: 500; font-size: 13px;">${escapeHtml(name)}</div>
+                <div style="font-size: 11px; color: #999;">${escapeHtml(item.dn)}</div>
               </div>
             </div>
           `;
@@ -300,7 +300,7 @@
         `;
         } catch (error) {
           console.error('Search error:', error);
-          resultsEl.innerHTML = `<p style="color: #f44336; font-size: 13px;">Error: ${error.message}</p>`;
+          resultsEl.innerHTML = `<p style="color: #f44336; font-size: 13px;">Error: ${escapeHtml(error.message)}</p>`;
         }
       }
 
