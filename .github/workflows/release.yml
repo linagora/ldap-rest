@@ -142,19 +142,16 @@ jobs:
           # See docs/usage/operations.md
           no-cache-filters: runtime
 
-  # Build the arm64 image (slow; runs in parallel with the helm job).
+  # Build the arm64 image (runs in parallel with the helm job).
   docker-arm64:
     name: Build & Push Docker (arm64)
-    # GitHub-hosted: the arm64 build runs emulated, and is kept off the
-    # linagora runners
-    runs-on: ubuntu-latest
+    # A native arm64 runner, GitHub-hosted: emulated, Node.js crashes at times
+    # (illegal instruction) and leaves the release without its image
+    runs-on: ubuntu-24.04-arm
     needs: docker-amd64
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
