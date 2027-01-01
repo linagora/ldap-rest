@@ -116,11 +116,15 @@ describe('Listings hide attributes by type', function () {
   const withoutSchema = async (test: () => Promise<void>): Promise<void> => {
     const schema = (
       server.ldap as unknown as {
-        schema: { schemaCache?: unknown; schemaIndex?: unknown };
+        schema: {
+          schemaCache?: unknown;
+          lastIndex?: unknown;
+          schemaIndex?: unknown;
+        };
       }
     ).schema;
-    const cached = schema.schemaCache;
-    schema.schemaCache = undefined;
+    const { schemaCache, lastIndex } = schema;
+    schema.schemaCache = schema.lastIndex = undefined;
     schema.schemaIndex = async () => {
       throw new Error('subschema unreadable');
     };
@@ -128,7 +132,7 @@ describe('Listings hide attributes by type', function () {
       await test();
     } finally {
       delete schema.schemaIndex;
-      schema.schemaCache = cached;
+      Object.assign(schema, { schemaCache, lastIndex });
     }
   };
 
