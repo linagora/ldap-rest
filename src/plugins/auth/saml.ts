@@ -44,6 +44,7 @@ import { samlOptions, type SamlOptions } from './auth.options.js';
 type Lasso = typeof import('lasso.js');
 type LassoServer = import('lasso.js').Server;
 type LassoLogin = import('lasso.js').Login;
+type LassoLogout = import('lasso.js').Logout;
 
 const PREFIX = '/saml';
 const METADATA = `${PREFIX}/metadata`;
@@ -51,6 +52,7 @@ const LOGIN = `${PREFIX}/login`;
 const ACS = `${PREFIX}/acs`;
 const LOGOUT = `${PREFIX}/logout`;
 const SLO = `${PREFIX}/slo`;
+const SLO_SOAP = `${SLO}/soap`;
 
 /** `__Host-`: a sibling subdomain cannot set it over this server's */
 const SESSION_COOKIE = '__Host-ldap-rest-saml';
@@ -59,6 +61,10 @@ const LOGIN_COOKIE = 'ldap-rest-saml-';
 
 const SESSIONS = 'saml-session';
 const ANSWERED = 'saml-answered';
+/** By `sessionNames`: the Lasso session a logout request is checked against */
+const NAMED = 'saml-named';
+/** By `sessionNames`: when the provider ended the sessions of that name */
+const ENDED = 'saml-ended';
 
 /** How long the identity provider has to answer a login */
 const LOGIN_TTL_MS = 10 * 60 * 1000;
@@ -70,7 +76,6 @@ const MAX_RESPONSE_SIZE = '512kb';
 /** Leaves the format to the identity provider */
 const UNSPECIFIED = 'urn:oasis:names:tc:SAML:1.1:nameid-format:unspecified';
 const TRANSIENT = 'urn:oasis:names:tc:SAML:2.0:nameid-format:transient';
-const RSA_SHA256 = 'http://www.w3.org/2001/04/xmldsig-more#rsa-sha256';
 const BINDING = 'urn:oasis:names:tc:SAML:2.0:bindings';
 
 /** What the store keeps of a session, under the digest of its cookie */
@@ -79,6 +84,10 @@ interface SessionRecord {
   userName: string;
   /** Lasso's own session, which a logout needs */
   lasso: string;
+  /** When it was opened, in milliseconds */
+  since: number;
+  /** What a logout request may name it by, from `sessionNames` */
+  names: string[];
 }
 
 /** What the browser carries, sealed, while it is at the identity provider */
@@ -111,6 +120,15 @@ const unescapeXml = (text: string): string =>
 
 const digest = (value: string): string =>
   createHash('sha256').update(value).digest('hex');
+
+/**
+ * The names a logout request can give to sessions: a NameID with each of the
+ * indexes, or the NameID alone for all its sessions.
+ */
+const sessionNames = (nameId: string, indexes: string[]): string[] =>
+  (indexes.length ? indexes.map(index => [nameId, index]) : [[nameId]]).map(
+    name => digest(JSON.stringify(name))
+  );
 
 const textOf = (value: unknown): string | undefined =>
   typeof value === 'string' && value !== '' ? value : undefined;
@@ -265,6 +283,7 @@ export default class Saml extends AuthBase {
 ${keys}
     <SingleLogoutService Binding="${BINDING}:HTTP-Redirect" Location="${at(SLO)}"/>
     <SingleLogoutService Binding="${BINDING}:HTTP-POST" Location="${at(SLO)}"/>
+    <SingleLogoutService Binding="${BINDING}:SOAP" Location="${at(SLO_SOAP)}"/>
 ${format ? `    <NameIDFormat>${escapeXml(format)}</NameIDFormat>\n` : ''}    <AssertionConsumerService Binding="${BINDING}:HTTP-POST" Location="${at(ACS)}" index="0" isDefault="true"/>
   </SPSSODescriptor>
 </EntityDescriptor>
@@ -297,18 +316,10 @@ ${format ? `    <NameIDFormat>${escapeXml(format)}</NameIDFormat>\n` : ''}    <A
         this.certificate
       );
       sp.addProviderFromBuffer(this.idpEntityId, this.idpMetadata);
-      // Lasso signs with SHA-1 by default, and its dump is the only place
-      // lasso.js lets the method be chosen, for all the server signs
-      this.sp = this.lasso.Server.fromDump(
-        sp
-          .dump()
-          .replace(/\bSignatureMethod="[^"]*"/, 'SignatureMethod="RSA_SHA256"')
-      );
-      const signedWith = new URL(this.startLogin('check').url).searchParams.get(
-        'SigAlg'
-      );
-      if (signedWith !== RSA_SHA256)
-        throw new Error(`requests would be signed with ${signedWith}`);
+      if (sp.signatureMethod === undefined)
+        throw new Error('lasso.js 0.5.0 or later is needed');
+      this.sp = sp;
+      this.startLogin('check');
     } catch (err) {
       throw new Error(
         `${this.name}: Lasso refuses the key, the certificate or the ` +
@@ -340,6 +351,10 @@ ${format ? `    <NameIDFormat>${escapeXml(format)}</NameIDFormat>\n` : ''}    <A
         limit: MAX_RESPONSE_SIZE,
         verify: keepRawBody,
       })
+    );
+    this.server.registerBodyParser(
+      SLO_SOAP,
+      bodyParser.text({ type: () => true, verify: keepRawBody })
     );
     super.api(app);
   }
@@ -393,6 +408,7 @@ ${format ? `    <NameIDFormat>${escapeXml(format)}</NameIDFormat>\n` : ''}    <A
     if (route === ACS && posts) return this.consume(req, res);
     if (route === LOGOUT && reads) return this.logout(req, res);
     if (route === SLO && (reads || posts)) return this.singleLogout(req, res);
+    if (route === SLO_SOAP && posts) return this.soapLogout(req, res);
 
     const session = await this.sessionOf(req);
     if (session) {
@@ -406,6 +422,11 @@ ${format ? `    <NameIDFormat>${escapeXml(format)}</NameIDFormat>\n` : ''}    <A
   private get store(): Store {
     if (!this.storage) throw new Error(`${this.name}: api() has not run`);
     return this.storage.store;
+  }
+
+  /** The longest a session lasts, in milliseconds */
+  private get lifetime(): number {
+    return this.settings.saml_session_lifetime * 1000;
   }
 
   private ready(): { lasso: Lasso; sp: LassoServer } {
@@ -501,10 +522,8 @@ ${format ? `    <NameIDFormat>${escapeXml(format)}</NameIDFormat>\n` : ''}    <A
     const ends = (login.session?.getAssertions(this.idpEntityId) ?? [])
       .map(sessionEndOf)
       .filter(end => end !== undefined);
-    const deadline = Math.min(
-      now + this.settings.saml_session_lifetime * 1000,
-      ...ends
-    );
+    const lifetime = this.lifetime;
+    const deadline = Math.min(now + lifetime, ...ends);
     if (Number.isNaN(deadline))
       return this.refuse(res, 'its SessionNotOnOrAfter is not a date');
     if (deadline <= now)
@@ -520,7 +539,22 @@ ${format ? `    <NameIDFormat>${escapeXml(format)}</NameIDFormat>\n` : ''}    <A
     for (const previous of new Set([pending.previous, held && digest(held)]))
       if (previous) await this.store.delete(SESSIONS, previous);
     const id = randomBytes(32).toString('base64url');
-    const record: SessionRecord = { ...identity, lasso: session };
+    const nameId = textOf(login.nameId);
+    const index = textOf(login.sessionIndex);
+    const names = nameId
+      ? [
+          ...sessionNames(nameId, []),
+          ...(index ? sessionNames(nameId, [index]) : []),
+        ]
+      : [];
+    for (const name of names)
+      await this.store.set(NAMED, name, session, now + lifetime);
+    const record: SessionRecord = {
+      ...identity,
+      lasso: session,
+      since: now,
+      names,
+    };
     await this.store.set(
       SESSIONS,
       digest(id),
@@ -603,17 +637,28 @@ ${format ? `    <NameIDFormat>${escapeXml(format)}</NameIDFormat>\n` : ''}    <A
     const id = cookiesOf(req).get(SESSION_COOKIE);
     if (!id) return null;
     const value = await this.store.get(SESSIONS, digest(id));
-    return value === null ? null : (JSON.parse(value) as SessionRecord);
+    if (value === null) return null;
+    const session = JSON.parse(value) as SessionRecord;
+    const ended = await Promise.all(
+      session.names.map(name => this.store.get(ENDED, name))
+    );
+    return ended.some(at => at !== null && Number(at) >= session.since)
+      ? null
+      : session;
   }
 
-  /** End the session of a request, here only */
-  private async endSession(req: Request, res: Response): Promise<void> {
+  private dropSessionCookie(res: Response): void {
     res.clearCookie(SESSION_COOKIE, {
       httpOnly: true,
       secure: true,
       sameSite: 'lax',
       path: '/',
     });
+  }
+
+  /** End the session of a request, here only */
+  private async endSession(req: Request, res: Response): Promise<void> {
+    this.dropSessionCookie(res);
     const id = cookiesOf(req).get(SESSION_COOKIE);
     if (id) await this.store.delete(SESSIONS, digest(id));
   }
@@ -653,35 +698,16 @@ ${format ? `    <NameIDFormat>${escapeXml(format)}</NameIDFormat>\n` : ''}    <A
     if (!posted)
       return badRequest(res, 'SAMLRequest or SAMLResponse is required');
 
-    const { lasso, sp } = this.ready();
-    const logout = new lasso.Logout(sp);
-    try {
-      // The signature covers the query as it was sent
-      logout.processRequestMsg(
-        req.method === 'POST'
-          ? posted
-          : req.originalUrl.slice(req.originalUrl.indexOf('?') + 1)
-      );
-    } catch (err) {
-      this.logger.warn(
-        `${this.name}: logout request refused: ${messageOf(err)}`
-      );
-      return forbidden(res, 'SAML logout refused');
-    }
-    const session = await this.sessionOf(req);
-    if (session) logout.session = lasso.Session.fromDump(session.lasso);
+    const logout = this.receiveLogout(
+      req.method === 'POST'
+        ? posted
+        : // The signature covers the query as it was sent
+          req.originalUrl.slice(req.originalUrl.indexOf('?') + 1)
+    );
+    if (!logout) return forbidden(res, 'SAML logout refused');
+    await this.endNamed(logout);
+    if (!(await this.sessionOf(req))) this.dropSessionCookie(res);
     logout.relayState = textOf(source.RelayState) ?? null;
-    let matches = true;
-    try {
-      logout.validateRequest();
-    } catch (err) {
-      // The answer built below tells the provider it failed
-      matches = false;
-      this.logger.warn(
-        `${this.name}: a logout request matches no session of this browser: ${messageOf(err)}`
-      );
-    }
-    if (matches) await this.endSession(req, res);
     const { responseUrl, responseBody } = logout.buildResponseMsg();
     res.set('Cache-Control', 'no-store');
     if (!responseBody) return res.redirect(302, responseUrl);
@@ -694,6 +720,63 @@ ${format ? `    <NameIDFormat>${escapeXml(format)}</NameIDFormat>\n` : ''}    <A
           logout.relayState ? field('RelayState', logout.relayState) : ''
         }<button>Continue</button></form>`
       );
+  }
+
+  /** `/saml/slo/soap`: a logout the provider's own server asks */
+  private async soapLogout(req: DmRequest, res: Response): Promise<void> {
+    const message = textOf(req.body);
+    if (!message) return badRequest(res, 'A SOAP envelope is required');
+    const logout = this.receiveLogout(message);
+    if (!logout) return forbidden(res, 'SAML logout refused');
+    await this.endNamed(logout);
+    const { responseBody } = logout.buildResponseMsg();
+    if (!responseBody)
+      return badRequest(res, 'The logout request is not a SOAP one');
+    res.set('Cache-Control', 'no-store').type('text/xml').send(responseBody);
+  }
+
+  /** A logout request the provider signed, or null */
+  private receiveLogout(message: string): LassoLogout | null {
+    const { lasso, sp } = this.ready();
+    const logout = new lasso.Logout(sp);
+    try {
+      logout.processRequestMsg(message);
+      return logout;
+    } catch (err) {
+      this.logger.warn(
+        `${this.name}: logout request refused: ${messageOf(err)}`
+      );
+      return null;
+    }
+  }
+
+  /**
+   * End the sessions a logout request names, whoever sends it. They are marked
+   * rather than deleted, so that none has to be listed: see `sessionOf`.
+   *
+   * Lasso then needs one of them to answer that the logout succeeded.
+   */
+  private async endNamed(logout: LassoLogout): Promise<void> {
+    const nameId = textOf(logout.nameId);
+    const names = nameId ? sessionNames(nameId, logout.sessionIndexes) : [];
+    const now = Date.now();
+    for (const name of names)
+      await this.store.set(ENDED, name, String(now), now + this.lifetime);
+    const known = await Promise.all(
+      names.map(name => this.store.get(NAMED, name))
+    );
+    const session = known.find(dump => dump !== null);
+    const { lasso } = this.ready();
+    try {
+      if (session) logout.session = lasso.Session.fromDump(session);
+      logout.validateRequest();
+      this.logger.info(`${this.name}: the provider logged ${nameId} out`);
+    } catch (err) {
+      // The answer built next tells the provider it failed
+      this.logger.warn(
+        `${this.name}: a logout request matches no session: ${messageOf(err)}`
+      );
+    }
   }
 
   /**

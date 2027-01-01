@@ -557,6 +557,146 @@ describe('SAML', function () {
       expect((await whoAmI(other)).user).to.equal('bob@example.test');
     });
 
+    /** What the answer to a logout request says */
+    const statusOf = (xml: string): string =>
+      [...xml.matchAll(/StatusCode[^>]*Value="[^"]*:([^":]+)"/g)]
+        .map(([, status]) => status)
+        .join();
+    const redirected = (res: { headers: Record<string, string> }): string =>
+      statusOf(
+        inflateRawSync(
+          Buffer.from(
+            new URL(res.headers.location).searchParams.get(
+              'SAMLResponse'
+            ) as string,
+            'base64'
+          )
+        ).toString()
+      );
+    const soap = (browser: Browser, envelope: string) =>
+      browser.request
+        .post('/saml/slo/soap')
+        .set('Content-Type', 'text/xml')
+        .send(envelope)
+        .buffer(true)
+        .parse((res, done) => {
+          let text = '';
+          res.on('data', chunk => (text += chunk));
+          res.on('end', () => done(null, text));
+        });
+
+    it("should honour a logout the provider's server asks", async () => {
+      const { browser } = await world.server();
+      const { login } = await world.login(browser);
+      const other = new Browser(browser.request);
+      await world.login(other);
+      const { url, envelope } = await world.soapLogout(browser, login);
+      expect(url).to.equal(`${BASE_URL}/saml/slo/soap`);
+
+      const res = await soap(browser, envelope);
+      expect(res.status).to.equal(200);
+      expect(res.headers['content-type']).to.match(/^text\/xml/);
+      expect(res.body).to.include('Envelope');
+      expect(statusOf(res.body as string)).to.equal('Success');
+      expect(await whoAmI(browser)).to.not.have.property('user');
+      // The same person, through another session at the provider
+      expect((await whoAmI(other)).user).to.equal('alice@example.test');
+    });
+
+    it('should refuse an unsigned or altered SOAP request', async () => {
+      const { browser } = await world.server();
+      const { login } = await world.login(browser);
+      const { envelope } = await world.soapLogout(browser, login);
+      const unsigned = envelope.replace(
+        /<(\w+:)?Signature\b[\s\S]*<\/(\w+:)?Signature>/,
+        ''
+      );
+      expect(unsigned).to.not.equal(envelope);
+      for (const [message, status] of [
+        [unsigned, 403],
+        [envelope.replace('SessionIndex>_', 'SessionIndex>_0'), 403],
+        ['<x/>', 403],
+        ['', 400],
+        [new URL(world.signedLogout('x', [])).search.slice(1), 400],
+      ] as const)
+        expect((await soap(browser, message)).status).to.equal(status);
+      expect((await whoAmI(browser)).user).to.equal('alice@example.test');
+    });
+
+    it('should honour it without the session cookie', async () => {
+      const { browser } = await world.server();
+      const { login } = await world.login(browser);
+      const res = await new Browser(browser.request).open(
+        await world.logoutRequest(browser, login)
+      );
+      expect(redirected(res)).to.equal('Success');
+      expect(await whoAmI(browser)).to.not.have.property('user');
+    });
+
+    it('should end every session of a NameID named without an index', async () => {
+      const { browser } = await world.server();
+      const second = new Browser(browser.request);
+      const bob = new Browser(browser.request);
+      await world.login(browser);
+      await world.login(second);
+      await world.login(bob, '/api/whoami', { nameId: 'bob@example.test' });
+
+      const url = world.signedLogout('alice@example.test', []);
+      const res = await new Browser(browser.request).open(url);
+      expect(redirected(res)).to.equal('Success');
+      expect(await whoAmI(browser)).to.not.have.property('user');
+      expect(await whoAmI(second)).to.not.have.property('user');
+      expect((await whoAmI(bob)).user).to.equal('bob@example.test');
+
+      // Nor the sessions to come
+      await world.login(browser);
+      expect((await whoAmI(browser)).user).to.equal('alice@example.test');
+    });
+
+    it('should end every session a request lists', async () => {
+      const { browser } = await world.server();
+      const browsers = [0, 1, 2].map(() => new Browser(browser.request));
+      const indexes: string[] = [];
+      for (const each of browsers) {
+        const { login } = await world.login(each);
+        const { envelope } = await world.soapLogout(each, login);
+        indexes.push(/SessionIndex>([^<]+)</.exec(envelope)?.[1] as string);
+      }
+      expect(new Set(indexes).size).to.equal(3);
+      const res = await browser.open(
+        world.signedLogout('alice@example.test', [
+          'unknown',
+          ...indexes.slice(1),
+        ])
+      );
+      expect(redirected(res)).to.equal('Success');
+      const left = await Promise.all(browsers.map(whoAmI));
+      expect(left.map(({ user }) => user)).to.deep.equal([
+        'alice@example.test',
+        undefined,
+        undefined,
+      ]);
+    });
+
+    it('should say it failed for a session it does not know', async () => {
+      const { browser } = await world.server();
+      await world.login(browser);
+      for (const url of [
+        world.signedLogout('nobody@example.test', []),
+        world.signedLogout('alice@example.test', ['unknown']),
+      ])
+        expect(redirected(await browser.open(url))).to.match(/RequestDenied/);
+      expect((await whoAmI(browser)).user).to.equal('alice@example.test');
+    });
+
+    it('should not say it succeeded when the store does not answer', async () => {
+      const { browser, storage } = await world.server();
+      const { login } = await world.login(browser);
+      const { envelope } = await world.soapLogout(browser, login);
+      storage.store.set = () => Promise.reject(new Error('down'));
+      expect((await soap(browser, envelope)).status).to.equal(500);
+    });
+
     it('should refuse an unsigned or altered logout request', async () => {
       const { browser } = await world.server();
       const { login } = await world.login(browser);
@@ -691,6 +831,29 @@ describe('SAML', function () {
         await world.server(changes()).catch((err: unknown) => (error = err));
         expect(String(error)).to.match(message);
       });
+
+    it('with a lasso.js too old to name the sessions to end', async () => {
+      const real = Saml.prototype['loadLasso'];
+      Saml.prototype['loadLasso'] = async function (this: Saml) {
+        const lasso = await real.call(this);
+        const fromBuffers = (
+          ...args: Parameters<typeof lasso.Server.fromBuffers>
+        ) =>
+          Object.defineProperty(
+            lasso.Server.fromBuffers(...args),
+            'signatureMethod',
+            { value: undefined }
+          );
+        return { ...lasso, Server: { fromBuffers } } as unknown as typeof lasso;
+      };
+      let error: unknown;
+      try {
+        await world.server().catch((err: unknown) => (error = err));
+      } finally {
+        Saml.prototype['loadLasso'] = real;
+      }
+      expect(String(error)).to.match(/lasso\.js 0\.5\.0 or later/);
+    });
 
     it('twice on one server', async () => {
       const { dm } = await world.server();

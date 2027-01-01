@@ -3,9 +3,11 @@
  * cookies as one does: by path, and not across sites unless they say so.
  */
 import { execFileSync } from 'node:child_process';
+import { randomUUID, sign } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { deflateRawSync } from 'node:zlib';
 
 import type { Response as ExpressResponse } from 'express';
 import type { Context } from 'mocha';
@@ -40,13 +42,13 @@ interface IdpLogin {
 interface IdpLogout {
   session: unknown;
   initRequest(providerId?: string, method?: number): void;
-  buildRequestMsg(): { responseUrl: string };
+  buildRequestMsg(): { responseUrl: string; responseBody: string };
   processRequestMsg(query: string): void;
   validateRequest(): void;
 }
 interface Lasso {
   init(): boolean;
-  HttpMethod: { REDIRECT: number };
+  HttpMethod: { REDIRECT: number; SOAP: number };
   Server: {
     fromBuffers(...args: string[]): {
       addProviderFromBuffer(id: string, xml: string): void;
@@ -308,11 +310,48 @@ export class World {
 
   /** A logout the provider asks, for the session of one of its logins */
   async logoutRequest(browser: Browser, login: IdpLogin): Promise<string> {
+    return (await this.logoutMessage(browser, login, 'REDIRECT')).responseUrl;
+  }
+
+  /** The same over SOAP: the envelope the provider's server posts */
+  async soapLogout(
+    browser: Browser,
+    login: IdpLogin
+  ): Promise<{ url: string; envelope: string }> {
+    const { responseUrl, responseBody } = await this.logoutMessage(
+      browser,
+      login,
+      'SOAP'
+    );
+    return { url: responseUrl, envelope: responseBody };
+  }
+
+  private async logoutMessage(
+    browser: Browser,
+    login: IdpLogin,
+    binding: 'REDIRECT' | 'SOAP'
+  ): Promise<{ responseUrl: string; responseBody: string }> {
     const metadata = await browser.metadata();
     const logout = new this.lasso.Logout(this.idp(metadata));
     logout.session = login.session;
-    logout.initRequest(SP, this.lasso.HttpMethod.REDIRECT);
-    return logout.buildRequestMsg().responseUrl;
+    logout.initRequest(SP, this.lasso.HttpMethod[binding]);
+    return logout.buildRequestMsg();
+  }
+
+  /** A logout request Lasso would not write: any indexes, or none */
+  signedLogout(nameId: string, indexes: string[]): string {
+    const xml = `<samlp:LogoutRequest xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ID="_${randomUUID()}" Version="2.0" IssueInstant="${new Date().toISOString()}"><saml:Issuer>${IDP}</saml:Issuer><saml:NameID Format="${EMAIL}">${nameId}</saml:NameID>${indexes
+      .map(index => `<samlp:SessionIndex>${index}</samlp:SessionIndex>`)
+      .join('')}</samlp:LogoutRequest>`;
+    const query = `SAMLRequest=${encodeURIComponent(
+      deflateRawSync(xml).toString('base64')
+    )}&SigAlg=${encodeURIComponent('http://www.w3.org/2001/04/xmldsig-more#rsa-sha256')}`;
+    const signature = sign(
+      'sha256',
+      Buffer.from(query),
+      readFileSync(this.idpPair.key, 'utf8')
+    ).toString('base64');
+    return `${BASE_URL}/saml/slo?${query}&Signature=${encodeURIComponent(signature)}`;
   }
 
   /** What the provider makes of a logout request of this server */
