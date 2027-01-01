@@ -20,6 +20,7 @@ import type { DM } from '../../bin/index.js';
 import type { Hooks, LifecycleDue, TransitHandOver } from '../../hooks.js';
 import type { ChangeContext } from '../../lib/changeContext.js';
 import { extractLdapCode } from '../../lib/ldapCodes.js';
+import { emailDomain } from '../../lib/mailDomains.js';
 import type {
   AttributesList,
   AttributeValue,
@@ -690,7 +691,7 @@ export default class TwakeLifecycleEvents extends DmPlugin {
     }
     if (value !== undefined && this.isDeletedAt(attr))
       value = parseDeletedAt(value)?.toISOString();
-    if (domain) value = value?.split('@')[1];
+    if (domain) value = (value && emailDomain(value)) || undefined;
     return value;
   }
 

@@ -38,6 +38,7 @@ import {
   slugAt,
 } from '../../lib/instanceProviders.js';
 import { escapeLdapFilter, isChildOf, normalizeDn } from '../../lib/utils.js';
+import { emailDomain } from '../../lib/mailDomains.js';
 import type RabbitMq from '../rabbitmq.js';
 import { BaseResolver } from '../scim/baseResolver.js';
 import { scimOptionsOf } from '../scim/scim.options.js';
@@ -1448,11 +1449,6 @@ export default class ClouderyProvision extends DmPlugin {
     }
     return this.defaultLocale;
   }
-}
-
-function emailDomain(email: string): string {
-  const at = email.lastIndexOf('@');
-  return at >= 0 ? email.slice(at + 1) : '';
 }
 
 /** Reduce a stored workspace value to a bare FQDN, tolerating a protocol/path. */

@@ -84,6 +84,12 @@ describe('Enterprise rules', () => {
         .false;
     });
 
+    it('should refuse several @ or an empty local part', () => {
+      expect(mailInDomains('a@other.example@example.org', ['example.org'])).to
+        .be.false;
+      expect(mailInDomains('@example.org', ['example.org'])).to.be.false;
+    });
+
     it('should refuse an address without a host', () => {
       expect(mailInDomains('nobody', ['example.org'])).to.be.false;
     });

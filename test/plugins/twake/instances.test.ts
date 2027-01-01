@@ -1089,6 +1089,37 @@ describe('Twake instances plugin', function () {
       expect(rabbit.published.map(p => p.key)).to.deep.equal(['user.created']);
     });
 
+    it('takes the organization domain after the last @ of the mail', async () => {
+      await dm.ldap.add(`ou=acme2,${ORGS}`, {
+        objectClass: ['top', 'organizationalUnit'],
+        ou: 'acme2',
+      });
+      await dm.ldap.add(`ou=users,ou=acme2,${ORGS}`, {
+        objectClass: ['top', 'organizationalUnit'],
+        ou: 'users',
+      });
+      let asked: Record<string, unknown> = {};
+      search('inerinacme2.example.org')
+        .reply(200, { items: [] })
+        .post('/api/v1/instances', body => {
+          asked = body as Record<string, unknown>;
+          return true;
+        })
+        .reply(202, {});
+      await dm.ldap.add(
+        orgDnOf('acme2', 'in.erin'),
+        { ...person('in.erin'), mail: 'in.erin@other.example@acme.example' },
+        rest()
+      );
+      expect(asked).to.include({ org_domain: 'acme.example' });
+      for (const dn of [
+        orgDnOf('acme2', 'in.erin'),
+        `ou=users,ou=acme2,${ORGS}`,
+        `ou=acme2,${ORGS}`,
+      ])
+        await dm.ldap.delete(dn);
+    });
+
     it('names an organization member by its uid, its slug by uid and organization', async () => {
       await dm.ldap.add(`ou=acme1,${ORGS}`, {
         objectClass: ['top', 'organizationalUnit'],

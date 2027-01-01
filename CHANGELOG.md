@@ -21,6 +21,9 @@
 
 - `core/scim`, `core/ldap/bulkImport`: a server fault is named in the answer
   only under `--debug`, and logged.
+- `core/ldap/enterpriseRules`: an address with several `@` or an empty local
+  part is in no domain; `core/twake/instances` and
+  `core/twake/lifecycleEvents` read the domain after the last `@`.
 
 ## v2.15.6 (2027-01-01)
 

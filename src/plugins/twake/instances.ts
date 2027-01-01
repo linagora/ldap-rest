@@ -41,6 +41,7 @@ import type {
   SearchResult,
 } from '../../lib/ldapActions.js';
 import { extractLdapCode } from '../../lib/ldapCodes.js';
+import { emailDomain } from '../../lib/mailDomains.js';
 import { currentOperation } from '../../lib/operation.js';
 import {
   canonicalDn,
@@ -1280,7 +1281,7 @@ export default class TwakeInstances extends DmPlugin {
       (cozy ? this.settings.twake_instance_cozy_org_id : '') ||
       undefined;
     const orgDomain = match.groups?.org
-      ? email.split('@')[1]
+      ? emailDomain(email) || undefined
       : (cozy && this.settings.twake_instance_cozy_org_domain) || undefined;
     const offer = this.offers[matched.index];
     const id = this.id(uid, match);
