@@ -106,6 +106,8 @@ token: one issued at or after the logout survives, one issued before it is
 ended. A session that carries no issued-at to compare is ended, not let
 through. The mark is left in place for the whole retention — a later login
 does not clear it — so the logout keeps ending the sessions it was meant to.
+Logout tokens may arrive in any order: the mark keeps the latest logout and the
+latest deadline.
 
 A `sub` mark a release before 2.9.0 wrote holds the constant `1` instead of a
 time. It is read as a logout at the later of its deadline minus

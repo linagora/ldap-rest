@@ -36,6 +36,12 @@ export interface StoredRecord {
 }
 
 /**
+ * How many times an update starts over. Each failure is another write that
+ * succeeded, so only as many writers of one key at once could exhaust it.
+ */
+const UPDATE_TRIES = 50;
+
+/**
  * A backend no retry can make work, such as a driver that is not installed:
  * thrown by `open`, it stops the server where any other failure is retried.
  */
@@ -57,6 +63,20 @@ export default abstract class Store {
   protected abstract load(key: string): Promise<StoredRecord | null>;
   /** Write one record, replacing whatever was there. */
   protected abstract save(key: string, record: StoredRecord): Promise<void>;
+  /**
+   * Read one record and write what `next` makes of it, unless another write
+   * got in between: one attempt, which `update` repeats.
+   *
+   * `next` is given null for a key that holds nothing readable, and answers
+   * null to leave what is there. The write must be conditional in the backend
+   * itself: a check made here says nothing of another instance's write.
+   *
+   * @returns false when another write got in first, nothing being written
+   */
+  protected abstract tryUpdate(
+    key: string,
+    next: (current: StoredRecord | null) => StoredRecord | null
+  ): Promise<boolean>;
   /** Drop one key. A key that is not there is not an error. */
   protected abstract drop(key: string): Promise<void>;
   /** Drop every expired record. Returns how many went. */
@@ -179,6 +199,38 @@ export default abstract class Store {
     deadline: number
   ): Promise<void> {
     await this.save(Store.scoped(namespace, key), { value, deadline });
+  }
+
+  /**
+   * Replace the record under this key by what `merge` makes of it, with no
+   * write of another instance lost in between, where `set` overwrites blindly.
+   *
+   * `merge` is given null when nothing is kept, a record past its deadline
+   * included. It runs again on the new record whenever another write got in
+   * first, so it must have no effect of its own.
+   *
+   * Rejects when the backend cannot answer, or when other writes keep getting
+   * in first: the caller then knows nothing was kept.
+   */
+  async update(
+    namespace: string,
+    key: string,
+    merge: (current: StoredRecord | null) => StoredRecord
+  ): Promise<void> {
+    const scoped = Store.scoped(namespace, key);
+    const next = (kept: StoredRecord | null): StoredRecord | null => {
+      const current = kept && kept.deadline > Date.now() ? kept : null;
+      const record = merge(current);
+      return current?.value === record.value &&
+        current.deadline === record.deadline
+        ? null
+        : record;
+    };
+    for (let tries = 0; tries < UPDATE_TRIES; tries++)
+      if (await this.tryUpdate(scoped, next)) return;
+    throw new Error(
+      `${this.name}: cannot update a record: another write got in first ${UPDATE_TRIES} times`
+    );
   }
 
   /** Forget this key. */

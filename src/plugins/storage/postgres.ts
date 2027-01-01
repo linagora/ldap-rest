@@ -205,6 +205,46 @@ export default class PostgresStore extends Store {
     }
   }
 
+  /**
+   * The row is written only as it was read: PostgreSQL judges the condition
+   * again on the row another write has just committed.
+   */
+  protected async tryUpdate(
+    key: string,
+    next: (current: StoredRecord | null) => StoredRecord | null
+  ): Promise<boolean> {
+    const parts = PostgresStore.parts(key);
+    if (!parts)
+      throw new Error(`${this.name}: cannot keep a key holding a NUL`);
+    const kept = await this.load(key);
+    const record = next(kept);
+    if (!record) return true;
+    const values = [...parts, record.value, new Date(record.deadline)];
+    try {
+      const pool = await this.pool();
+      // To the millisecond, which is all a deadline read here holds
+      const res = kept
+        ? await pool.query(
+            `UPDATE ${this.quoted} SET value = $3, expires_at = $4
+              WHERE namespace = $1 AND key = $2 AND value = $5
+              AND date_trunc('milliseconds', expires_at) = $6`,
+            [...values, kept.value, new Date(kept.deadline)]
+          )
+        : await pool.query(
+            `INSERT INTO ${this.quoted}
+              (namespace, key, value, expires_at) VALUES ($1, $2, $3, $4)
+              ON CONFLICT (namespace, key) DO NOTHING`,
+            values
+          );
+      return res.rowCount === 1;
+    } catch (err) {
+      this.logger.warn(
+        `${this.name}: cannot write a record: ${errorText(err)}`
+      );
+      throw err;
+    }
+  }
+
   protected async drop(key: string): Promise<void> {
     const parts = PostgresStore.parts(key);
     if (!parts) return;

@@ -53,7 +53,9 @@ the plugin does not create it, and will not write into a branch that is not
 there.
 
 Suited to a deployment that already replicates its directory and wants the
-records to follow, and to one where no other store is available.
+records to follow, and to one where no other store is available. Several
+instances must write to the same provider: two providers taking writes at once
+(multi-provider replication) cannot order two updates of one record.
 
 ### `file`
 
@@ -94,7 +96,8 @@ fails.
 
 One key per record, `--storage-valkey-prefix` followed by the namespace and
 the key, expiring with the record: nothing is left to sweep. Works with Redis
-too. Needs the optional `iovalkey` package.
+too. Needs the optional `iovalkey` package. A Back-Channel Logout mark is
+written by a script: a user restricted by ACL needs the `EVAL` command.
 
 **The instance must not evict.** An instance configured as a cache
 (`allkeys-lru`, `volatile-lru` and the like) drops keys under memory pressure,
@@ -144,6 +147,17 @@ const storage = this.requirePlugin<Storage>('storage');
 await storage.store.set('myplugin', key, value, Date.now() + 3600_000);
 const kept = await storage.store.get('myplugin', key); // null once expired
 await storage.store.delete('myplugin', key);
+```
+
+`set` overwrites whatever is there. When the new record depends on the kept
+one, `update` computes it and writes it with no write of another instance lost
+in between; its function may run several times:
+
+```ts
+await storage.store.update('myplugin', key, kept => ({
+  value: String(Math.max(Number(kept?.value ?? 0), candidate)),
+  deadline: Date.now() + 3600_000,
+}));
 ```
 
 `requirePlugin` warns and answers `null` when storage is absent, which is

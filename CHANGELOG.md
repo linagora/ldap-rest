@@ -17,6 +17,11 @@
   `nodejs_eventloop_utilization_summary` and
   `nodejs_eventloop_utilization_histogram` are added.
 
+### Security
+
+- `core/bcl`: an older logout token delivered after a newer one no longer
+  revives the sessions the newer one ended.
+
 ## v2.15.6 (2027-01-01)
 
 ### Security

@@ -95,7 +95,41 @@ export default class FileStore extends Store {
     }
   }
 
-  protected async save(key: string, record: StoredRecord): Promise<void> {
+  /** The last operation queued on each key being written. */
+  private queues = new Map<string, Promise<unknown>>();
+
+  /**
+   * Run `work` once what was queued on this key is over, so an update reads
+   * and writes with no write in between. Within this process, which is what
+   * this backend is for: a directory is not shared between instances.
+   */
+  private alone<T>(key: string, work: () => Promise<T>): Promise<T> {
+    const run = (this.queues.get(key) ?? Promise.resolve()).then(work);
+    const over = run
+      .catch(() => undefined)
+      .then(() => {
+        if (this.queues.get(key) === over) this.queues.delete(key);
+      });
+    this.queues.set(key, over);
+    return run;
+  }
+
+  protected save(key: string, record: StoredRecord): Promise<void> {
+    return this.alone(key, () => this.write(key, record));
+  }
+
+  protected tryUpdate(
+    key: string,
+    next: (current: StoredRecord | null) => StoredRecord | null
+  ): Promise<boolean> {
+    return this.alone(key, async () => {
+      const record = next(await this.load(key));
+      if (record) await this.write(key, record);
+      return true;
+    });
+  }
+
+  private async write(key: string, record: StoredRecord): Promise<void> {
     await this.ready();
     const target = this.path(key);
     const tmp = `${target}.${process.pid}.tmp`;
@@ -113,7 +147,11 @@ export default class FileStore extends Store {
     }
   }
 
-  protected async drop(key: string): Promise<void> {
+  protected drop(key: string): Promise<void> {
+    return this.alone(key, () => this.remove(key));
+  }
+
+  private async remove(key: string): Promise<void> {
     await fs.unlink(this.path(key)).catch((err: { code?: string }) => {
       // Not there is the ordinary outcome; anything else leaves a record
       // standing that its owner believes gone.

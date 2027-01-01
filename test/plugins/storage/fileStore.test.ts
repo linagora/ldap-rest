@@ -19,6 +19,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { expect } from 'chai';
 
 import FileStore from '../../../src/plugins/storage/file';
+import { itUpdatesAtomically } from '../../helpers/storeUpdate';
 
 const quiet = {
   warn: (): void => undefined,
@@ -116,6 +117,29 @@ describe('Keyed storage, in files', function () {
     );
     expect(await fs.readdir(dir)).to.not.include('abandoned.tmp');
     expect(await store.get('bcl', 'k1')).to.equal('hello');
+  });
+
+  // One instance: a directory is not shared between several
+  itUpdatesAtomically(() => [store]);
+
+  it('should raise an update it could not write', async () => {
+    const real = fs.rename;
+    fs.rename = (): Promise<void> => Promise.reject(new Error('disk full'));
+    let raised: unknown;
+    try {
+      await store.update('bcl', 'unwritten', () => ({
+        value: 'v',
+        deadline: inAnHour(),
+      }));
+    } catch (err) {
+      raised = err;
+    } finally {
+      fs.rename = real;
+    }
+    expect(String(raised)).to.match(/disk full/);
+    // And the key is not stuck behind the failure
+    await store.set('bcl', 'unwritten', 'later', inAnHour());
+    expect(await store.get('bcl', 'unwritten')).to.equal('later');
   });
 
   it('should not let a colon in a namespace reach another consumer', async () => {

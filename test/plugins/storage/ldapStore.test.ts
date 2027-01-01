@@ -13,10 +13,12 @@ import { DM } from '../../../src/bin';
 import LdapStore from '../../../src/plugins/storage/ldap';
 import type { SearchResult } from '../../../src/lib/ldapActions';
 import { skipIfMissingEnvVars, LDAP_ENV_VARS } from '../../helpers/env';
+import { itUpdatesAtomically } from '../../helpers/storeUpdate';
 
 describe('Keyed storage, in the directory', function () {
   let server: DM;
   let store: LdapStore;
+  let other: LdapStore;
   let branch: string;
   const inAnHour = (): number => Date.now() + 3600_000;
 
@@ -36,6 +38,7 @@ describe('Keyed storage, in the directory', function () {
       })
       .catch(() => undefined);
     store = new LdapStore(server, branch, 'applicationProcess');
+    other = new LdapStore(server, branch, 'applicationProcess');
   });
 
   after(async () => {
@@ -82,6 +85,8 @@ describe('Keyed storage, in the directory', function () {
     await store.delete('bcl', 'k2');
     expect(await store.get('bcl', 'k2')).to.equal(null);
   });
+
+  itUpdatesAtomically(() => [store, other]);
 
   it('should reclaim what expired and leave the rest', async () => {
     await store.set('bcl', 'swept', 'gone', Date.now() - 1000);

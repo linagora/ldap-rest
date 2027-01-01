@@ -38,6 +38,11 @@ declare module 'iovalkey' {
       expiryMode: 'PX',
       time: number
     ): Promise<unknown>;
+    eval(
+      script: string,
+      numkeys: number,
+      ...args: (string | number)[]
+    ): Promise<unknown>;
     del(...keys: string[]): Promise<number>;
     ping(): Promise<string>;
     exists(...keys: string[]): Promise<number>;

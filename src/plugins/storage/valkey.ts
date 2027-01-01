@@ -27,6 +27,15 @@ import { outsideAnyRequest } from '../../lib/requestContext.js';
 type IoValkey = typeof import('iovalkey');
 type Client = InstanceType<IoValkey['Valkey']>;
 
+/**
+ * Write a key only while it still holds what was read, the empty string
+ * standing for a key that is not there.
+ */
+const REPLACE_AS_READ = `
+if (redis.call('GET', KEYS[1]) or '') ~= ARGV[1] then return 0 end
+redis.call('SET', KEYS[1], ARGV[2], 'PX', ARGV[3])
+return 1`;
+
 const errorText = (err: unknown): string =>
   err instanceof Error ? err.message : JSON.stringify(err);
 
@@ -177,6 +186,33 @@ export default class ValkeyStore extends Store {
     } catch (err) {
       this.logger.warn(
         `${this.name}: cannot write a record: ${errorText(err)}`
+      );
+      throw err;
+    }
+  }
+
+  /** A script, and not `WATCH`, which would watch for the whole connection. */
+  protected async tryUpdate(
+    key: string,
+    next: (current: StoredRecord | null) => StoredRecord | null
+  ): Promise<boolean> {
+    try {
+      const client = await this.client();
+      const kept = (await client.get(this.key(key))) ?? '';
+      const record = next(ValkeyStore.decodeRecord(kept));
+      if (!record) return true;
+      const written = await client.eval(
+        REPLACE_AS_READ,
+        1,
+        this.key(key),
+        kept,
+        ValkeyStore.encodeRecord(key, record),
+        Math.max(1, Math.ceil(record.deadline - Date.now()))
+      );
+      return written === 1;
+    } catch (err) {
+      this.logger.warn(
+        `${this.name}: cannot update a record: ${errorText(err)}`
       );
       throw err;
     }

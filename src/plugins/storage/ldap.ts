@@ -19,7 +19,7 @@ import { createHash } from 'node:crypto';
 
 import Store, { type StoredRecord } from '../../lib/storage/store.js';
 import type { DM } from '../../bin/index.js';
-import type { SearchResult } from '../../lib/ldapActions.js';
+import type { AttributesList, SearchResult } from '../../lib/ldapActions.js';
 
 const errorText = (err: unknown): string =>
   err instanceof Error ? err.message : JSON.stringify(err);
@@ -41,7 +41,21 @@ export default class LdapStore extends Store {
     return `cn=${createHash('sha256').update(key).digest('hex')},${this.base}`;
   }
 
+  private entry(dn: string, description: string): AttributesList {
+    return {
+      objectClass: ['top', this.objectClass],
+      cn: dn.slice(3, dn.indexOf(',')),
+      description,
+    };
+  }
+
   protected async load(key: string): Promise<StoredRecord | null> {
+    const kept = await this.read(key);
+    return kept && LdapStore.decodeRecord(kept);
+  }
+
+  /** The `description` of the entry as it stands, or null without an entry. */
+  private async read(key: string): Promise<string[] | null> {
     try {
       // As the server: the plugins' own storage, not the caller's data
       const res = (await this.server.ldap.system.search(
@@ -49,7 +63,7 @@ export default class LdapStore extends Store {
         this.dn(key)
       )) as SearchResult;
       const entry = res.searchEntries?.[0];
-      return entry ? LdapStore.decodeRecord(entry.description) : null;
+      return entry ? [entry.description ?? []].flat().map(String) : null;
     } catch (err) {
       // 32 is noSuchObject, the ordinary "absent" outcome. Read the code and
       // not the sentence: the sentence is one this repository writes about
@@ -66,11 +80,7 @@ export default class LdapStore extends Store {
     const description = LdapStore.encodeRecord(key, record);
     try {
       // As the server: the plugins' own storage, not the caller's data
-      await this.server.ldap.system.add(dn, {
-        objectClass: ['top', this.objectClass],
-        cn: dn.slice(3, dn.indexOf(',')),
-        description,
-      });
+      await this.server.ldap.system.add(dn, this.entry(dn, description));
     } catch (err) {
       // 68 is entryAlreadyExists, the ordinary case when a record is written
       // twice: the later one wins. Anything else is a write that did not
@@ -83,6 +93,43 @@ export default class LdapStore extends Store {
       }
       // As the server: the plugins' own storage, not the caller's data
       await this.server.ldap.system.modify(dn, { replace: { description } });
+    }
+  }
+
+  /**
+   * The value read is deleted by name in the same modify that adds the new
+   * one: the directory applies both or neither, and refuses them once another
+   * write has replaced that value.
+   */
+  protected async tryUpdate(
+    key: string,
+    next: (current: StoredRecord | null) => StoredRecord | null
+  ): Promise<boolean> {
+    const dn = this.dn(key);
+    const kept = await this.read(key);
+    const record = next(kept && LdapStore.decodeRecord(kept));
+    if (!record) return true;
+    const description = LdapStore.encodeRecord(key, record);
+    try {
+      if (kept)
+        // As the server: the plugins' own storage, not the caller's data
+        await this.server.ldap.system.modify(dn, {
+          add: { description },
+          ...(kept.length ? { delete: { description: kept } } : {}),
+        });
+      // As the server: the plugins' own storage, not the caller's data
+      else await this.server.ldap.system.add(dn, this.entry(dn, description));
+      return true;
+    } catch (err) {
+      // Another write got in first: the value read is gone (16), the new one
+      // is already there (20), the entry went (32) or came (68).
+      const code = (err as { code?: number })?.code;
+      if (code !== undefined && (kept ? [16, 20, 32] : [68]).includes(code))
+        return false;
+      this.logger.warn(
+        `${this.name}: cannot write a record: ${errorText(err)}`
+      );
+      throw err;
     }
   }
 

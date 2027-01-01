@@ -139,6 +139,30 @@ export default class Bcl extends DmPlugin {
     return token.iat ?? Math.floor(Date.now() / 1000);
   }
 
+  /**
+   * The `sub` mark to keep once a logout issued at `since` is known: the
+   * later logout and the later deadline, whatever order the tokens come in.
+   *
+   * A legacy mark (see `oidcsessionvalid`) says only that its logout is past:
+   * it is dated now, so no session it ended comes back. A mark nothing can be
+   * read from ends every session, and keeps doing so.
+   */
+  private static laterMark(
+    kept: StoredRecord | null,
+    since: number,
+    deadline: number
+  ): StoredRecord {
+    if (!kept) return { value: String(since), deadline };
+    const logout =
+      kept.value === '1' ? Math.floor(Date.now() / 1000) : Number(kept.value);
+    return {
+      value: Number.isFinite(logout)
+        ? String(Math.max(logout, since))
+        : kept.value,
+      deadline: Math.max(kept.deadline, deadline),
+    };
+  }
+
   hooks = {
     oidclogouttoken: async (token: OidcLogoutToken): Promise<void> => {
       const keys = Bcl.keys(token);
@@ -156,9 +180,15 @@ export default class Bcl extends DmPlugin {
       // Failures are not swallowed: `openidconnect` turns them into the 400
       // that makes a provider retry, rather than a 204 about a logout
       // nothing kept.
-      const since = String(Bcl.logoutTime(token));
+      const since = Bcl.logoutTime(token);
       await Promise.all(
-        keys.map(({ key }) => this.store.set(NAMESPACE, key, since, deadline))
+        keys.map(({ kind, key }) =>
+          kind === 'sub'
+            ? this.store.update(NAMESPACE, key, kept =>
+                Bcl.laterMark(kept, since, deadline)
+              )
+            : this.store.set(NAMESPACE, key, String(since), deadline)
+        )
       );
     },
 

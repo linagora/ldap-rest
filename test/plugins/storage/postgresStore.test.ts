@@ -13,6 +13,7 @@ import { Pool } from 'pg';
 import { UnusableBackend } from '../../../src/lib/storage/store';
 import PostgresStore from '../../../src/plugins/storage/postgres';
 import { skipIfMissingEnvVars } from '../../helpers/env';
+import { itUpdatesAtomically } from '../../helpers/storeUpdate';
 
 const warnings: string[] = [];
 const logger = {
@@ -27,6 +28,7 @@ describe('Keyed storage, in PostgreSQL', function () {
   let url: string;
   let admin: Pool;
   let store: PostgresStore;
+  let other: PostgresStore;
   const inAnHour = (): number => Date.now() + 3600_000;
 
   before(async function () {
@@ -36,9 +38,11 @@ describe('Keyed storage, in PostgreSQL', function () {
     await admin.query(`DROP TABLE IF EXISTS ${table}`);
     store = new PostgresStore(logger, url, table);
     await store.open();
+    other = new PostgresStore(logger, url, table);
   });
 
   after(async () => {
+    await other?.close();
     await store?.close();
     await admin?.query(`DROP TABLE IF EXISTS ${table}`).catch(() => undefined);
     await admin?.end();
@@ -117,6 +121,20 @@ describe('Keyed storage, in PostgreSQL', function () {
     }
     expect(raised, 'a write that did not happen is raised').to.be.an('error');
     expect(await store.get('bcl', 'a\u0000b')).to.equal(null);
+  });
+
+  itUpdatesAtomically(() => [store, other]);
+
+  it('should update a record whose deadline was written to the microsecond', async () => {
+    await admin.query(
+      `INSERT INTO ${table} VALUES ('bcl', 'micro', '1',
+        now() + interval '1 hour' + interval '1 microsecond')`
+    );
+    await store.update('bcl', 'micro', kept => ({
+      value: '2',
+      deadline: (kept?.deadline ?? 0) + 1,
+    }));
+    expect(await store.get('bcl', 'micro')).to.equal('2');
   });
 
   it('should reclaim what expired and leave the rest', async () => {

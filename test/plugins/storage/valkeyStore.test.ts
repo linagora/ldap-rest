@@ -12,6 +12,7 @@ import { Valkey } from 'iovalkey';
 import { UnusableBackend } from '../../../src/lib/storage/store';
 import ValkeyStore from '../../../src/plugins/storage/valkey';
 import { skipIfMissingEnvVars } from '../../helpers/env';
+import { itUpdatesAtomically } from '../../helpers/storeUpdate';
 
 const warnings: string[] = [];
 const logger = {
@@ -25,6 +26,7 @@ describe('Keyed storage, in Valkey', function () {
   const prefix = 'ldap-rest-test:';
   let admin: Valkey;
   let store: ValkeyStore;
+  let other: ValkeyStore;
   const inAnHour = (): number => Date.now() + 3600_000;
 
   const clean = async (): Promise<void> => {
@@ -39,9 +41,11 @@ describe('Keyed storage, in Valkey', function () {
     await clean();
     store = new ValkeyStore(logger, url, prefix);
     await store.open();
+    other = new ValkeyStore(logger, url, prefix);
   });
 
   after(async () => {
+    await other?.close();
     await store?.close();
     if (admin) {
       await clean();
@@ -115,6 +119,19 @@ describe('Keyed storage, in Valkey', function () {
       60_000
     );
     expect(await store.get('bcl', 'drift')).to.equal(null);
+  });
+
+  itUpdatesAtomically(() => [store, other]);
+
+  it('should expire an updated key with the record', async () => {
+    await store.update('bcl', 'updated', () => ({
+      value: 'v',
+      deadline: Date.now() + 60_000,
+    }));
+    expect(await admin.pttl(`${prefix}bcl\u0000updated`)).to.be.within(
+      55_000,
+      60_000
+    );
   });
 
   it('should forget a key on demand', async () => {

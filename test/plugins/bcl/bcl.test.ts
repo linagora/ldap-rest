@@ -246,6 +246,67 @@ describe('Back-Channel Logout, over the shared store', function () {
     ).to.equal(true);
   });
 
+  it('should not let an older logout token undo a newer one', async () => {
+    await record({ iss: ISS, sub: 'erin', iat: 200 });
+    await record({ iss: ISS, sub: 'erin', iat: 100 });
+    expect(
+      await alive({ iss: ISS, sub: 'erin', iat: 150 }),
+      'ended by the newer logout, delivered first'
+    ).to.equal(false);
+    expect(await alive({ iss: ISS, sub: 'erin', iat: 200 })).to.equal(true);
+    // Compared as numbers: as strings, '99' is after '1000'
+    await record({ iss: ISS, sub: 'erin', iat: 1000 });
+    await record({ iss: ISS, sub: 'erin', iat: 99 });
+    expect(await alive({ iss: ISS, sub: 'erin', iat: 999 })).to.equal(false);
+  });
+
+  it('should keep the newest of the logouts delivered at once', async () => {
+    const iats = [500, 1000, 99, 700, 100, 300];
+    await Promise.all(iats.map(iat => record({ iss: ISS, sub: 'frank', iat })));
+    expect(await alive({ iss: ISS, sub: 'frank', iat: 999 })).to.equal(false);
+    expect(await alive({ iss: ISS, sub: 'frank', iat: 1000 })).to.equal(true);
+  });
+
+  it('should never bring the deadline of a sub mark forward', async () => {
+    const key = `${ISS}|sub|grace`;
+    const deadline = Date.now() + 2 * 3600_000;
+    await storage.store.set('bcl', key, '100', deadline);
+    await record({ iss: ISS, sub: 'grace', iat: 200 });
+    expect(await storage.store.getRecord('bcl', key)).to.deep.equal({
+      value: '200',
+      deadline,
+    });
+  });
+
+  it('should keep ending every session on a mark it cannot read', async () => {
+    const key = `${ISS}|sub|heidi`;
+    await storage.store.set('bcl', key, 'garbled', Date.now() + 1000);
+    await record({ iss: ISS, sub: 'heidi', iat: 100 });
+    const kept = await storage.store.getRecord('bcl', key);
+    expect(kept?.value).to.equal('garbled');
+    expect(kept?.deadline, 'as long as the new logout').to.be.greaterThan(
+      Date.now() + 3500_000
+    );
+    expect(await alive({ iss: ISS, sub: 'heidi', iat: 5000 })).to.equal(false);
+  });
+
+  it('should raise a sub logout the store did not keep', async () => {
+    // What makes `openidconnect` answer 400, and the provider retry.
+    const store = storage.store;
+    const real = store.update.bind(store);
+    store.update = (): Promise<void> =>
+      Promise.reject(new Error('store unreachable'));
+    let raised: unknown;
+    try {
+      await record({ iss: ISS, sub: 'ivan', iat: 100 });
+    } catch (err) {
+      raised = err;
+    } finally {
+      store.update = real;
+    }
+    expect(String(raised)).to.match(/store unreachable/);
+  });
+
   describe('a legacy sub mark, the constant "1" a release before 2.9.0 wrote', () => {
     // Retention is 3600 s in this suite, so a mark written at W has the
     // deadline W + 3600 s. The Bcl instance was built in `before()`, so a
@@ -311,6 +372,18 @@ describe('Back-Channel Logout, over the shared store', function () {
         await alive({ iss: ISS, sub: 'lowered', iat: suiteStart - 10 })
       ).to.equal(false);
       expect(await alive({ iss: ISS, sub: 'lowered', iat: now() })).to.equal(
+        true
+      );
+    });
+
+    it('is not undone by an older logout token delivered late', async () => {
+      await writtenAgo('late', 600);
+      await record({ iss: ISS, sub: 'late', iat: 100 });
+      expect(
+        await alive({ iss: ISS, sub: 'late', iat: suiteStart - 10 }),
+        'ended by the legacy mark'
+      ).to.equal(false);
+      expect(await alive({ iss: ISS, sub: 'late', iat: now() + 1 })).to.equal(
         true
       );
     });
