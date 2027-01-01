@@ -21,11 +21,14 @@ import type { BranchPermissions } from '../../config/args.js';
 import type { DmRequest } from '../../lib/auth/base.js';
 import AuthzBase, { mostSpecificBranchRule } from '../../lib/authz/base.js';
 import { AuthzRefusedError } from '../../lib/errors.js';
+import { schemaForHiding } from '../../lib/hiddenAttributes.js';
 import { filterAttributeKey } from '../../lib/ldapFilter.js';
+import type { SchemaIndex } from '../../lib/ldapSchema.js';
 import {
   escapeLdapFilter,
   isDnInBranch,
   isDummyMemberDn,
+  knownAttributeName,
   normalizeDn,
   organizationLink,
 } from '../../lib/utils.js';
@@ -399,12 +402,14 @@ export default class AuthzLinid1 extends AuthzBase {
         );
       };
 
+      const index = await this.memberTypesIndex();
       for (const [key, entry] of delegated) {
         if (keptDns.has(key) || touchesReduced) continue;
         const delegations = this.delegationsOf(entry, attr);
         if (!delegationsIntersect(branches, delegations)) continue;
         const copy = { ...entry };
-        await this.keepManagedMembers(copy, delegations, manages);
+        if (!(await this.keepManagedMembers(copy, delegations, manages, index)))
+          continue;
         if (widenedLink && linkAttr) delete copy[linkAttr];
         if (widenedObjectClass) delete copy.objectClass;
         entries.push(copy);
@@ -563,6 +568,65 @@ export default class AuthzLinid1 extends AuthzBase {
   }
 
   /**
+   * The directory schema, to tell the member and owner values of an answer.
+   * When it cannot be read, the last one read is used, if any.
+   */
+  private async memberTypesIndex(): Promise<SchemaIndex | undefined> {
+    try {
+      return await schemaForHiding(() => this.server.ldap.schemaIndex());
+    } catch (err) {
+      this.logger.debug(
+        // eslint-disable-next-line @typescript-eslint/restrict-template-expressions
+        `AuthzLinid1: could not resolve member attribute types: ${err}`
+      );
+      return this.server.ldap.lastSchemaIndex();
+    }
+  }
+
+  /**
+   * Whether an attribute of an answered group holds members or owners: the
+   * directory may answer under the name the client asked, which may be the
+   * OID, an alias or a subtype, in any case and with options.
+   *
+   * @param name attribute description, as the entry carries it
+   * @param index the directory schema, when one was read
+   * @returns undefined when it cannot be told: neither the directory schema
+   *          nor this server's configuration knows the name
+   */
+  private holdsMembers(name: string, index?: SchemaIndex): boolean | undefined {
+    const { members, owners } = this.groupAttributes();
+    const reduced = [members, owners].map(filterAttributeKey);
+    const key = filterAttributeKey(name);
+    if (reduced.includes(key)) return true;
+
+    const seen = new Set<string>();
+    let type = index?.getAttributeType(key);
+    while (type && !seen.has(type.oid)) {
+      seen.add(type.oid);
+      if (
+        [type.oid, ...type.names].some(n => reduced.includes(n.toLowerCase()))
+      )
+        return true;
+      if (!type.sup) return false;
+      type = index?.getAttributeType(type.sup);
+    }
+
+    const known = knownAttributeName(key);
+    if (known) return reduced.includes(known.toLowerCase());
+    const groups = this.server.loadedPlugins['ldapGroups'] as
+      { schema?: Schema } | undefined;
+    const declared = [
+      'dn',
+      this.groupAdminAttr,
+      this.config.ldap_organization_link_attribute ?? '',
+      ...Object.keys(groups?.schema?.attributes ?? {}),
+    ];
+    return declared.some(n => filterAttributeKey(n) === key)
+      ? false
+      : undefined;
+  }
+
+  /**
    * Whether `dn` is in a branch only its organization's administrators read.
    *
    * @param dn the DN to judge
@@ -582,16 +646,27 @@ export default class AuthzLinid1 extends AuthzBase {
    * @param entry group entry about to be answered
    * @param delegations the organizations the group delegates to
    * @param manages tells whether a member's organization is one of them
+   * @param index the directory schema, when one was read
+   * @returns false when an attribute may hold members without our knowing:
+   *          the entry must not be answered
    */
   private async keepManagedMembers(
     entry: AttributesList,
     delegations: string[],
-    manages: (dn: string, delegations: string[]) => Promise<boolean>
-  ): Promise<void> {
-    const { members, owners } = this.groupAttributes();
-    for (const attr of new Set([members, owners])) {
-      const value = entry[attr];
+    manages: (dn: string, delegations: string[]) => Promise<boolean>,
+    index?: SchemaIndex
+  ): Promise<boolean> {
+    for (const [attr, value] of Object.entries(entry)) {
       if (value === undefined || value === null) continue;
+      const reduced = this.holdsMembers(attr, index);
+      if (reduced === undefined) {
+        this.logger.debug(
+          `AuthzLinid1: leaving out ${String(entry.dn)}, whose attribute ` +
+            `${attr} may hold members`
+        );
+        return false;
+      }
+      if (!reduced) continue;
       const kept: string[] = [];
       for (const dn of (Array.isArray(value) ? value : [value]).map(String))
         if (await manages(dn, delegations)) kept.push(dn);
@@ -599,6 +674,7 @@ export default class AuthzLinid1 extends AuthzBase {
       if (kept.length === 0) delete entry[attr];
       else entry[attr] = Array.isArray(value) ? kept : kept[0];
     }
+    return true;
   }
 
   /** The organizations a group delegates membership management to. */

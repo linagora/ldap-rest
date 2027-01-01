@@ -17,6 +17,7 @@ import AuthzLinid1 from '../../../src/plugins/auth/authzLinid1';
 import AuthzScope from '../../../src/plugins/auth/authzScope';
 import LdapGroups from '../../../src/plugins/ldap/groups';
 import LdapOrganizations from '../../../src/plugins/ldap/organizations';
+import { parseSchema, SchemaIndex } from '../../../src/lib/ldapSchema';
 import { skipIfMissingEnvVars } from '../../helpers/env';
 
 class TestAuthPlugin extends AuthBase {
@@ -470,6 +471,153 @@ describe('AuthzLinid1 group delegation', function () {
         .get(`/api/v1/ldap/groups/${GROUP}`)
         .set(as(HR_ADMIN));
       expect(res.status).to.equal(404);
+    });
+  });
+
+  describe('a directory answering under another name', () => {
+    type Answer = Record<string, unknown>;
+
+    /** What the hook leaves of the group for Sophie, answered as `attributes`. */
+    const judge = async (
+      attributes: Answer,
+      caller = SOPHIE
+    ): Promise<Answer | undefined> => {
+      const dn = `cn=${GROUP},${groupBranch}`;
+      const [result] = (await server.hookBus.chain('ldapsearchfilter', [
+        {
+          searchEntries: [
+            {
+              dn,
+              cn: GROUP,
+              twakeDepartmentLink: top,
+              twakeGroupAdminOrgLink: [sales, engineering],
+              ...attributes,
+            },
+          ],
+          searchReferences: [],
+        },
+        { user: caller },
+        { filter: '(objectClass=*)' },
+      ] as never)) as unknown as [{ searchEntries: Answer[] }];
+      return result.searchEntries[0];
+    };
+
+    /** Run `test` with `read` as the schema read, and none read before. */
+    const withSchema = async (
+      read: () => Promise<SchemaIndex>,
+      test: () => Promise<void>
+    ): Promise<void> => {
+      const ldap = server.ldap as unknown as {
+        schemaIndex?: unknown;
+        lastSchemaIndex?: unknown;
+      };
+      ldap.schemaIndex = read;
+      ldap.lastSchemaIndex = () => undefined;
+      try {
+        await test();
+      } finally {
+        delete ldap.schemaIndex;
+        delete ldap.lastSchemaIndex;
+      }
+    };
+    const unreadable = async (): Promise<SchemaIndex> => {
+      throw new Error('subschema unreadable');
+    };
+
+    for (const name of [
+      '2.5.4.31',
+      'OID.2.5.4.31',
+      'MEMBER',
+      'member;x-foo',
+      '2.5.4.32',
+      'Owner;x-foo',
+    ])
+      it(`trims ${name}`, async () => {
+        const entry = await judge({ [name]: [dnOf(ALICE), dnOf(CAROL)] });
+        expect(entry?.[name]).to.deep.equal([dnOf(ALICE)]);
+      });
+
+    it('trims every name of the type in one entry', async () => {
+      const entry = await judge({
+        member: [dnOf(ALICE), dnOf(CAROL)],
+        '2.5.4.31': [dnOf(CAROL)],
+      });
+      expect(entry?.member).to.deep.equal([dnOf(ALICE)]);
+      expect(entry).to.not.have.property('2.5.4.31');
+    });
+
+    it('trims an alias and a subtype the schema declares', () =>
+      withSchema(
+        async () =>
+          new SchemaIndex(
+            parseSchema({
+              attributeTypes: [
+                "( 2.5.4.49 NAME 'distinguishedName' )",
+                "( 2.5.4.31 NAME ( 'member' 'groupMember' ) SUP distinguishedName )",
+                "( 1.1.2.1 NAME 'guestMember' SUP member )",
+                "( 1.1.2.2 NAME 'seeAlso' SUP distinguishedName )",
+              ],
+            })
+          ),
+        async () => {
+          const values = [dnOf(ALICE), dnOf(CAROL)];
+          const entry = await judge({
+            groupmember: values,
+            guestMember: values,
+            seeAlso: values,
+          });
+          expect(entry?.groupmember).to.deep.equal([dnOf(ALICE)]);
+          expect(entry?.guestMember).to.deep.equal([dnOf(ALICE)]);
+          expect(entry?.seeAlso).to.deep.equal(values);
+        }
+      ));
+
+    it('leaves the answer whole for the administrator of the group', async () => {
+      const values = [dnOf(ALICE), dnOf(CAROL)];
+      const entry = await judge({ '2.5.4.31': values }, ADMIN);
+      expect(entry?.['2.5.4.31']).to.deep.equal(values);
+    });
+
+    for (const [state, read] of [
+      ['cannot be read', unreadable],
+      [
+        'lists no attribute types',
+        async (): Promise<SchemaIndex> => new SchemaIndex(parseSchema({})),
+      ],
+    ] as [string, () => Promise<SchemaIndex>][])
+      describe(`when the schema ${state}`, () => {
+        it('still trims the ordinary names', () =>
+          withSchema(read, async () => {
+            const entry = await judge({
+              objectClass: ['top', 'groupOfNames'],
+              description: 'Everyone',
+              member: [dnOf(ALICE), dnOf(CAROL)],
+              'OWNER;x-foo': [dnOf(CAROL)],
+            });
+            expect(entry?.member).to.deep.equal([dnOf(ALICE)]);
+            expect(entry).to.have.property('description', 'Everyone');
+            expect(entry).to.not.have.property('OWNER;x-foo');
+          }));
+
+        it('leaves out a group holding a name it cannot tell', () =>
+          withSchema(read, async () => {
+            for (const name of ['2.5.4.31', 'groupMember'])
+              expect(await judge({ [name]: [dnOf(CAROL)] }), name).to.equal(
+                undefined
+              );
+          }));
+      });
+
+    it('uses the last schema read when it cannot be read again', async () => {
+      await server.ldap.schemaIndex();
+      const ldap = server.ldap as unknown as { schemaIndex?: unknown };
+      ldap.schemaIndex = unreadable;
+      try {
+        const entry = await judge({ '2.5.4.31': [dnOf(ALICE), dnOf(CAROL)] });
+        expect(entry?.['2.5.4.31']).to.deep.equal([dnOf(ALICE)]);
+      } finally {
+        delete ldap.schemaIndex;
+      }
     });
   });
 

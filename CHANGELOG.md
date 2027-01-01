@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Security
+
+- `core/auth/authzLinid1`: the members and owners of a delegated group are
+  trimmed under every name of their types
+  ([details](docs/usage/plugins/auth/authz-linid1.md#delegated-group-membership)).
+
 ## v2.15.5 (2026-12-28)
 
 ### Security

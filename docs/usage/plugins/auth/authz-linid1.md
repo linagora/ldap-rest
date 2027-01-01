@@ -552,7 +552,9 @@ member is attached to (its link attribute), and `C` the caller. Then:
   `L` inside some `D` and `C` writes `L`. A member attached to no
   organization (in transit) is neither read nor managed through the
   delegation. A `member` or `owner` attribute with no readable value is left
-  out of the answer, as if the group had none.
+  out of the answer, as if the group had none. Both are recognized under any
+  name of their types, through the directory schema; when an attribute of the
+  answer cannot be told apart from them, the group is not returned.
 - `C` adds or removes a `member` under the same rule. Nothing else on the
   group changes: not its description, delegation, name, position or
   existence. The delegation grants no creation, rename, move or delete of a
