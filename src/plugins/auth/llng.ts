@@ -96,15 +96,17 @@ function handlerDecoded(text: string): string {
  * Undefined when the request holds neither a query nor an encoded slash: the
  * rules then have nothing to read differently.
  *
- * The first follows `canonicalUri()` of `lemonldap-ng-handler`: repeated
- * slashes are one, a decoded `?` stays encoded, the query is left as sent.
+ * The first follows `canonicalUri()` of `lemonldap-ng-handler`: an empty path
+ * is `/`, repeated slashes are one, a decoded `?` stays encoded, the query is left as sent.
  * U+FFFD stands for the ordinary character: `[^/]` and `[^?]` match it, a class
  * listing what it accepts (`[\w-]`) does not, as for any unlisted character.
  *
  * @param url the request target given to the handler
  */
 function handlerReadings(url: string): string[] | undefined {
-  const target = url.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/?]*\/?/i, '/');
+  const target = url
+    .replace(/^[a-z][a-z0-9+.-]*:\/\/[^/?]*\/?/i, '/')
+    .replace(/^(?=\?|$)/, '/');
   const query = target.indexOf('?');
   const path = query === -1 ? target : target.slice(0, query);
   // The handler decodes absolute paths only
@@ -137,6 +139,8 @@ function appliedRule(keys: LocationKey[], uri: string): number {
 /**
  * Characters a wildcard matches as well as a `?`: one no class lists, a letter
  * and a digit, and the two neighbours of `?`, which any range holding it has.
+ * A sample: a class that lists `?` itself and none of these (`[?;]`) is taken
+ * as written to test the query.
  */
 const ORDINARY = ['\uFFFD', 'a', '0', '>', '@'];
 

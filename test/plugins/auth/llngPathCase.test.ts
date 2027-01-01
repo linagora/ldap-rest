@@ -371,6 +371,7 @@ describe('LemonLDAP::NG location rules and the letter case of the path', () => {
           '/api/v1/ldap/users/a\\b',
         ],
         'a literal "#"': ['/api/v1/ldap/titles#', '/api/v1/ldap/titles?x#'],
+        'an empty path': ['?', '?x=/members', '?a%2Fb'],
         'a malformed host': [`http://${llngVhost};/api/v1/ldap/organizations`],
       };
       for (const [what, paths] of Object.entries(refused))
