@@ -1,56 +1,43 @@
 # Changelog
 
-## Unreleased
+## v2.16.0 (2027-01-01)
 
 ### Security
 
 - `core/auth/authzPerBranch`: an account with rights is recognized by
   `--ldap-user-main-attribute`, whatever its RDN
   ([details](docs/usage/plugins/auth/authz-per-branch.md#permission-resolution)).
-- `core/ldap/trashApi`: an account trashed with a role, given by an organization
-  or a group, is listed, restored or purged only by who may write the branches it
-  administered
+- `core/ldap/trashApi`: an account trashed with a role is listed, restored or
+  purged only by who may write the branches it administered
   ([details](docs/usage/plugins/ldap/trash.md#listing-restoring-and-purging)).
-- `core/bcl`: an older logout token delivered after a newer one no longer
-  revives the sessions the newer one ended
+- `core/bcl`: an older logout token delivered late no longer revives sessions
   ([upgrade note](docs/usage/upgrading.md#corebcl-upgrade-the-instances-sharing-a-store-together)).
-- `core/ldap/trashApi`: a restore or a purge answers 409 when another entry took
-  the place of the one judged.
-- `core/ldap/trashApi`: when the links of a trashed entry cannot be read, a
-  restore or a purge answers 503 and the listing leaves the entry out.
-- `core/scim`, `core/ldap/bulkImport`: a server fault is named in the answer
-  only under `--debug`, and logged.
-- `core/ldap/enterpriseRules`: an address with several `@` or an empty local
-  part is in no domain; `core/twake/instances` and
-  `core/twake/lifecycleEvents` read the domain after the last `@`.
+- `core/scim`, `core/ldap/bulkImport`: server faults are detailed only under
+  `--debug`.
+- `core/ldap/enterpriseRules`, `core/twake/*`: an address with several `@` is in
+  no domain.
 - `core/auth/authzScope`: the memory of size-limit warnings is bounded.
-- `--logger file`: control characters are written escaped.
-- Group and unit editors: numeric values are escaped, and a stored 0 is shown.
-- Demo pages: directory values are escaped.
+- `--logger file`: control characters are escaped.
+- Editors and demo pages: directory values are escaped.
 
 ### Added
 
-- `core/auth/saml`: login through a SAML 2.0 identity provider
+- `core/auth/saml`: login and logout through a SAML 2.0 identity provider
   ([documentation](docs/usage/plugins/auth/saml.md)).
 - `core/storage`: `Store.update`, a conditional write for plugins
   ([documentation](docs/usage/plugins/utilities/storage.md#for-plugin-authors)).
 
 ### Changed
 
-- Docker image: based on Debian trixie instead of Alpine, without `npm` nor
-  `npx`, and with the Lasso library
+- Docker image: based on Debian trixie, without `npm` nor `npx`
   ([upgrade note](docs/usage/upgrading.md#the-docker-image-is-based-on-debian-without-npm)).
-- `core/storage`: an expired record is reclaimed by the sweep only, so it is
-  kept forever with `--storage-sweep-interval 0`, and on a directory without the
+- `core/storage`: only the sweep deletes expired records; on LDAP, it needs the
   assertion control
   ([upgrade note](docs/usage/upgrading.md#the-ldap-storage-needs-the-assertion-control-to-delete-records)).
-- `core/metrics`: `prom-client`, deprecated, is replaced by
-  `@prometheus-io/client`. The metrics keep their names and labels;
-  `nodejs_eventloop_utilization_summary` and
-  `nodejs_eventloop_utilization_histogram` are added.
-- `core/ldap/bulkImport`: a mistake in a row answers 400 with its reason
-  instead of 500 when `continueOnError=false`.
-- `core/scim`: the `detail` of a 5xx is `An error occurred` outside `--debug`.
+- `core/metrics`: `@prometheus-io/client` replaces `prom-client`; two event loop
+  utilization metrics are added.
+- `core/ldap/bulkImport`: a mistake in a row answers 400 instead of 500 when
+  `continueOnError=false`.
 
 ## v2.15.6 (2027-01-01)
 
