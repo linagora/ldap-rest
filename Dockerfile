@@ -16,9 +16,15 @@ RUN npm ci && NODE_ENV=production node_modules/.bin/rollup -c && npm pack && mv 
 
 FROM node:26-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e AS dependencies
 
+# lasso.js is left out when the library is missing at its install
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends liblasso3t64
+
 WORKDIR /app
 COPY --from=builder /tmp/app.tgz /tmp/app.tgz
-RUN npm install --omit=dev --no-package-lock /tmp/app.tgz
+# npm leaves out in silence an optional dependency that fails to install
+RUN npm install --omit=dev --no-package-lock /tmp/app.tgz \
+  && node -e "require('lasso.js')"
 
 FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS runtime
 
@@ -317,6 +323,14 @@ ENV NODE_ENV=production \
  DM_OIDC_SESSION_SECRET= \
  DM_BASE_URL= \
  DM_OIDC_LOGOUT_ORIGINS= \
+ DM_SAML_IDP_METADATA_FILE= \
+ DM_SAML_PRIVATE_KEY_FILE= \
+ DM_SAML_CERTIFICATE_FILE= \
+ DM_SAML_ENTITY_ID= \
+ DM_SAML_NAME_ID_FORMAT= \
+ DM_SAML_USER_ATTRIBUTE= \
+ DM_SAML_USERNAME_ATTRIBUTE= \
+ DM_SAML_SESSION_LIFETIME="28800" \
  DM_JWT_ISSUER= \
  DM_JWT_JWKS_URI= \
  DM_JWT_SECRETS= \

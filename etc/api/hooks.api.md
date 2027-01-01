@@ -461,6 +461,21 @@ interface Config {
     // (undocumented)
     rule_group_recompute_interval?: number;
     // (undocumented)
+    saml_certificate_file?: string;
+    // (undocumented)
+    saml_entity_id?: string;
+    // (undocumented)
+    saml_idp_metadata_file?: string;
+    // (undocumented)
+    saml_name_id_format?: string;
+    // (undocumented)
+    saml_private_key_file?: string;
+    saml_session_lifetime?: number;
+    // (undocumented)
+    saml_user_attribute?: string;
+    // (undocumented)
+    saml_username_attribute?: string;
+    // (undocumented)
     schemas_path: string;
     // (undocumented)
     scim_base_header_root?: string;

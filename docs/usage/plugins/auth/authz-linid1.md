@@ -593,13 +593,14 @@ The plugin resolves `req.user` by searching
 `(<ldap_user_main_attribute>=<identity>)` under `--ldap-base`, so it only
 works behind an authenticator that publishes what the directory calls a user:
 
-| Authenticator             | `req.user`                       | Resolves here                |
-| ------------------------- | -------------------------------- | ---------------------------- |
-| `core/auth/token`         | the name given in `--auth-token` | only if that name is a `uid` |
-| `core/auth/totp`          | the name given in `--auth-totp`  | only if that name is a `uid` |
-| `core/auth/hmac`          | the service name                 | usually not                  |
-| `core/auth/llng`          | LLNG's `whatToTrace`             | when it traces the `uid`     |
-| `core/auth/openidconnect` | the OIDC `sub`                   | not by default: see below    |
+| Authenticator             | `req.user`                       | Resolves here                                                                                     |
+| ------------------------- | -------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `core/auth/token`         | the name given in `--auth-token` | only if that name is a `uid`                                                                      |
+| `core/auth/totp`          | the name given in `--auth-totp`  | only if that name is a `uid`                                                                      |
+| `core/auth/hmac`          | the service name                 | usually not                                                                                       |
+| `core/auth/llng`          | LLNG's `whatToTrace`             | when it traces the `uid`                                                                          |
+| `core/auth/saml`          | the NameID                       | only if the NameID is a `uid`; otherwise name the attribute holding it in `--saml-user-attribute` |
+| `core/auth/openidconnect` | the OIDC `sub`                   | not by default: see below                                                                         |
 
 OpenID Connect publishes an opaque identifier. Name the claim holding the `uid`
 in `--oidc-username-claim`, and set `--authz-identity req.userName` to key the

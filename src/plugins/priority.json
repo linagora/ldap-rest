@@ -8,5 +8,6 @@
   "core/auth/fake",
   "core/auth/llng",
   "core/auth/openidconnect",
+  "core/auth/saml",
   "core/auth/authzPerRoute"
 ]

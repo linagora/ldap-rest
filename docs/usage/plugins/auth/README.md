@@ -11,6 +11,7 @@ LDAP-Rest provides multiple authentication plugins to secure API access. These p
 | [HMAC](hmac.md)           | `core/auth/hmac`          | HMAC-SHA256 request signing for backend services |
 | [LemonLDAP::NG](llng.md)  | `core/auth/llng`          | Integration with LemonLDAP::NG SSO               |
 | [OpenID Connect](oidc.md) | `core/auth/openidconnect` | OAuth 2.0 / OpenID Connect authentication        |
+| [SAML](saml.md)           | `core/auth/saml`          | SAML 2.0 authentication                          |
 | [JWT](jwt.md)             | `core/auth/jwt`           | Access tokens from an OAuth 2.0 provider         |
 | [Fake](fake.md)           | `core/auth/fake`          | Development only: a fixed identity, no login     |
 
@@ -19,16 +20,17 @@ LDAP-Rest provides multiple authentication plugins to secure API access. These p
 Authorization rules name a caller, and each authenticator has its own idea
 of what a caller is called. Every one of them publishes the caller twice:
 
-| Authenticator             | `req.user`                          | `req.userName`                           |
-| ------------------------- | ----------------------------------- | ---------------------------------------- |
-| `core/auth/token`         | the name given in `--auth-token`    | the same                                 |
-| `core/auth/totp`          | the name given in `--auth-totp`     | the same                                 |
-| `core/auth/hmac`          | the service name from `--auth-hmac` | the same                                 |
-| `core/auth/llng`          | LLNG's `whatToTrace`                | `--llng-username-header`, or the same    |
-| `core/auth/openidconnect` | the OIDC `sub`                      | `--oidc-username-claim` (default: `sub`) |
-| `core/auth/jwt`           | `--jwt-identity-claim`              | the same                                 |
-| `core/auth/authzDynamic`  | the token's tenant                  | the same                                 |
-| `core/auth/fake`          | `--auth-fake-user`                  | the same                                 |
+| Authenticator             | `req.user`                             | `req.userName`                           |
+| ------------------------- | -------------------------------------- | ---------------------------------------- |
+| `core/auth/token`         | the name given in `--auth-token`       | the same                                 |
+| `core/auth/totp`          | the name given in `--auth-totp`        | the same                                 |
+| `core/auth/hmac`          | the service name from `--auth-hmac`    | the same                                 |
+| `core/auth/llng`          | LLNG's `whatToTrace`                   | `--llng-username-header`, or the same    |
+| `core/auth/openidconnect` | the OIDC `sub`                         | `--oidc-username-claim` (default: `sub`) |
+| `core/auth/saml`          | `--saml-user-attribute`, or the NameID | `--saml-username-attribute`, or the same |
+| `core/auth/jwt`           | `--jwt-identity-claim`                 | the same                                 |
+| `core/auth/authzDynamic`  | the token's tenant                     | the same                                 |
+| `core/auth/fake`          | `--auth-fake-user`                     | the same                                 |
 
 `req.user` is this server's identifier for the caller; `req.userName` is the
 caller under a name a person would use. `--authz-identity` says which one is
@@ -183,18 +185,18 @@ base class, but nothing obliges a third implementation to.
 
 ## Choosing an Authentication Method
 
-| Feature                | Token         | TOTP                      | HMAC                   | LemonLDAP::NG         | OpenID Connect                   | JWT                       |
-| ---------------------- | ------------- | ------------------------- | ---------------------- | --------------------- | -------------------------------- | ------------------------- |
-| **Setup Complexity**   | Simple        | Simple                    | Medium                 | Medium                | Medium                           | Simple                    |
-| **User Management**    | None          | Manual                    | Manual (service-based) | External (LLNG)       | External (Provider)              | External (Provider)       |
-| **SSO Support**        | No            | No                        | No                     | Yes                   | Yes                              | N/A (machines)            |
-| **MFA Support**        | No            | Yes (TOTP itself)         | N/A                    | Yes (via LLNG)        | Yes (via Provider)               | N/A                       |
-| **Session Management** | Stateless     | Stateless                 | Stateless              | LLNG Sessions         | OIDC Sessions                    | Stateless                 |
-| **Code Expiration**    | Never         | 30-60 seconds             | Per-request            | Session-based         | Session-based                    | Token lifetime (`exp`)    |
-| **Request Integrity**  | No            | No                        | Yes (body + path hash) | No                    | No                               | No                        |
-| **Replay Protection**  | No            | Yes (single-use code)     | Yes (timestamp)        | Session-based         | Session-based                    | Until `exp`               |
-| **Best For**           | APIs, Scripts | MFA, one request per step | Backend Services       | Enterprises with LLNG | Cloud/SaaS, Enterprises with SSO | Machine clients of an IdP |
-| **Dependencies**       | None          | None                      | None                   | lemonldap-ng-handler  | express-openid-connect           | jose                      |
+| Feature                | Token         | TOTP                      | HMAC                   | LemonLDAP::NG         | OpenID Connect                   | SAML                        | JWT                       |
+| ---------------------- | ------------- | ------------------------- | ---------------------- | --------------------- | -------------------------------- | --------------------------- | ------------------------- |
+| **Setup Complexity**   | Simple        | Simple                    | Medium                 | Medium                | Medium                           | Medium                      | Simple                    |
+| **User Management**    | None          | Manual                    | Manual (service-based) | External (LLNG)       | External (Provider)              | External (Provider)         | External (Provider)       |
+| **SSO Support**        | No            | No                        | No                     | Yes                   | Yes                              | Yes                         | N/A (machines)            |
+| **MFA Support**        | No            | Yes (TOTP itself)         | N/A                    | Yes (via LLNG)        | Yes (via Provider)               | Yes (via Provider)          | N/A                       |
+| **Session Management** | Stateless     | Stateless                 | Stateless              | LLNG Sessions         | OIDC Sessions                    | Stored (`core/storage`)     | Stateless                 |
+| **Code Expiration**    | Never         | 30-60 seconds             | Per-request            | Session-based         | Session-based                    | Session-based               | Token lifetime (`exp`)    |
+| **Request Integrity**  | No            | No                        | Yes (body + path hash) | No                    | No                               | No                          | No                        |
+| **Replay Protection**  | No            | Yes (single-use code)     | Yes (timestamp)        | Session-based         | Session-based                    | Yes (single-use response)   | Until `exp`               |
+| **Best For**           | APIs, Scripts | MFA, one request per step | Backend Services       | Enterprises with LLNG | Cloud/SaaS, Enterprises with SSO | Enterprises with a SAML IdP | Machine clients of an IdP |
+| **Dependencies**       | None          | None                      | None                   | lemonldap-ng-handler  | express-openid-connect           | lasso.js, `core/storage`    | jose                      |
 
 ## Serving several populations from one server
 
@@ -255,13 +257,13 @@ Note that a prefix scopes **authentication**, not authorization: once past it, a
 
 ## Cookie sessions and other sites
 
-`core/auth/openidconnect` and `core/auth/llng` authenticate with a cookie,
+`core/auth/openidconnect`, `core/auth/saml` and `core/auth/llng` authenticate with a cookie,
 which the browser sends with every request to the server, whichever page
 asks for it. A page of another site — a sibling subdomain included — could
 then make a signed-in administrator's browser submit a form that changes the
 directory.
 
-These two plugins therefore refuse (`403`) a request other than `GET`, `HEAD`
+These plugins therefore refuse (`403`) a request other than `GET`, `HEAD`
 or `OPTIONS` that the browser reports as coming from elsewhere. A
 `Sec-Fetch-Site` of `same-origin` or `none` is enough to be served.
 Otherwise the `Origin` and the `Referer` the browser sent must both name a
@@ -283,7 +285,8 @@ identifies a browser by a cookie or HTTP Basic. OpenID Connect
 applies the same check to `/logout`, which is a `GET`
 ([details](oidc.md#logout)), and also trusts the origins of
 `--oidc-logout-origins`; the `/callback` and `/backchannel-logout` routes it
-serves, which the provider posts to, are exempt.
+serves, which the provider posts to, are exempt. So does SAML for
+`/saml/logout`, with `/saml/acs` and `/saml/slo` exempt.
 
 A third-party authentication plugin whose credential is a cookie gets the
 same check from `AuthBase`: see

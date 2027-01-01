@@ -367,10 +367,10 @@ Read-only low-level browsing (root DSE, schema, entries). See [raw plugin](plugi
 
 #### Common to every authentication plugin
 
-| CLI                     | Plural                   | Env                       | Default | Description                                                                                                                                                                                                                                                                                                     |
-| ----------------------- | ------------------------ | ------------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--auth-path-prefix`    | `--auth-path-prefixes`   | `DM_AUTH_PATH_PREFIX`     | `[]`    | Restrict this plugin to these path prefixes                                                                                                                                                                                                                                                                     |
-| `--auth-trusted-origin` | `--auth-trusted-origins` | `DM_AUTH_TRUSTED_ORIGINS` | `[]`    | Origins (`https://host[:port]`, nothing after) besides `--base-url` a browser may send changes from, for `core/auth/llng`, `core/auth/openidconnect` and the `trusted-proxy` bypass of `core/auth/authzDynamic` (see [Cookie sessions and other sites](plugins/auth/README.md#cookie-sessions-and-other-sites)) |
+| CLI                     | Plural                   | Env                       | Default | Description                                                                                                                                                                                                                                                                                                                       |
+| ----------------------- | ------------------------ | ------------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--auth-path-prefix`    | `--auth-path-prefixes`   | `DM_AUTH_PATH_PREFIX`     | `[]`    | Restrict this plugin to these path prefixes                                                                                                                                                                                                                                                                                       |
+| `--auth-trusted-origin` | `--auth-trusted-origins` | `DM_AUTH_TRUSTED_ORIGINS` | `[]`    | Origins (`https://host[:port]`, nothing after) besides `--base-url` a browser may send changes from, for `core/auth/llng`, `core/auth/openidconnect`, `core/auth/saml` and the `trusted-proxy` bypass of `core/auth/authzDynamic` (see [Cookie sessions and other sites](plugins/auth/README.md#cookie-sessions-and-other-sites)) |
 
 Empty means the plugin guards every path. Scoping several instances to different prefixes lets one server serve populations that authenticate differently — see [Serving several populations from one server](plugins/auth/README.md#serving-several-populations-from-one-server), including the routes it can leave unauthenticated.
 
@@ -429,6 +429,21 @@ Development only, refused with `NODE_ENV=production` — see [Fake Authenticatio
 For key material, the inline option and its `-file` form are exclusive: the
 file is read once at startup and its contents trimmed. `--oidc-client-assertion-signing-key`
 follows this convention, and so do the JWT decryption key options below.
+
+#### `core/auth/saml`
+
+Needs `--base-url`, above, and `core/storage`. See [SAML](plugins/auth/saml.md).
+
+| CLI                         | Env                          | Default                     | Description                                                  |
+| --------------------------- | ---------------------------- | --------------------------- | ------------------------------------------------------------ |
+| `--saml-idp-metadata-file`  | `DM_SAML_IDP_METADATA_FILE`  |                             | Metadata of the identity provider; required                  |
+| `--saml-private-key-file`   | `DM_SAML_PRIVATE_KEY_FILE`   |                             | PEM key of this server; required                             |
+| `--saml-certificate-file`   | `DM_SAML_CERTIFICATE_FILE`   |                             | PEM certificate of that key; required                        |
+| `--saml-entity-id`          | `DM_SAML_ENTITY_ID`          | base URL + `/saml/metadata` | Entity ID of this server                                     |
+| `--saml-name-id-format`     | `DM_SAML_NAME_ID_FORMAT`     |                             | NameID format to ask for                                     |
+| `--saml-user-attribute`     | `DM_SAML_USER_ATTRIBUTE`     |                             | Attribute published as `req.user`, instead of the NameID     |
+| `--saml-username-attribute` | `DM_SAML_USERNAME_ATTRIBUTE` |                             | Attribute published as `req.userName`, instead of `req.user` |
+| `--saml-session-lifetime`   | `DM_SAML_SESSION_LIFETIME`   | `28800`                     | Longest session, in seconds                                  |
 
 #### `core/auth/jwt`
 

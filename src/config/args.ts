@@ -23,6 +23,7 @@ import {
   linid1Options,
   llngOptions,
   openidconnectOptions,
+  samlOptions,
   perBranchOptions,
   perRouteOptions,
   rateLimitOptions,
@@ -196,7 +197,7 @@ export interface Config {
   // parsing that `--auth-path-prefix` and `DM_AUTH_PATH_PREFIX` apply
   auth_path_prefix?: string | string[];
   // Origins a browser may send a change from, for the plugins whose
-  // credential is a cookie (llng, openidconnect). A bare string, as above,
+  // credential is a cookie (llng, openidconnect, saml). A bare string, as above,
   // when it comes from a plugin's overrides
   auth_trusted_origin?: string | string[];
 
@@ -234,6 +235,17 @@ export interface Config {
   /** One or more keys for the session cookie, newest first; rotating keeps old sessions valid */
   oidc_session_secret?: string[];
   base_url?: string;
+
+  // auth/saml
+  saml_idp_metadata_file?: string;
+  saml_private_key_file?: string;
+  saml_certificate_file?: string;
+  saml_entity_id?: string;
+  saml_name_id_format?: string;
+  saml_user_attribute?: string;
+  saml_username_attribute?: string;
+  /** Seconds */
+  saml_session_lifetime?: number;
 
   // auth/authzPerRoute
   authz_per_route?: string[];
@@ -824,6 +836,9 @@ const configArgs: ConfigTemplate = [
 
   // Auth OpenID Connect plugin
   ...toConfigEntries(openidconnectOptions),
+
+  // SAML plugin
+  ...toConfigEntries(samlOptions),
 
   // Auth JWT plugin
   ...toConfigEntries(jwtOptions),

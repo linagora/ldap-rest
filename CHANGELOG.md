@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Added
+
+- `core/auth/saml`: login through a SAML 2.0 identity provider
+  ([documentation](docs/usage/plugins/auth/saml.md)).
+
 ### Changed
 
 - Docker image: based on Debian trixie instead of Alpine, without `npm` nor

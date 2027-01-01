@@ -96,6 +96,10 @@
       "import": "./dist/plugins/auth/rateLimit.js",
       "types": "./dist/src/plugins/auth/rateLimit.d.ts"
     },
+    "./plugin-auth-saml": {
+      "import": "./dist/plugins/auth/saml.js",
+      "types": "./dist/src/plugins/auth/saml.d.ts"
+    },
     "./plugin-auth-token": {
       "import": "./dist/plugins/auth/token.js",
       "types": "./dist/src/plugins/auth/token.d.ts"
@@ -900,8 +904,9 @@
     "test:one": "mocha --config .mocharc-one.json"
   },
   "allowScripts": {
-    "re2": true,
-    "esbuild@0.28.1": true
+    "esbuild@0.28.1": true,
+    "lasso.js": true,
+    "re2": true
   },
   "overrides": {
     "cssnano": "^10.1.1",
@@ -969,6 +974,7 @@
     "express-openid-connect": "^3.4.0",
     "iovalkey": "^0.4.0",
     "jose": "^6.2.14",
+    "lasso.js": "^0.4.1",
     "lemonldap-ng-handler": "^0.10.5",
     "pg": "^8.23.0",
     "re2": "^1.22.1"

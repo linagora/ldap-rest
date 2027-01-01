@@ -1,20 +1,17 @@
 name: Runner packages
 description: >-
-  On a self-hosted runner, install the Debian packages a job needs that
-  ubuntu-latest ships and the runner image may lack. Nothing on a
-  GitHub-hosted runner.
+  Install the Debian packages a job needs and the runner image lacks.
 inputs:
   packages:
     description: >-
       Space-separated Debian packages, each checked before installing:
-      libatomic1 by its library (Node 26 needs it), maven by mvn, any other
-      by the command of its name (make)
+      libatomic1 (Node 26 needs it) and liblasso3 (lasso.js needs it) by
+      their library, maven by mvn, any other by the command of its name (make)
     required: true
 runs:
   using: composite
   steps:
-    - if: runner.environment == 'self-hosted'
-      shell: bash
+    - shell: bash
       env:
         PACKAGES: ${{ inputs.packages }}
       run: |
@@ -22,6 +19,7 @@ runs:
         for package in $PACKAGES; do
           case "$package" in
             libatomic1) compgen -G '/usr/lib/*/libatomic.so.1' >/dev/null || compgen -G '/lib/*/libatomic.so.1' >/dev/null ;;
+            liblasso3) compgen -G '/usr/lib/*/liblasso.so.3' >/dev/null ;;
             maven) command -v mvn >/dev/null ;;
             *) command -v "$package" >/dev/null ;;
           esac || missing+=("$package")

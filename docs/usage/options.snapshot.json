@@ -1345,6 +1345,54 @@
     "env": "DM_RULE_GROUP_RECOMPUTE_INTERVAL"
   },
   {
+    "cli": "--saml-certificate-file",
+    "type": "string",
+    "default": "",
+    "env": "DM_SAML_CERTIFICATE_FILE"
+  },
+  {
+    "cli": "--saml-entity-id",
+    "type": "string",
+    "default": "",
+    "env": "DM_SAML_ENTITY_ID"
+  },
+  {
+    "cli": "--saml-idp-metadata-file",
+    "type": "string",
+    "default": "",
+    "env": "DM_SAML_IDP_METADATA_FILE"
+  },
+  {
+    "cli": "--saml-name-id-format",
+    "type": "string",
+    "default": "",
+    "env": "DM_SAML_NAME_ID_FORMAT"
+  },
+  {
+    "cli": "--saml-private-key-file",
+    "type": "string",
+    "default": "",
+    "env": "DM_SAML_PRIVATE_KEY_FILE"
+  },
+  {
+    "cli": "--saml-session-lifetime",
+    "type": "number",
+    "default": 28800,
+    "env": "DM_SAML_SESSION_LIFETIME"
+  },
+  {
+    "cli": "--saml-user-attribute",
+    "type": "string",
+    "default": "",
+    "env": "DM_SAML_USER_ATTRIBUTE"
+  },
+  {
+    "cli": "--saml-username-attribute",
+    "type": "string",
+    "default": "",
+    "env": "DM_SAML_USERNAME_ATTRIBUTE"
+  },
+  {
     "cli": "--schemas-path",
     "type": "string",
     "default": "<repo>/static/schemas",

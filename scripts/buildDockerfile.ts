@@ -54,9 +54,15 @@ RUN npm ci && NODE_ENV=production node_modules/.bin/rollup -c && npm pack && mv 
 
 FROM ${NODE_IMAGE} AS dependencies
 
+# lasso.js is left out when the library is missing at its install
+RUN apt-get update \\
+  && apt-get install -y --no-install-recommends liblasso3t64
+
 WORKDIR /app
 COPY --from=builder /tmp/app.tgz /tmp/app.tgz
-RUN npm install --omit=dev --no-package-lock /tmp/app.tgz
+# npm leaves out in silence an optional dependency that fails to install
+RUN npm install --omit=dev --no-package-lock /tmp/app.tgz \\
+  && node -e "require('lasso.js')"
 
 FROM ${RUNTIME_IMAGE} AS runtime
 
