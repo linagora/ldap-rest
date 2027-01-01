@@ -10,7 +10,7 @@ import {
 } from 'node:http';
 
 import type { Express } from 'express';
-import { Gauge, Registry, collectDefaultMetrics } from 'prom-client';
+import { Gauge, Registry, collectDefaultMetrics } from '@prometheus-io/client';
 
 import DmPlugin from '../abstract/plugin.js';
 import type { DM } from '../bin/index.js';
