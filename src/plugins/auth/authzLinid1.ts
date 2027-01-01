@@ -764,22 +764,20 @@ export default class AuthzLinid1 extends AuthzBase {
         if (!same(name)) refuse(name);
     }
 
-    const values = (part: AttributesList | undefined): string[] | undefined => {
-      if (!part) return undefined;
-      const key = Object.keys(part).find(name => same(name));
-      if (key === undefined) return undefined;
-      const value = part[key];
-      return (Array.isArray(value) ? value : [value]).map(item => String(item));
-    };
+    // `member` and `member;binary` may both be there: each list is judged
+    const values = (part: AttributesList | undefined): string[][] =>
+      Object.entries(part ?? {})
+        .filter(([name]) => same(name))
+        .map(([, value]) =>
+          (Array.isArray(value) ? value : [value]).map(item => String(item))
+        );
     // An empty list deletes the whole attribute in LDAP: it names no value
     // to judge, and would clear every member, not just the caller's.
     const added = values(changes.add);
-    const deleted = Array.isArray(changes.delete)
-      ? undefined
-      : values(changes.delete);
-    if (added && added.length === 0) refuse('add no member');
-    if (deleted && deleted.length === 0) refuse('delete every member');
-    for (const value of [...(added ?? []), ...(deleted ?? [])]) {
+    const deleted = Array.isArray(changes.delete) ? [] : values(changes.delete);
+    if (added.some(list => list.length === 0)) refuse('add no member');
+    if (deleted.some(list => list.length === 0)) refuse('delete every member');
+    for (const value of [...added, ...deleted].flat()) {
       if (this.isDummyMember(value)) continue;
       if (await this.managesMember(user, delegations, value)) continue;
       throw new AuthzRefusedError(

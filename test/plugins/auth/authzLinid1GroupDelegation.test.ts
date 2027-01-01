@@ -819,6 +819,41 @@ describe('AuthzLinid1 group delegation', function () {
       expect(refused).to.equal(true);
     });
 
+    it('judges the members under every option of the attribute', async () => {
+      const authorized = async (changes: unknown): Promise<boolean> => {
+        try {
+          await server.ldap.authorize('ldapmodifyrequest', [
+            `cn=${GROUP},${groupBranch}`,
+            changes as never,
+            0,
+            { user: SOPHIE } as unknown as DmRequest,
+          ]);
+          return true;
+        } catch (err) {
+          expect(isAuthzRefusal(err), String(err)).to.equal(true);
+          return false;
+        }
+      };
+      const own = [dnOf(NEW_SALES)];
+      for (const part of ['add', 'delete']) {
+        for (const other of [[dnOf(HR_USER)], []])
+          for (const changes of [
+            { member: own, 'member;binary': other },
+            { 'member;binary': other, member: own },
+          ])
+            expect(
+              await authorized({ [part]: changes }),
+              JSON.stringify({ [part]: changes })
+            ).to.equal(false);
+        expect(
+          await authorized({
+            [part]: { member: own, 'member;binary': [dnOf(BOB)] },
+          }),
+          part
+        ).to.equal(true);
+      }
+    });
+
     it('does not change another attribute of the group', async () => {
       const description = await request
         .put(`/api/v1/ldap/groups/${GROUP}`)
