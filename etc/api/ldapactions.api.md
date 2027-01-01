@@ -1254,6 +1254,7 @@ type OptionType = 'string' | 'number' | 'boolean' | 'array' | 'json';
 // @public
 export interface RemovalOptions extends Pick<ModifyOptions, 'context'> {
     expected?: AttributesList;
+    holding?: Record<string, string[]>;
 }
 
 // @public

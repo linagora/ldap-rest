@@ -1372,6 +1372,7 @@ export const registeredRoutes: (app: Express_2) => readonly RegisteredRoute[];
 // @public
 interface RemovalOptions extends Pick<ModifyOptions, 'context'> {
     expected?: AttributesList;
+    holding?: Record<string, string[]>;
 }
 
 // @public

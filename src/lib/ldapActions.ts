@@ -5,10 +5,20 @@
 import { isDeepStrictEqual } from 'util';
 
 import type { Request } from 'express';
-import { Attribute, BerWriter, Change, Control, EqualityFilter } from 'ldapts';
+import {
+  AndFilter,
+  Attribute,
+  BerWriter,
+  Change,
+  Control,
+  EqualityFilter,
+  NotFilter,
+  PresenceFilter,
+} from 'ldapts';
 import type {
   Client,
   ClientOptions,
+  Filter,
   SearchResult,
   SearchOptions,
 } from 'ldapts';
@@ -230,24 +240,40 @@ export interface RemovalOptions extends Pick<ModifyOptions, 'context'> {
    * nothing is written. One DN at a time.
    */
   expected?: AttributesList;
+  /**
+   * The values the entry must still hold, by attribute, an empty list for an
+   * attribute it must not have; takes the place of `expected`. The directory
+   * judges them as it compares the attribute, and refuses an entry without
+   * them (122). Nothing stands in for a directory that does not know the
+   * assertion control: its refusal (12) is thrown.
+   */
+  holding?: Record<string, string[]>;
 }
 
 const PERMISSIVE_MODIFY = '1.2.840.113556.1.4.1413';
 
-/** The assertion control (RFC 4528): write only if the entry is this one. */
+/** The assertion control (RFC 4528): write only if the entry matches. */
 class EntryAssertion extends Control {
-  constructor(private readonly uuid: string) {
+  constructor(private readonly filter: Filter) {
     super('1.3.6.1.1.12', { critical: true });
   }
 
   protected override writeControl(writer: BerWriter): void {
     const value = new BerWriter();
-    new EqualityFilter({ attribute: 'entryUUID', value: this.uuid }).write(
-      value
-    );
+    this.filter.write(value);
     writer.writeBuffer(value.buffer, 4);
   }
 }
+
+/** The filter of an entry holding these values, see {@link RemovalOptions}. */
+const holdingFilter = (holding: Record<string, string[]>): Filter =>
+  new AndFilter({
+    filters: Object.entries(holding).flatMap<Filter>(([attribute, values]) =>
+      values.length
+        ? values.map(value => new EqualityFilter({ attribute, value }))
+        : [new NotFilter({ filter: new PresenceFilter({ attribute }) })]
+    ),
+  });
 
 /** The result code of an assertion the entry does not meet (RFC 4528) */
 const ASSERTION_FAILED = 122;
@@ -1504,7 +1530,7 @@ class ldapActions {
       this.cache.invalidate(dn);
       this.cache.invalidate(newDn);
       this.cache.invalidateReferences(dn);
-      await this.sendExpecting(pooled.client, dn, options.expected, controls =>
+      await this.sendExpecting(pooled.client, dn, options, controls =>
         timedLdap('rename', () => pooled.client.modifyDN(dn, newDn, controls))
       );
       // Invalidate both ends — see rename() above for why both matter.
@@ -1578,7 +1604,7 @@ class ldapActions {
           // overtook from putting it back.
           this.cache.invalidate(entry);
           this.cache.invalidateReferences(entry);
-          await this.sendExpecting(client, entry, options.expected, controls =>
+          await this.sendExpecting(client, entry, options, controls =>
             timedLdap('delete', () => client.del(entry, controls))
           );
           // Invalidate cache for this DN, and for what named it: a deleted
@@ -1608,7 +1634,8 @@ class ldapActions {
    * The directory checks it with the write, on the `entryUUID`. One that does
    * not know the control (12 unavailableCriticalExtension) or shows no
    * `entryUUID` has the entry read again right before the write, which
-   * leaves only the time between the two.
+   * leaves only the time between the two. Values to hold are checked by the
+   * directory or not at all.
    *
    * @param client the connection the write goes on, held by the caller: the
    *   read goes on it too, past the cache
@@ -1616,14 +1643,19 @@ class ldapActions {
   private async sendExpecting(
     client: Client,
     dn: string,
-    expected: AttributesList | undefined,
+    { expected, holding }: RemovalOptions,
     send: (controls?: Control[]) => Promise<void>
   ): Promise<void> {
+    if (holding) return send([new EntryAssertion(holdingFilter(holding))]);
     if (!expected) return send();
     const uuid = String([expected.entryUUID ?? []].flat()[0] ?? '');
     if (uuid) {
       try {
-        return await send([new EntryAssertion(uuid)]);
+        return await send([
+          new EntryAssertion(
+            new EqualityFilter({ attribute: 'entryUUID', value: uuid })
+          ),
+        ]);
       } catch (error) {
         if (extractLdapCode(error) !== 12) throw error;
       }

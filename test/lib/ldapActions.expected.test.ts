@@ -7,7 +7,11 @@ import { expect } from 'chai';
 import { Client, UnavailableCriticalExtensionError } from 'ldapts';
 
 import { DM } from '../../src/bin';
-import type { AttributesList, SearchResult } from '../../src/lib/ldapActions';
+import type {
+  AttributesList,
+  RemovalOptions,
+  SearchResult,
+} from '../../src/lib/ldapActions';
 import { skipIfMissingEnvVars, LDAP_ENV_VARS } from '../helpers/env';
 
 describe('A write expecting an entry', function () {
@@ -104,15 +108,18 @@ describe('A write expecting an entry', function () {
     Client.prototype.del = del;
   });
 
-  const writes = {
-    move: (expected: AttributesList): Promise<boolean> =>
-      server.ldap.system.move(dn, target, undefined, { expected }),
-    delete: (expected: AttributesList): Promise<boolean> =>
-      server.ldap.system.delete(dn, undefined, { expected }),
+  const take = {
+    move: (options: RemovalOptions): Promise<boolean> =>
+      server.ldap.system.move(dn, target, undefined, options),
+    delete: (options: RemovalOptions): Promise<boolean> =>
+      server.ldap.system.delete(dn, undefined, options),
   };
 
-  for (const [name, write] of Object.entries(writes)) {
+  for (const [name, takeAway] of Object.entries(take)) {
     describe(name, () => {
+      const write = (expected: AttributesList): Promise<boolean> =>
+        takeAway({ expected });
+
       it('is made by the directory on the entry expected', async () => {
         const expected = (await read(dn))!;
         expect(expected.entryUUID).to.be.a('string');
@@ -173,6 +180,40 @@ describe('A write expecting an entry', function () {
           Client.prototype.search = search;
         }
         expect(sent).to.deep.equal([{ controls: 0, code: 0 }]);
+      });
+
+      it('is made by the directory on the values to hold', async () => {
+        watch(true);
+        const holding = { sn: ['First'], description: [] };
+        expect(await refusal(takeAway({ holding }))).to.equal('written');
+        expect(sent).to.deep.equal([{ controls: 1, code: 0 }]);
+        expect(await read(dn)).to.equal(undefined);
+      });
+
+      it('is refused on other values, one missing or one too many', async () => {
+        watch(true);
+        const others: Record<string, string[]>[] = [
+          { sn: ['Second'] },
+          { sn: ['First', 'Second'] },
+          { sn: ['First'], description: ['any'] },
+          { sn: [] },
+        ];
+        for (const holding of others)
+          expect(await refusal(takeAway({ holding }))).to.equal(409);
+        expect(sent.map(({ code }) => code)).to.deep.equal([
+          122, 122, 122, 122,
+        ]);
+        expect((await read(dn))?.sn).to.equal('First');
+      });
+
+      it('has nothing stand in for the control on the values to hold', async () => {
+        watch(false);
+        const write = takeAway({ holding: { sn: ['First'] } });
+        expect(
+          await write.catch((err): number => (err as { code: number }).code)
+        ).to.equal(12);
+        expect(sent).to.deep.equal([{ controls: 1, code: 12 }]);
+        expect((await read(dn))?.sn).to.equal('First');
       });
 
       it('refuses an entry gone meanwhile without the control', async () => {

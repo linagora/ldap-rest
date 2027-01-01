@@ -1428,6 +1428,7 @@ export function registerAttributeTypes(types: Iterable<{
 // @public
 interface RemovalOptions extends Pick<ModifyOptions, 'context'> {
     expected?: AttributesList;
+    holding?: Record<string, string[]>;
 }
 
 // @public
