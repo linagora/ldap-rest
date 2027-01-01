@@ -34,6 +34,17 @@ with `^`: the query then never changes the rule. Keys without a wildcard, such
 as `^/api/v1/ldap/users`, need no change. The log names the two rules
 ([details](plugins/auth/llng.md#location-rules-and-letter-case)).
 
+### `core/auth/llng` requires `lemonldap-ng-handler` 0.10.5
+
+**Who is affected:** a deployment that loads `core/auth/llng`.
+
+With earlier versions, a configuration reload kept the previous location rules
+before the new ones, so a rule made stricter was ignored until a restart.
+
+Before upgrading, check `vhostMaintenance`, `vhostHttps` and `vhostPort` in the
+LemonLDAP::NG configuration of this virtual host: they now apply even when the
+global option is not set.
+
 ### Writes naming an attribute by an unknown OID are refused
 
 **Who is affected:** a client that names attributes by their OID in its writes,

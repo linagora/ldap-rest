@@ -9,6 +9,9 @@
 - `core/auth/llng`: a request whose encoded slash (`%2F`) changes the location
   rule applied is refused
   ([upgrade note](docs/usage/upgrading.md#coreauthllng-refuses-some-encoded-slashes)).
+- `core/auth/llng`: `lemonldap-ng-handler` 0.10.5 or later is required. A rule
+  made stricter applies as soon as the configuration reloads
+  ([upgrade note](docs/usage/upgrading.md#coreauthllng-requires-lemonldap-ng-handler-0105)).
 - Authorization plugins: an entry is judged by its organization link under any
   name the directory or `--ldap-organization-link-attribute` gives it
   ([upgrade note](docs/usage/upgrading.md#listings-when-the-schema-does-not-list-the-organization-link)).

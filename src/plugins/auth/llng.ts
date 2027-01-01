@@ -697,8 +697,8 @@ export default class AuthLLNG extends AuthBase {
    * text, where a wildcard can run past the `?`. The rule must be the one the
    * path alone selects, or hold a key testing the query on purpose.
    *
-   * The handler adds keys when its configuration reloads, so they are read on
-   * every request.
+   * The handler replaces its keys when its configuration reloads, so they are
+   * read on every request.
    *
    * @param req the request as the handler is given it
    */
