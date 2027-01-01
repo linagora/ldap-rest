@@ -329,7 +329,7 @@ describe('Twake lifecycle events plugin', function () {
     expect(p.messageId).to.match(/^[0-9a-f-]{36}$/);
   });
 
-  it('takes |domain after the last @', async () => {
+  it('gives no |domain for a value with several @', async () => {
     await dm.ldap.add(dnOf('lc-alice'), {
       objectClass: ['top', 'inetOrgPerson', 'organizationalPerson', 'person'],
       cn: 'lc-alice',
@@ -338,7 +338,10 @@ describe('Twake lifecycle events plugin', function () {
       mail: 'lc-alice@other.example@example.org',
     });
     await seen(dnOf('lc-alice'));
-    expect(rabbit.published[0].message.domain).to.equal('example.org');
+    expect(rabbit.published[0].message).to.include({
+      email: 'lc-alice@other.example@example.org',
+    });
+    expect(rabbit.published[0].message).to.not.have.property('domain');
   });
 
   it('carries who wrote the entry, and through which door', async () => {

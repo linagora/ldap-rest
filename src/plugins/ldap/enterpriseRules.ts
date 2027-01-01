@@ -75,6 +75,7 @@ import {
 import type { ChangeContext } from '../../lib/changeContext.js';
 import { BadRequestError, ConflictError } from '../../lib/errors.js';
 import { extractLdapCode } from '../../lib/ldapCodes.js';
+import { emailDomain } from '../../lib/mailDomains.js';
 import { currentOperation } from '../../lib/operation.js';
 import { currentRequest } from '../../lib/requestContext.js';
 
@@ -358,9 +359,8 @@ export function mailInDomains(
 ): boolean {
   if (domains.length === 0) return true;
   if (domains.includes('*')) return true;
-  const at = mail.indexOf('@');
-  if (at < 1 || at !== mail.lastIndexOf('@')) return false;
-  const host = mail.slice(at + 1).toLowerCase();
+  const host = emailDomain(mail).toLowerCase();
+  if (!host) return false;
   return domains.some(domain => {
     const d = domain.toLowerCase();
     return host === d || (allowSubdomains && host.endsWith(`.${d}`));

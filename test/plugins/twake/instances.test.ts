@@ -1089,7 +1089,7 @@ describe('Twake instances plugin', function () {
       expect(rabbit.published.map(p => p.key)).to.deep.equal(['user.created']);
     });
 
-    it('takes the organization domain after the last @ of the mail', async () => {
+    it('sends no organization domain for a mail with several @', async () => {
       await dm.ldap.add(`ou=acme2,${ORGS}`, {
         objectClass: ['top', 'organizationalUnit'],
         ou: 'acme2',
@@ -1111,7 +1111,8 @@ describe('Twake instances plugin', function () {
         { ...person('in.erin'), mail: 'in.erin@other.example@acme.example' },
         rest()
       );
-      expect(asked).to.include({ org_domain: 'acme.example' });
+      expect(asked).to.include({ org_id: 'acme2' });
+      expect(asked).to.not.have.property('org_domain');
       for (const dn of [
         orgDnOf('acme2', 'in.erin'),
         `ou=users,ou=acme2,${ORGS}`,

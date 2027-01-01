@@ -260,6 +260,32 @@ describe('ClouderyProvision plugin', () => {
       });
     });
 
+    it('sends no organization domain for an address with several @', async () => {
+      let body: Record<string, unknown> = {};
+      nock(CLOUDERY)
+        .post('/api/v1/instances', b => {
+          body = b as Record<string, unknown>;
+          return true;
+        })
+        .reply(200, { id: 'inst-1', fqdn: 'johndoeacme123.twake.app' });
+
+      await create(
+        {
+          ...user,
+          emails: [{ value: 'john.doe@other.com@acme.com', primary: true }],
+        },
+        makeReq('acme123')
+      );
+
+      expect(body.org_id).to.equal('acme123');
+      expect(body).to.not.have.property('org_domain');
+      expect(rabbit.calls).to.have.length(1);
+      expect(rabbit.calls[0].message).to.not.have.property('domain');
+      expect(rabbit.calls[0].message).to.not.have.property(
+        'organizationDomain'
+      );
+    });
+
     it('keeps the context of two creates of one address in two organizations apart', async () => {
       const baseA = `ou=users,ou=a,${B2B_BRANCH}`;
       const baseB = `ou=users,ou=b,${B2B_BRANCH}`;

@@ -514,7 +514,7 @@ export default class ClouderyProvision extends DmPlugin {
           domain: this.clouderyDomain,
           skip_email_validation: true,
           internal_email: email,
-          org_domain: orgDomain,
+          ...(orgDomain ? { org_domain: orgDomain } : {}),
           org_id: ctx.orgId,
         });
       } catch (err) {
@@ -1190,8 +1190,9 @@ export default class ClouderyProvision extends DmPlugin {
 
     const message: Record<string, unknown> = {
       twakeId: p.twakeId,
-      domain: p.orgDomain,
-      organizationDomain: p.orgDomain,
+      ...(p.orgDomain
+        ? { domain: p.orgDomain, organizationDomain: p.orgDomain }
+        : {}),
       workplaceFqdn: p.fqdn,
       organizationId: p.orgId,
     };
@@ -1249,7 +1250,7 @@ export default class ClouderyProvision extends DmPlugin {
     try {
       await rabbitmq.publish(this.b2bExchange, this.userDeletedRoutingKey, {
         workplaceFqdn: fqdn,
-        domain,
+        ...(domain ? { domain } : {}),
       });
       this.logger.info({
         plugin: this.name,
