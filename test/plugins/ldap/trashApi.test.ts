@@ -12,9 +12,14 @@ import TrashPlugin from '../../../src/plugins/ldap/trash';
 import TrashApi from '../../../src/plugins/ldap/trashApi';
 import DmPlugin, { type Role } from '../../../src/abstract/plugin';
 import type { Hooks } from '../../../src/hooks';
+import type { SearchResult } from '../../../src/lib/ldapActions';
 import { AuthzRefusedError } from '../../../src/lib/errors';
 import { trashDnFor, trashSlotId } from '../../../src/lib/trashSlot';
-import { encodeTrashMetadata } from '../../../src/lib/trashSnapshot';
+import {
+  TRASH_SNAPSHOT_NAMESPACE,
+  encodeTrashMetadata,
+} from '../../../src/lib/trashSnapshot';
+import { normalizeDn } from '../../../src/lib/utils';
 
 describe('Trash API (list, restore, purge)', function () {
   let server: DM;
@@ -309,6 +314,153 @@ describe('Trash API (list, restore, purge)', function () {
     }
   });
 
+  describe('a slot another delete took since it was judged', () => {
+    /** Another entry with the same DN, filed there as a delete would */
+    const occupy = async (remove: () => Promise<unknown>): Promise<void> => {
+      await remove();
+      await server.ldap.system.add(trashDn, {
+        objectClass: ['inetOrgPerson', 'organizationalPerson', 'person', 'top'],
+        cn: 'Another organization’s',
+        sn: 'Occupant',
+        uid,
+        description: encodeTrashMetadata(userDn, new Date()),
+      });
+    };
+    const occupant = async (): Promise<unknown> =>
+      (
+        (await server.ldap.system.search(
+          { paged: false, scope: 'base', attributes: ['sn'] },
+          trashDn
+        )) as SearchResult
+      ).searchEntries[0]?.sn;
+
+    /** Run `between` right before the API's next write of this kind */
+    const before = async (
+      method: 'move' | 'delete',
+      between: (remove: () => Promise<unknown>) => Promise<void>,
+      run: () => Promise<void>
+    ): Promise<void> => {
+      const ldap = server.ldap as unknown as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+      const original = ldap[method];
+      const remove = server.ldap.delete.bind(server.ldap);
+      ldap[method] = async (...args) => {
+        ldap[method] = original;
+        await between(() => remove(trashDn));
+        return original.apply(server.ldap, args);
+      };
+      try {
+        await run();
+      } finally {
+        ldap[method] = original;
+      }
+    };
+
+    it('is not restored: 409, and nothing moves', async () => {
+      await createUser();
+      await server.ldap.delete(userDn);
+      await before('move', occupy, async () => {
+        const res = await request.post(`/api/v1/trash/${trashId}/restore`);
+        expect(res.status, JSON.stringify(res.body)).to.equal(409);
+      });
+      expect(await occupant()).to.equal('Occupant');
+      const back = await server.ldap
+        .search({ paged: false }, userDn)
+        .then(() => true)
+        .catch(() => false);
+      expect(back, 'nothing at the original DN').to.equal(false);
+    });
+
+    it('is not purged: 409, and nothing is deleted', async () => {
+      await createUser();
+      await server.ldap.delete(userDn);
+      await before('delete', occupy, async () => {
+        const res = await request.delete(`/api/v1/trash/${trashId}`);
+        expect(res.status, JSON.stringify(res.body)).to.equal(409);
+      });
+      expect(await occupant()).to.equal('Occupant');
+    });
+
+    it('is not purged by the retention of the entry it replaced', async () => {
+      await createUser();
+      await server.ldap.delete(userDn);
+      await withRetention(-60_000, () =>
+        before('delete', occupy, () =>
+          (server.loadedPlugins.trash as TrashPlugin).purgeExpired()
+        )
+      );
+      expect(await occupant()).to.equal('Occupant');
+    });
+  });
+
+  it('touches nothing whose recorded links cannot be read', async () => {
+    await createUser();
+    await server.ldap.delete(userDn);
+    const get = storage.store.get.bind(storage.store);
+    storage.store.get = () => Promise.reject(new Error('store unavailable'));
+    try {
+      const res = await request.get('/api/v1/trash');
+      expect(res.status).to.equal(200);
+      expect(
+        (res.body.entries as { id: string }[]).map(entry => entry.id)
+      ).to.not.include(trashId);
+      const restore = await request.post(`/api/v1/trash/${trashId}/restore`);
+      expect(restore.status).to.equal(503);
+      const purge = await request.delete(`/api/v1/trash/${trashId}`);
+      expect(purge.status).to.equal(503);
+    } finally {
+      storage.store.get = get;
+    }
+    expect(await inTrash()).to.equal(true);
+  });
+
+  it('touches nothing whose recorded links are corrupt', async () => {
+    await createUser();
+    await server.ldap.delete(userDn);
+    await storage.store.set(
+      TRASH_SNAPSHOT_NAMESPACE,
+      normalizeDn(trashDn),
+      '{"references":',
+      Date.now() + 60_000
+    );
+    const restore = await request.post(`/api/v1/trash/${trashId}/restore`);
+    expect(restore.status).to.equal(503);
+    const purge = await request.delete(`/api/v1/trash/${trashId}`);
+    expect(purge.status).to.equal(503);
+    expect(await inTrash()).to.equal(true);
+  });
+
+  it('warns once about an entry it cannot judge, however often it is listed', async () => {
+    await createUser();
+    await server.ldap.delete(userDn);
+    const record = [TRASH_SNAPSHOT_NAMESPACE, normalizeDn(trashDn)] as const;
+    const kept = (await storage.store.get(...record))!;
+    const warn = server.logger.warn;
+    const said: string[] = [];
+    server.logger.warn = ((message: string) => {
+      if (message.includes(trashDn)) said.push(message);
+      return server.logger;
+    }) as typeof warn;
+    const listWith = async (value: string): Promise<void> => {
+      await storage.store.set(...record, value, Date.now() + 60_000);
+      for (let i = 0; i < 3; i++) await request.get('/api/v1/trash');
+    };
+    try {
+      // Judged first: the tests before may have warned about this slot
+      await listWith(kept);
+      await listWith('{');
+      expect(said).to.have.length(1);
+      // Readable again, then not: a new failure
+      await listWith(kept);
+      await listWith('{');
+      expect(said).to.have.length(2);
+    } finally {
+      server.logger.warn = warn;
+    }
+  });
+
   it('refuses an id naming anything but an entry of the trash', async () => {
     const res = await request.delete(`/api/v1/trash/uid=${uid},ou=users`);
     expect(res.status).to.equal(400);
@@ -420,7 +572,11 @@ describe('Trash API (list, restore, purge)', function () {
       roles: Role[] = ['authz'];
       hooks: Hooks = {
         ldapaddrequest: ([dn, entry, req]) => {
-          if (Object.keys(entry).some(k => /^modifytimestamp$/i.test(k)))
+          if (
+            Object.keys(entry).some(k =>
+              /^(modifytimestamp|entryuuid|hassubordinates)$/i.test(k)
+            )
+          )
             throw new AuthzRefusedError('operational attribute');
           return [dn, entry, req];
         },
@@ -436,6 +592,8 @@ describe('Trash API (list, restore, purge)', function () {
       (await request.get('/api/v1/trash')).body.entries as { id: string }[]
     ).map(entry => entry.id);
     expect(ids).to.include(trashId);
+    const res = await request.post(`/api/v1/trash/${trashId}/restore`);
+    expect(res.status, JSON.stringify(res.body)).to.equal(200);
   });
 
   it('answers 404 for an unknown trashed entry', async () => {

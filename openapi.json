@@ -4670,7 +4670,7 @@
             }
           },
           "409": {
-            "description": "Identifier or mail retaken, the original organization is gone and no organization was given, or a restricted link names an entry gone meanwhile (code missingTarget)",
+            "description": "Identifier or mail retaken, the original organization is gone and no organization was given, a restricted link names an entry gone meanwhile (code missingTarget), or another entry took its place in the trash",
             "content": {
               "application/json": {
                 "schema": {
@@ -4703,7 +4703,7 @@
             "description": "Internal server error"
           },
           "503": {
-            "description": "Uniqueness, or what the entry links to, could not be verified",
+            "description": "Uniqueness, what the entry links to, or the links recorded for it could not be verified",
             "content": {
               "application/json": {
                 "schema": {
@@ -4826,8 +4826,68 @@
               }
             }
           },
+          "409": {
+            "description": "Another entry took its place in the trash",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "description": "e.g. 'unique'.",
+                      "type": "string"
+                    },
+                    "attribute": {
+                      "description": "The field at fault, e.g. uid or mail.",
+                      "type": "string"
+                    },
+                    "value": {
+                      "description": "The value at fault.",
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
           "500": {
             "description": "Internal server error"
+          },
+          "503": {
+            "description": "The links recorded for the entry could not be read",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "description": "e.g. 'unique'.",
+                      "type": "string"
+                    },
+                    "attribute": {
+                      "description": "The field at fault, e.g. uid or mail.",
+                      "type": "string"
+                    },
+                    "value": {
+                      "description": "The value at fault.",
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
           }
         },
         "tags": [

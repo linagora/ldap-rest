@@ -877,6 +877,7 @@ abstract class DmPlugin {
     hookBus: HookBus;
     hooks?: Hooks;
     init?(): MaybePromise<void>;
+    judgeReferences?(dn: string, trashDn: string, references: TrashReference[], req?: Request_2): Promise<void>;
     // (undocumented)
     logger: winston.Logger;
     // (undocumented)
@@ -1067,7 +1068,7 @@ class ldapActions {
     config: Config;
     declareObjectClasses(base: string, classes: string[] | string, includeBase?: boolean): void;
     // (undocumented)
-    delete(dn: string | string[], req?: Request_2, options?: Pick<ModifyOptions, 'context'>): Promise<boolean>;
+    delete(dn: string | string[], req?: Request_2, options?: RemovalOptions): Promise<boolean>;
     forRequest(req: Request_2): RequestBoundLdap;
     invalidateCache(dn: string): void;
     knowAttributeNames(names: Iterable<string>): void;
@@ -1076,7 +1077,7 @@ class ldapActions {
     logger: winston.Logger;
     // (undocumented)
     modify(dn: string, changes: ModifyRequest, req?: Request_2, options?: ModifyOptions): Promise<boolean>;
-    move(dn: string, newDn: string, req?: Request_2, options?: Pick<ModifyOptions, 'context'>): Promise<boolean>;
+    move(dn: string, newDn: string, req?: Request_2, options?: RemovalOptions): Promise<boolean>;
     // (undocumented)
     opNumber(): number;
     // (undocumented)
@@ -1248,6 +1249,11 @@ interface OptionSpec<T> {
 
 // @public (undocumented)
 type OptionType = 'string' | 'number' | 'boolean' | 'array' | 'json';
+
+// @public
+export interface RemovalOptions extends Pick<ModifyOptions, 'context'> {
+    expected?: AttributesList;
+}
 
 // @public
 export interface RequestBoundLdap {
@@ -1459,6 +1465,12 @@ interface TransitHandOver {
     dn: string;
     note?: string;
     target: string;
+}
+
+// @public
+interface TrashReference {
+    attribute: string;
+    dn: string;
 }
 
 // @public (undocumented)
