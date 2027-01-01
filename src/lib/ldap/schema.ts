@@ -442,9 +442,9 @@ export default class DirectorySchema {
    * for one attribute in one part of a write are refused too: on a modify
    * the directory applies both, and only one would have been judged.
    *
-   * Without the schema, the case is still set, and a name given as an OID,
-   * which nothing here could resolve, is refused. So is, with or without
-   * it, a name that is neither a descriptor nor a numeric OID.
+   * Without the schema, the case is still set. With or without it, an OID
+   * nothing here resolves is refused: the guards could not tell what it
+   * writes. So is a name that is neither a descriptor nor a numeric OID.
    *
    * @param entry attributes of an add, or one part of a modify
    * @throws BadRequestError on an option, on a name that describes no
@@ -530,9 +530,9 @@ export default class DirectorySchema {
     if (!/^(?:[A-Za-z][A-Za-z0-9-]*|\d+(?:\.\d+)+)$/.test(base))
       throw new BadRequestError(`"${key}" is not an attribute description`);
     const type = index?.getAttributeType(base);
-    // Without the schema, the names and OIDs this server knows of itself
-    const builtIn = index ? undefined : knownAttributeName(base);
-    if (!index && !builtIn && /^\d+(\.\d+)+$/.test(base))
+    // Where the schema does not tell, the names and OIDs this server knows
+    const builtIn = type ? undefined : knownAttributeName(base);
+    if (!type && !builtIn && /^\d+(\.\d+)+$/.test(base))
       throw new BadRequestError(
         `Attribute "${key}" cannot be named by its OID here`
       );
