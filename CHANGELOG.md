@@ -27,6 +27,10 @@
   directory schema was read without attribute types. If none with
   attribute types was read since the start, entries and searches get a 503
   ([details](docs/usage/plugins/ldap/raw.md#hidden-attributes)).
+- Entries judged by their organization link are judged whatever name the
+  directory answers it under, or `--ldap-organization-link-attribute` gives it.
+- A write naming an attribute by an OID the directory schema does not give is
+  refused.
 
 ## v2.15.5 (2026-12-28)
 

@@ -29,11 +29,14 @@ import {
   BadRequestError,
   ServiceUnavailableError,
 } from '../errors.js';
+import { filterAttributeKey } from '../ldapFilter.js';
+import type { SchemaIndex } from '../ldapSchema.js';
 import {
   escapeLdapFilter,
   getParentDn,
   getRdn,
   isDnInBranch,
+  knownAttributeName,
   normalizeDn,
   organizationLink,
   parseDn,
@@ -414,7 +417,13 @@ export default abstract class AuthzBase extends DmPlugin {
         { paged: false, scope: 'base', attributes: [linkAttr] },
         dn
       )) as SearchResult;
-      const stored = organizationLink(res.searchEntries?.[0]?.[linkAttr]);
+      const stored = organizationLink(
+        AuthzBase.valuesOf(
+          res.searchEntries?.[0],
+          linkAttr,
+          await this.attributeTypes()
+        )
+      );
       if (stored) link = stored;
     } catch {
       // Unreadable or absent: fall back to the parent, which is what an
@@ -546,9 +555,9 @@ export default abstract class AuthzBase extends DmPlugin {
       )) as SearchResult;
       const entry = res.searchEntries[0];
       if (!entry) return true;
-      const classes = ([] as unknown[])
-        .concat(entry.objectClass ?? [])
-        .map(name => String(name).toLowerCase());
+      const classes = AuthzBase.valuesOf(entry, 'objectClass').map(name =>
+        name.toLowerCase()
+      );
       return organizationClasses.some(name => classes.includes(name));
     } catch {
       return true;
@@ -753,9 +762,9 @@ export default abstract class AuthzBase extends DmPlugin {
     const organizationClasses = (this.config.ldap_organization_class ?? [])
       .map(name => name.toLowerCase())
       .filter(name => name !== 'top');
-    const classes = ([] as unknown[])
-      .concat(entry.objectClass ?? [])
-      .map(name => String(name).toLowerCase());
+    const classes = AuthzBase.valuesOf(entry, 'objectClass').map(name =>
+      name.toLowerCase()
+    );
     if (
       organizationClasses.length > 0 &&
       !organizationClasses.some(name => classes.includes(name))
@@ -1467,18 +1476,134 @@ export default abstract class AuthzBase extends DmPlugin {
   }
 
   /**
+   * The directory schema, to tell an attribute under another name of its
+   * type; the last one read when it cannot be, if any.
+   */
+  private async attributeTypes(): Promise<SchemaIndex | undefined> {
+    try {
+      return await this.server.ldap.schemaIndex();
+    } catch (err) {
+      this.logger.debug(
+        `${this.name}: attribute types could not be read: ${String(err)}`
+      );
+      return this.server.ldap.lastSchemaIndex();
+    }
+  }
+
+  /**
+   * Whether two descriptions name one attribute, whatever their case and
+   * options: a directory may answer under the name it was asked, an OID or
+   * an alias. The definition of a type lists all its names, so that of
+   * either one tells.
+   *
+   * @param index the directory schema, when one was read
+   * @returns undefined when neither type is known: it cannot be told
+   */
+  private static sameAttribute(
+    a: string,
+    b: string,
+    index?: SchemaIndex
+  ): boolean | undefined {
+    const [one, other] = [a, b].map(filterAttributeKey);
+    if (one === other) return true;
+    for (const typeOf of [
+      (name: string): unknown => index?.getAttributeType(name),
+      knownAttributeName,
+    ]) {
+      const [type, otherType] = [one, other].map(typeOf);
+      if (type !== undefined || otherType !== undefined)
+        return type === otherType;
+    }
+    return undefined;
+  }
+
+  /**
+   * The organization links of an answered entry, under any name of their
+   * type. An entry with none recognized, but holding an attribute that may
+   * be one for all the schema tells, is read again as the server, for the
+   * link alone: what comes back is the link, whatever it is named.
+   *
+   * @param entry entry about to be answered
+   * @param linkAttr the organization link attribute
+   * @param index the directory schema, when one was read
+   * @returns the links, none for an entry attached to nothing, or undefined
+   *   when the entry is no longer there
+   * @throws ServiceUnavailableError when the directory cannot tell
+   */
+  private async linksOf(
+    entry: AttributesList,
+    linkAttr: string,
+    index?: SchemaIndex
+  ): Promise<string[] | undefined> {
+    const links = AuthzBase.valuesOf(entry, linkAttr, index);
+    if (links.length > 0) return links;
+    // ldapts answers an attribute asked for and absent as an empty list
+    const unsure = Object.entries(entry).some(
+      ([name, value]) =>
+        name !== 'dn' &&
+        !(Array.isArray(value) && value.length === 0) &&
+        AuthzBase.sameAttribute(name, linkAttr, index) === undefined
+    );
+    if (!unsure) return [];
+    const dn = String(entry.dn);
+    try {
+      // As the server: the judgement's own read: as the caller, it would be judged by itself
+      const res = (await this.server.ldap.system.search(
+        { paged: false, scope: 'base', attributes: [linkAttr] },
+        dn
+      )) as SearchResult;
+      const stored = res.searchEntries?.[0];
+      if (!stored) return undefined;
+      return Object.entries(stored)
+        .filter(([name]) => name !== 'dn')
+        .flatMap(([, value]) => value)
+        .map(String);
+    } catch (err) {
+      if ((err as { code?: unknown })?.code === 32) return undefined;
+      this.logger.error(
+        `${this.name}: ${dn} could not be read to be authorized: ${String(err)}`
+      );
+      throw new ServiceUnavailableError('Directory unavailable');
+    }
+  }
+
+  /**
+   * Remove from an answer an attribute the search was widened for, under any
+   * name but those the caller asked it by. An attribute that cannot be told
+   * from it goes too, unless a selector (`+`) may have brought it.
+   */
+  private static dropWidened(
+    result: SearchResult,
+    opts: SearchOptions | undefined,
+    attr: string,
+    index?: SchemaIndex
+  ): void {
+    const asked = new Set(
+      [opts?.attributes ?? []].flat().map(name => String(name).toLowerCase())
+    );
+    asked.delete(attr.toLowerCase());
+    const unsure = !asked.has('+') && !asked.has('*');
+    for (const entry of result.searchEntries)
+      for (const name of Object.keys(entry)) {
+        if (name === 'dn' || asked.has(name.toLowerCase())) continue;
+        if (AuthzBase.sameAttribute(name, attr, index) ?? unsure)
+          delete entry[name];
+      }
+  }
+
+  /**
    * The values a write gives an attribute, whatever case its name is
    * spelled in.
    */
   private static valuesOf(
     list: AttributesList | undefined,
-    attr: string
+    attr: string,
+    index?: SchemaIndex
   ): string[] {
     if (!list) return [];
-    const key = attr.toLowerCase();
     const out: string[] = [];
     for (const [name, value] of Object.entries(list)) {
-      if (name.split(';')[0].toLowerCase() !== key) continue;
+      if (!AuthzBase.sameAttribute(name, attr, index)) continue;
       if (value === undefined || value === null) continue;
       for (const v of Array.isArray(value) ? value : [value])
         out.push(String(v));
@@ -1664,7 +1789,9 @@ export default abstract class AuthzBase extends DmPlugin {
         const entry = currentEntry.searchEntries[0];
         if (entry) {
           read = true;
-          storedLink = organizationLink(entry[linkAttr]);
+          storedLink = organizationLink(
+            AuthzBase.valuesOf(entry, linkAttr, await this.attributeTypes())
+          );
           if (addressAttr)
             addressee = organizationLink(
               AuthzBase.valuesOf(entry, addressAttr)
@@ -2154,6 +2281,7 @@ export default abstract class AuthzBase extends DmPlugin {
       // and an account or a group carrying no link is not an organization.
       // The transit branch is not hidden: the console opens its card from the
       // scope banner, and it is where entries change hands.
+      const index = await this.attributeTypes();
       const top = this.config.ldap_top_organization;
       const organizationClasses = (this.config.ldap_organization_class ?? [])
         .filter(name => name.toLowerCase() !== 'top')
@@ -2161,19 +2289,17 @@ export default abstract class AuthzBase extends DmPlugin {
       const organization = (dn: string, entry: AttributesList): boolean => {
         if (transitKey && normalizeDn(dn) === transitKey) return false;
         if (!top || !isDnInBranch(dn, top)) return false;
-        const classes = ([] as unknown[])
-          .concat(entry.objectClass ?? [])
-          .map(name => String(name).toLowerCase());
+        const classes = AuthzBase.valuesOf(entry, 'objectClass', index).map(
+          name => name.toLowerCase()
+        );
         return organizationClasses.some(name => classes.includes(name));
       };
 
       const attached = [];
       for (const entry of result.searchEntries) {
-        const link = entry[linkAttr];
-        const values =
-          link === undefined || link === null
-            ? []
-            : (Array.isArray(link) ? link : [link]).map(String);
+        const values = await this.linksOf(entry, linkAttr, index);
+        // Gone since it was answered
+        if (!values) continue;
         if (values.length === 0) {
           // An organization with no link is the branch itself: read it only
           // where the caller reads that branch, as its accounts are.
@@ -2214,18 +2340,16 @@ export default abstract class AuthzBase extends DmPlugin {
         (opts as { [key: symbol]: unknown } | undefined)?.[
           AuthzBase.widenedForLink
         ]
-      ) {
-        for (const entry of result.searchEntries) delete entry[linkAttr];
-      }
+      )
+        AuthzBase.dropWidened(result, opts, linkAttr, index);
 
       // The classes were added to the projection for the same reason.
       if (
         (opts as { [key: symbol]: unknown } | undefined)?.[
           AuthzBase.widenedForObjectClass
         ]
-      ) {
-        for (const entry of result.searchEntries) delete entry.objectClass;
-      }
+      )
+        AuthzBase.dropWidened(result, opts, 'objectClass', index);
 
       return [result, req, opts];
     },

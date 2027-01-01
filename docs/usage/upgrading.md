@@ -33,6 +33,23 @@ Write `[^/?]+` instead of `[^/]+`, `[^?]+` instead of `.+`, and start the keys
 with `^`: the query then never changes the rule. Keys without a wildcard, such
 as `^/api/v1/ldap/users`, need no change. The log names the two rules
 ([details](plugins/auth/llng.md#location-rules-and-letter-case)).
+### Writes naming an attribute by an unknown OID are refused
+
+**Who is affected:** a client that names attributes by their OID in its writes,
+on a directory whose schema does not list them all to the service account.
+
+Such a write is now answered `400` when neither the directory schema nor the
+server knows the OID. Check the OIDs your clients write: use the name of the
+attribute, or let the service account read the whole schema.
+
+### Listings when the schema does not list the organization link
+
+**Who is affected:** a deployment with `--ldap-organization-link-attribute`,
+on a directory whose schema does not list that attribute to the service account.
+
+An entry without a link is then read once more if it holds another attribute
+the schema does not list, which slows large listings. Let the service account
+read the whole schema: nothing more is read then, even with `attributes=+`.
 
 ## From 2.15.4
 
