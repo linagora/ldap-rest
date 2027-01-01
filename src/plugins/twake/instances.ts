@@ -344,21 +344,29 @@ export default class TwakeInstances extends DmPlugin {
         const slug = (address && this.slugAt([id, otherId], address)) || id;
         // Queued before a re-create of the same DN, whose add comes after
         await this.serialized(this.key(dn), async () => {
-          try {
-            // An instance another entry holds the address of is its own
-            const at = provider.address({ id: slug } as InstanceRequest);
-            if (await this.holder(dn, at))
-              throw new ConflictError(
-                `${at} belongs to another user, left in place`
-              );
-            await provider.destroy(slug, uid);
-          } catch (err) {
-            this.logger.error({
-              plugin: this.name,
-              event: 'destroy',
-              dn,
-              error: String(err),
-            });
+          // A numbered address holding no instance, or another account's, may
+          // not be the account's: its own slug comes next
+          for (const candidate of new Set([slug, id])) {
+            try {
+              // An instance another entry holds the address of is its own
+              const at = provider.address({
+                id: candidate,
+              } as InstanceRequest);
+              if (await this.holder(dn, at))
+                throw new ConflictError(
+                  `${at} belongs to another user, left in place`
+                );
+              if (await provider.destroy(candidate, uid)) break;
+            } catch (err) {
+              this.logger.error({
+                plugin: this.name,
+                event: 'destroy',
+                dn,
+                error: String(err),
+              });
+              // Any other failure leaves the state unknown
+              if (!(err instanceof ConflictError)) break;
+            }
           }
         });
       }

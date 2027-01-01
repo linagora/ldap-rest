@@ -2953,6 +2953,80 @@ describe('Twake instances plugin', function () {
         expect(destroyed.isDone()).to.equal(true);
         expect(elsewhere.activeMocks()).to.have.lengthOf(2);
       });
+
+      describe('with a numbered address that is not its instance', () => {
+        const NUMBERED = '/instances/in-alice4.example.org';
+        const OWN = '/instances/in-alice.example.org';
+        const own = instance('in-alice@example.org', 'in-alice');
+        const HOLDER = dnOf('in-holder');
+
+        beforeEach(async () => {
+          nock(COZY).get(OWN).reply(200, own);
+          await dm.ldap.add(dnOf('in-alice'), person('in-alice'), rest());
+          await dm.ldap.modify(dnOf('in-alice'), {
+            replace: { description: 'in-alice4.example.org' },
+          });
+        });
+        afterEach(async () => {
+          await dm.ldap.delete(HOLDER).catch(() => undefined);
+        });
+
+        const remove = async (): Promise<void> => {
+          await dm.ldap.delete(dnOf('in-alice'));
+          await dm.hookBus.settled();
+        };
+        const ownInstance = (oidc = 'in-alice'): nock.Scope =>
+          nock(COZY)
+            .get(OWN)
+            .optionally()
+            .reply(200, instance('in-alice@example.org', oidc))
+            .delete(OWN)
+            .optionally()
+            .reply(204);
+
+        for (const [what, status, body] of [
+          ['holds no instance', 404, undefined],
+          ['holds another user’s', 200, instance('m@example.org', 'mallory')],
+        ] as [string, number, object | undefined][])
+          it(`destroys the instance its slug names when it ${what}`, async () => {
+            const numbered = nock(COZY).get(NUMBERED).reply(status, body);
+            const destroyed = ownInstance();
+            await remove();
+            expect(numbered.isDone()).to.equal(true);
+            expect(destroyed.activeMocks()).to.have.lengthOf(0);
+          });
+
+        it('leaves the instance its slug names when another user owns it', async () => {
+          nock(COZY).get(NUMBERED).reply(404);
+          const other = ownInstance('mallory');
+          await remove();
+          // Read, not deleted
+          expect(other.activeMocks()).to.have.lengthOf(1);
+        });
+
+        it('leaves the instance its slug names when another entry holds it', async () => {
+          // No mail: no instance is asked for it
+          const holder: Partial<ReturnType<typeof person>> =
+            person('in-holder');
+          delete holder.mail;
+          await dm.ldap.add(HOLDER, holder as Record<string, string>, rest());
+          await dm.ldap.modify(HOLDER, {
+            replace: { description: 'in-alice.example.org' },
+          });
+          nock(COZY).get(NUMBERED).reply(404);
+          const held = ownInstance();
+          await remove();
+          expect(held.activeMocks()).to.have.lengthOf(2);
+        });
+
+        it('destroys nothing when the numbered address cannot be read', async () => {
+          const numbered = nock(COZY).get(NUMBERED).reply(500, 'down');
+          const kept = ownInstance();
+          await remove();
+          expect(numbered.isDone()).to.equal(true);
+          expect(kept.activeMocks()).to.have.lengthOf(2);
+        });
+      });
     });
 
     it('destroys the instance at the address the other dashes setting gave', async () => {

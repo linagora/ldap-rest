@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- `core/twake/instances`: deleting an account whose address is a numbered one
+  without its instance destroys the instance its slug names.
+
 ## v2.15.5 (2026-12-28)
 
 ### Security
