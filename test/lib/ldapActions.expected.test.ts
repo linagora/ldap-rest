@@ -111,6 +111,16 @@ describe('A write expecting an entry', function () {
       server.ldap.system.delete(dn, undefined, { expected }),
   };
 
+  it('refuses a delete of several DNs expecting one entry, deleting none', async () => {
+    const expected = (await read(dn))!;
+    expect(
+      await refusal(
+        server.ldap.system.delete([dn, target], undefined, { expected })
+      )
+    ).to.equal(400);
+    expect(await read(dn)).to.not.equal(undefined);
+  });
+
   for (const [name, write] of Object.entries(writes)) {
     describe(name, () => {
       it('is made by the directory on the entry expected', async () => {

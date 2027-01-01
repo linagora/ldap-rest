@@ -1142,9 +1142,11 @@ export default abstract class AuthzBase extends DmPlugin {
   }
 
   /**
-   * Whether the caller writes every branch this model may give. The narrowest
-   * rule holding a branch decides there, so each rule and the base granting
-   * write leaves none refused.
+   * Whether the caller writes every branch this model may give: an
+   * administrator of the whole tree, whom the links of an entry cannot refuse.
+   * One of their rules names the base or a branch above it: write that only a
+   * default gives does not count. The narrowest rule holding a branch decides
+   * there, so each rule and the base granting write leaves none refused.
    */
   private async writesEveryBranch(user: string): Promise<boolean> {
     const bases = this.administrationBases();

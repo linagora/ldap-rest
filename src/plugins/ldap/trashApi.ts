@@ -164,6 +164,8 @@ export const TrashRestored = Type.Object({ restored: Type.String() });
 export const TrashPurged = Type.Object({ purged: Type.String() });
 
 const DEFAULT_LIMIT = 200;
+/** How many entries that cannot be judged are remembered as said */
+const WARNED_MAX = 1000;
 
 export default class TrashApi extends DmPlugin {
   name = 'trashApi';
@@ -332,6 +334,25 @@ export default class TrashApi extends DmPlugin {
     }
   }
 
+  /** The trashed entries a failure to judge was said about. */
+  private readonly warned = new Set<string>();
+
+  /**
+   * Warn about an entry that cannot be judged, then say it at `debug` until it
+   * can be: a console polling the listing would repeat it each time. Past
+   * `WARNED_MAX` entries, all are forgotten.
+   */
+  private warnOnce(trashDn: string, message: string): void {
+    const key = normalizeDn(trashDn);
+    if (this.warned.has(key)) {
+      this.logger.debug(message);
+      return;
+    }
+    if (this.warned.size >= WARNED_MAX) this.warned.clear();
+    this.warned.add(key);
+    this.logger.warn(message);
+  }
+
   /**
    * What the trash recorded about an entry, or undefined when it recorded
    * nothing or no storage is loaded.
@@ -344,7 +365,7 @@ export default class TrashApi extends DmPlugin {
   ): Promise<TrashSnapshot | undefined> {
     const store = this.snapshotStore();
     if (!store) return undefined;
-    let reason = 'the record is not a snapshot';
+    let reason = 'not a record this version can read';
     try {
       const value = await store.get(
         TRASH_SNAPSHOT_NAMESPACE,
@@ -356,7 +377,8 @@ export default class TrashApi extends DmPlugin {
     } catch (error) {
       reason = String(error);
     }
-    this.logger.warn(
+    this.warnOnce(
+      trashDn,
       `Trash: could not read the links recorded for ${trashDn}: ${reason}`
     );
     throw new ServiceUnavailableError(
@@ -438,10 +460,12 @@ export default class TrashApi extends DmPlugin {
       if (this.firstOf(stored, HAS_CHILDREN_ATTRIBUTE) !== 'FALSE')
         for (const below of await this.entriesBelow(trashDn, originalDn))
           await judge(below.dn, below.trashDn, []);
+      this.warned.delete(normalizeDn(trashDn));
       return { snapshot };
     } catch (error) {
       if (isAuthzRefusal(error)) return undefined;
-      this.logger.warn(
+      this.warnOnce(
+        trashDn,
         `Trash: could not judge the links of ${trashDn}: ${String(error)}`
       );
       throw new ServiceUnavailableError(
@@ -639,7 +663,8 @@ export default class TrashApi extends DmPlugin {
       } catch (error) {
         // One unreadable entry must not fail the whole listing: skip it, and
         // keep it out rather than in — a management view fails closed.
-        this.logger.warn(
+        this.warnOnce(
+          trashDn,
           `Trash: skipping ${trashDn} in listing: ${String(error)}`
         );
         continue;

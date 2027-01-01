@@ -221,7 +221,7 @@ export interface RemovalOptions extends Pick<ModifyOptions, 'context'> {
    * `entryUUID` and `modifyTimestamp` asked for beside what it judged. For a
    * write decided on an earlier read of a DN that changes hands, such as a
    * trash slot: another entry there is refused with a `ConflictError`, and
-   * nothing is written. One DN at a time.
+   * nothing is written. One DN at a time: a delete of several is refused.
    */
   expected?: AttributesList;
 }
@@ -1535,6 +1535,10 @@ class ldapActions {
   ): Promise<boolean> {
     req ??= currentRequest();
     const requested = (Array.isArray(dn) ? dn : [dn]).map(d => this.setDn(d));
+    if (options.expected && requested.length !== 1)
+      throw new BadRequestError(
+        'An expected entry is for the delete of one DN'
+      );
     const op: number = this.opNumber();
     const done: Promise<void>[] = [];
     try {

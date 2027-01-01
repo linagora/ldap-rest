@@ -10,6 +10,8 @@
   ([details](docs/usage/plugins/ldap/trash.md#listing-restoring-and-purging)).
 - `core/ldap/trashApi`: a restore or a purge answers 409 when another entry took
   the place of the one judged.
+- `core/ldap/trashApi`: when the links of a trashed entry cannot be read, a
+  restore or a purge answers 503 and the listing leaves the entry out.
 
 ### Added
 

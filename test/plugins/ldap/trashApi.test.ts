@@ -432,6 +432,35 @@ describe('Trash API (list, restore, purge)', function () {
     expect(await inTrash()).to.equal(true);
   });
 
+  it('warns once about an entry it cannot judge, however often it is listed', async () => {
+    await createUser();
+    await server.ldap.delete(userDn);
+    const record = [TRASH_SNAPSHOT_NAMESPACE, normalizeDn(trashDn)] as const;
+    const kept = (await storage.store.get(...record))!;
+    const warn = server.logger.warn;
+    const said: string[] = [];
+    server.logger.warn = ((message: string) => {
+      if (message.includes(trashDn)) said.push(message);
+      return server.logger;
+    }) as typeof warn;
+    const listWith = async (value: string): Promise<void> => {
+      await storage.store.set(...record, value, Date.now() + 60_000);
+      for (let i = 0; i < 3; i++) await request.get('/api/v1/trash');
+    };
+    try {
+      // Judged first: the tests before may have warned about this slot
+      await listWith(kept);
+      await listWith('{');
+      expect(said).to.have.length(1);
+      // Readable again, then not: a new failure
+      await listWith(kept);
+      await listWith('{');
+      expect(said).to.have.length(2);
+    } finally {
+      server.logger.warn = warn;
+    }
+  });
+
   it('refuses an id naming anything but an entry of the trash', async () => {
     const res = await request.delete(`/api/v1/trash/uid=${uid},ou=users`);
     expect(res.status).to.equal(400);
