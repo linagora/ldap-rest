@@ -367,14 +367,19 @@ export default class TwakeInstances extends DmPlugin {
                 );
               if (await provider.destroy(candidate, uid)) break;
             } catch (err) {
-              this.logger.error({
+              const entry = {
                 plugin: this.name,
                 event: 'destroy',
                 dn,
                 error: String(err),
-              });
-              // Any other failure leaves the state unknown
-              if (!(err instanceof ConflictError)) break;
+              };
+              // Left in place on purpose: nothing failed
+              if (err instanceof ConflictError) this.logger.warn(entry);
+              else {
+                this.logger.error(entry);
+                // The state is unknown
+                break;
+              }
             }
           }
         });

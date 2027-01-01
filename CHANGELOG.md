@@ -4,8 +4,8 @@
 
 ### Fixed
 
-- `core/twake/instances`: deleting an account whose address is a numbered one
-  without its instance destroys the instance its slug names.
+- `core/twake/instances`: deleting an account whose numbered address has no
+  instance destroys the one its slug names.
 - `core/twake/instances`: deleting an account no longer destroys an instance at
   an address it did not hold when another entry has its uid.
 

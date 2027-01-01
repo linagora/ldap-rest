@@ -3019,6 +3019,29 @@ describe('Twake instances plugin', function () {
           expect(held.activeMocks()).to.have.lengthOf(2);
         });
 
+        it('logs an instance left as a warning, a failure as an error', async () => {
+          const logger = plugin(dm).logger;
+          const { warn, error } = logger;
+          const logged: string[] = [];
+          for (const level of ['warn', 'error'] as const)
+            logger[level] = ((m: { event?: string }) => {
+              if (m.event === 'destroy') logged.push(level);
+              return logger;
+            }) as unknown as typeof warn;
+          try {
+            nock(COZY)
+              .get(NUMBERED)
+              .reply(200, instance('mallory@example.org', 'mallory'));
+            const destroyed = ownInstance();
+            await remove();
+            expect(destroyed.activeMocks()).to.have.lengthOf(0);
+            expect(logged).to.deep.equal(['warn']);
+          } finally {
+            logger.warn = warn;
+            logger.error = error;
+          }
+        });
+
         it('destroys nothing when the numbered address cannot be read', async () => {
           const numbered = nock(COZY).get(NUMBERED).reply(500, 'down');
           const kept = ownInstance();
