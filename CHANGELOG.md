@@ -15,6 +15,14 @@
   instance destroys the one its slug names.
 - `core/twake/instances`: deleting an account no longer destroys an instance at
   an address it did not hold when another entry has its uid.
+- `core/auth/authzLinid1`: the members and owners of a delegated group are
+  trimmed under every name of their types
+  ([details](docs/usage/plugins/auth/authz-linid1.md#delegated-group-membership)),
+  and searches testing them no longer depend on the schema being readable.
+- `core/auth/authzLinid1`: every member a delegated administrator adds or
+  removes is judged, whatever the options of the attribute.
+- Attributes hidden by type stay hidden when the directory schema is read back
+  empty.
 
 ## v2.15.5 (2026-12-28)
 

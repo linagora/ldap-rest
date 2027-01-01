@@ -46,6 +46,8 @@ export default class DirectorySchema {
     { base: string; classes: string[]; includeBase: boolean }
   >();
   private schemaCache?: { index: SchemaIndex; fetchedAt: number };
+  /** See {@link lastSchemaIndex}. */
+  private lastIndex?: SchemaIndex;
   private schemaLoading?: Promise<SchemaIndex>;
   /** Whether the last schema read failed, so a failure is logged once. */
   private schemaUnavailable = false;
@@ -378,6 +380,7 @@ export default class DirectorySchema {
         })
       );
       this.schemaCache = { index, fetchedAt: Date.now() };
+      if (index.schema.attributeTypes.length > 0) this.lastIndex = index;
       this.logger.info(
         `LDAP schema loaded from ${dn}: ` +
           `${index.schema.objectClasses.length} object classes, ` +
@@ -394,11 +397,11 @@ export default class DirectorySchema {
   }
 
   /**
-   * The schema {@link schemaIndex} last read, however old, for code that
-   * cannot wait for a read. Undefined before the first one.
+   * The schema {@link schemaIndex} last read with attribute types, however
+   * old, for code that cannot wait for a read. Undefined before the first one.
    */
   lastSchemaIndex(): SchemaIndex | undefined {
-    return this.schemaCache?.index;
+    return this.lastIndex;
   }
 
   /**

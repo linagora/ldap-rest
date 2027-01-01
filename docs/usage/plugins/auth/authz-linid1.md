@@ -552,7 +552,11 @@ member is attached to (its link attribute), and `C` the caller. Then:
   `L` inside some `D` and `C` writes `L`. A member attached to no
   organization (in transit) is neither read nor managed through the
   delegation. A `member` or `owner` attribute with no readable value is left
-  out of the answer, as if the group had none.
+  out of the answer, as if the group had none. Both are recognized under any
+  name of their types, through the directory schema; an attribute the schema
+  does not tell apart from them is left out of the answer. If no usable schema
+  was read since the start, that leaves only the attributes the server knows of
+  itself (`cn`, `mail`, `uid`, `ou`…) and the link and delegation attributes.
 - `C` adds or removes a `member` under the same rule. Nothing else on the
   group changes: not its description, delegation, name, position or
   existence. The delegation grants no creation, rename, move or delete of a
@@ -566,10 +570,13 @@ Removing the last real member keeps the group plugin's rule: the placeholder
 takes its place, or the request is refused with `409`.
 
 A search whose filter tests `member`, `owner`, or a supertype they inherit
-(`distinguishedName`) does not return a delegated group: the directory judged
+(`distinguishedName`), or an attribute the directory's schema does not tell
+apart from them, does not return a delegated group: the directory judged
 the full group, and answering from the filtered membership would tell the
 caller whether a user of another organization belongs to it. The group stays
-in the ordinary listing and can be read directly.
+in the ordinary listing and can be read directly. If a console search misses
+delegated groups, check that its filter names no attribute the directory's
+schema lacks.
 
 `GET /api/v1/authz/scope` lists the delegated groups under
 `delegatedGroups`, so a client does not duplicate the rule

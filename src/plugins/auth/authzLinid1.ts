@@ -21,11 +21,15 @@ import type { BranchPermissions } from '../../config/args.js';
 import type { DmRequest } from '../../lib/auth/base.js';
 import AuthzBase, { mostSpecificBranchRule } from '../../lib/authz/base.js';
 import { AuthzRefusedError } from '../../lib/errors.js';
+import { schemaForHiding } from '../../lib/hiddenAttributes.js';
 import { filterAttributeKey } from '../../lib/ldapFilter.js';
+import type { SchemaIndex } from '../../lib/ldapSchema.js';
 import {
   escapeLdapFilter,
   isDnInBranch,
   isDummyMemberDn,
+  isStandardAttribute,
+  knownAttributeName,
   normalizeDn,
   organizationLink,
 } from '../../lib/utils.js';
@@ -46,8 +50,8 @@ interface CachedPermissions {
   timestamp: number;
 }
 
-/** The filter names that test a group's member or owner values. */
-type ReducedFilterNames = Set<string>;
+/** Whether a filter on an attribute may test a group's member or owner values. */
+type TestsReduced = (attribute: string) => boolean;
 
 /**
  * Whether one of a caller's written branches lies in a delegated
@@ -83,32 +87,29 @@ interface FilterNode {
 }
 
 /** Whether a leaf tests a value the group's delegation would hide. */
-function testsReduced(node: FilterNode, names: ReducedFilterNames): boolean {
+function testsReduced(node: FilterNode, reduced: TestsReduced): boolean {
   if (typeof node.attribute === 'string' && node.attribute.length > 0)
-    return names.has(filterAttributeKey(node.attribute));
+    return reduced(node.attribute);
   // An extensible match keeps its attribute in `matchType`; an empty one
   // runs over every attribute and may test a hidden member whatever its
   // matching rule.
   if (typeof node.matchType === 'string' && node.matchType.length > 0)
-    return names.has(filterAttributeKey(node.matchType));
+    return reduced(node.matchType);
   if (node.type === SearchFilter.extensibleMatch) return true;
   return false;
 }
 
 /** Whether any test of a parsed filter names a reduced value. */
-function filterTouchesReduced(
-  filter: unknown,
-  names: ReducedFilterNames
-): boolean {
+function filterTouchesReduced(filter: unknown, reduced: TestsReduced): boolean {
   const node = filter as FilterNode | undefined;
   if (!node) return false;
   if (node.type === SearchFilter.and || node.type === SearchFilter.or)
     return (node.filters ?? []).some(child =>
-      filterTouchesReduced(child, names)
+      filterTouchesReduced(child, reduced)
     );
   if (node.type === SearchFilter.not)
-    return filterTouchesReduced(node.filter, names);
-  return testsReduced(node, names);
+    return filterTouchesReduced(node.filter, reduced);
+  return testsReduced(node, reduced);
 }
 
 import { linid1Options } from './auth.options.js';
@@ -131,7 +132,6 @@ export default class AuthzLinid1 extends AuthzBase {
   /** The per-organization helpdesk and reader attributes, empty when off. */
   private readonly helpdeskAttr: string;
   private readonly readerAttr: string;
-  private reducedFilterNames?: Promise<ReducedFilterNames>;
 
   /**
    * Marks a search whose projection we widened for the delegation attribute.
@@ -355,13 +355,13 @@ export default class AuthzLinid1 extends AuthzBase {
       const keptDns = new Set(
         entries.map(entry => this.dnKey(String(entry.dn)))
       );
-      const reducedNames = await this.memberFilterNames();
+      const index = await this.memberTypesIndex();
       let touchesReduced = false;
       if (opts?.filter) {
         try {
           touchesReduced = filterTouchesReduced(
             FilterParser.parseString(String(opts.filter)),
-            reducedNames
+            this.memberFilterTest(index)
           );
         } catch {
           // A filter this cannot read is not judged against the trimmed
@@ -404,7 +404,7 @@ export default class AuthzLinid1 extends AuthzBase {
         const delegations = this.delegationsOf(entry, attr);
         if (!delegationsIntersect(branches, delegations)) continue;
         const copy = { ...entry };
-        await this.keepManagedMembers(copy, delegations, manages);
+        await this.keepManagedMembers(copy, delegations, manages, index);
         if (widenedLink && linkAttr) delete copy[linkAttr];
         if (widenedObjectClass) delete copy.objectClass;
         entries.push(copy);
@@ -515,51 +515,100 @@ export default class AuthzLinid1 extends AuthzBase {
   }
 
   /**
-   * The filter names that test the member and owner values we reduce: their
-   * own names and OIDs, and every supertype they answer under. A filter on
-   * `distinguishedName`, which both inherit, tests both.
+   * Tells whether a filter on an attribute may test the member and owner
+   * values we reduce: under any name of their types, of a subtype, or of a
+   * supertype they answer under (a filter on `distinguishedName`, which both
+   * inherit, tests both). One that cannot be told is taken as testing them.
+   *
+   * @param index the directory schema, when one was read
    */
-  private memberFilterNames(): Promise<ReducedFilterNames> {
-    this.reducedFilterNames ??= this.resolveMemberFilterNames();
-    return this.reducedFilterNames;
+  private memberFilterTest(index?: SchemaIndex): TestsReduced {
+    const { members, owners } = this.groupAttributes();
+    // Both are distinguishedName subtypes; the common case needs no schema
+    const supertypes = new Set(['distinguishedname']);
+    let complete = true;
+    for (const attribute of [members, owners]) {
+      const seen = new Set<string>();
+      let type = index?.getAttributeType(attribute);
+      let root = false;
+      while (type && !seen.has(type.oid)) {
+        seen.add(type.oid);
+        for (const name of [type.oid, ...type.names])
+          supertypes.add(name.toLowerCase());
+        root = !type.sup;
+        type = type.sup ? index?.getAttributeType(type.sup) : undefined;
+      }
+      if (!root) complete = false;
+    }
+    // With a supertype missing, no type of the schema can be told from it
+    const known = complete ? index : undefined;
+    return attribute =>
+      supertypes.has(filterAttributeKey(attribute)) ||
+      this.holdsMembers(attribute, known) !== false;
   }
 
-  private async resolveMemberFilterNames(): Promise<ReducedFilterNames> {
-    const { members, owners } = this.groupAttributes();
-    const names = new Set<string>();
-    const add = (name: string): void => {
-      const key = filterAttributeKey(name);
-      if (key) names.add(key);
-    };
-    for (const attribute of [members, owners]) add(attribute);
-    // Both are distinguishedName subtypes; the common case needs no schema
-    add('distinguishedName');
-
+  /**
+   * The directory schema, to tell the member and owner values of an answer.
+   * When it cannot be read, or lists no attribute types, the last one that
+   * did is used, if any.
+   */
+  private async memberTypesIndex(): Promise<SchemaIndex | undefined> {
     try {
-      const index = await this.server.ldap.schemaIndex();
-      for (const attribute of [members, owners]) {
-        let current = index.getAttributeType(attribute);
-        const seen = new Set<string>();
-        while (current && !seen.has(current.oid)) {
-          seen.add(current.oid);
-          add(current.oid);
-          for (const name of current.names) add(name);
-          current = current.sup
-            ? index.getAttributeType(current.sup)
-            : undefined;
-        }
-      }
+      return await schemaForHiding(() => this.server.ldap.schemaIndex());
     } catch (err) {
-      // Retry on the next request rather than keep a failure for the life of
-      // the process: the configured names still answer the common case.
-      this.reducedFilterNames = undefined;
       this.logger.debug(
         // eslint-disable-next-line @typescript-eslint/restrict-template-expressions
         `AuthzLinid1: could not resolve member attribute types: ${err}`
       );
+      return this.server.ldap.lastSchemaIndex();
     }
+  }
 
-    return names;
+  /**
+   * Whether an attribute of an answered group holds members or owners: the
+   * directory may answer under the name the client asked, which may be the
+   * OID, an alias or a subtype, in any case and with options.
+   *
+   * @param name attribute description, as the entry carries it
+   * @param index the directory schema, when one was read
+   * @returns undefined when it cannot be told: the directory schema does not
+   *          follow the type up to its root, nor is the name a usual one
+   */
+  private holdsMembers(name: string, index?: SchemaIndex): boolean | undefined {
+    const canonical = (type: string): string =>
+      (knownAttributeName(type) ?? type).toLowerCase();
+    const { members, owners } = this.groupAttributes();
+    const reduced = [members, owners].map(filterAttributeKey);
+    const key = filterAttributeKey(name);
+    if (reduced.some(own => own === key || canonical(own) === canonical(key)))
+      return true;
+
+    const seen = new Set<string>();
+    let type = index?.getAttributeType(key);
+    while (type && !seen.has(type.oid)) {
+      seen.add(type.oid);
+      const { oid, names, sup } = type;
+      if (
+        [oid, ...names, ...(sup ? [sup] : [])].some(own =>
+          reduced.includes(own.toLowerCase())
+        )
+      )
+        return true;
+      if (!sup) return false;
+      type = index?.getAttributeType(sup);
+    }
+    // A supertype the schema does not give may be one of ours
+    if (seen.size > 0) return isStandardAttribute(key) ? false : undefined;
+
+    // Not the names learned from the directory: they come without supertypes
+    const safe =
+      isStandardAttribute(key) ||
+      [
+        'dn',
+        this.groupAdminAttr,
+        this.config.ldap_organization_link_attribute ?? '',
+      ].some(own => filterAttributeKey(own) === key);
+    return safe ? false : undefined;
   }
 
   /**
@@ -577,21 +626,34 @@ export default class AuthzLinid1 extends AuthzBase {
 
   /**
    * Keep only the members and owners this caller manages, in place. An
-   * attribute left with no value is removed from the entry.
+   * attribute left with no value is removed from the entry, and so is one
+   * that may hold members without our knowing.
    *
    * @param entry group entry about to be answered
    * @param delegations the organizations the group delegates to
    * @param manages tells whether a member's organization is one of them
+   * @param index the directory schema, when one was read
    */
   private async keepManagedMembers(
     entry: AttributesList,
     delegations: string[],
-    manages: (dn: string, delegations: string[]) => Promise<boolean>
+    manages: (dn: string, delegations: string[]) => Promise<boolean>,
+    index?: SchemaIndex
   ): Promise<void> {
-    const { members, owners } = this.groupAttributes();
-    for (const attr of new Set([members, owners])) {
-      const value = entry[attr];
+    for (const [attr, value] of Object.entries(entry)) {
       if (value === undefined || value === null) continue;
+      const reduced = this.holdsMembers(attr, index);
+      if (reduced === undefined) {
+        // ldapts answers an attribute asked for and absent as an empty list
+        if (Array.isArray(value) && value.length === 0) continue;
+        this.logger.debug(
+          `AuthzLinid1: leaving ${attr} out of ${String(entry.dn)}: it may ` +
+            'hold members'
+        );
+        delete entry[attr];
+        continue;
+      }
+      if (!reduced) continue;
       const kept: string[] = [];
       for (const dn of (Array.isArray(value) ? value : [value]).map(String))
         if (await manages(dn, delegations)) kept.push(dn);
@@ -682,6 +744,8 @@ export default class AuthzLinid1 extends AuthzBase {
     groupDn: string
   ): Promise<void> {
     const { members } = this.groupAttributes();
+    // The write names its attributes as the schema does by now: an alias or an
+    // OID still there is one nothing resolved, refused on purpose
     const same = (name: string): boolean =>
       name.split(';')[0].toLowerCase() === members.toLowerCase();
     const refuse = (what: string): never => {
@@ -702,22 +766,20 @@ export default class AuthzLinid1 extends AuthzBase {
         if (!same(name)) refuse(name);
     }
 
-    const values = (part: AttributesList | undefined): string[] | undefined => {
-      if (!part) return undefined;
-      const key = Object.keys(part).find(name => same(name));
-      if (key === undefined) return undefined;
-      const value = part[key];
-      return (Array.isArray(value) ? value : [value]).map(item => String(item));
-    };
+    // `member` and `member;binary` may both be there: each list is judged
+    const values = (part: AttributesList | undefined): string[][] =>
+      Object.entries(part ?? {})
+        .filter(([name]) => same(name))
+        .map(([, value]) =>
+          (Array.isArray(value) ? value : [value]).map(item => String(item))
+        );
     // An empty list deletes the whole attribute in LDAP: it names no value
     // to judge, and would clear every member, not just the caller's.
     const added = values(changes.add);
-    const deleted = Array.isArray(changes.delete)
-      ? undefined
-      : values(changes.delete);
-    if (added && added.length === 0) refuse('add no member');
-    if (deleted && deleted.length === 0) refuse('delete every member');
-    for (const value of [...(added ?? []), ...(deleted ?? [])]) {
+    const deleted = Array.isArray(changes.delete) ? [] : values(changes.delete);
+    if (added.some(list => list.length === 0)) refuse('add no member');
+    if (deleted.some(list => list.length === 0)) refuse('delete every member');
+    for (const value of [...added, ...deleted].flat()) {
       if (this.isDummyMember(value)) continue;
       if (await this.managesMember(user, delegations, value)) continue;
       throw new AuthzRefusedError(

@@ -166,6 +166,32 @@ describe('DirectorySchema', () => {
       ).to.have.length(2);
     });
 
+    it('keeps the last schema that had attribute types', async () => {
+      const dir = directory();
+      let types = true;
+      const { schema } = schemaFor(
+        {
+          ...dir,
+          search: async (options, base) => {
+            const result = (await dir.search(options, base)) as SearchResult;
+            if (base === 'cn=Subschema' && !types)
+              result.searchEntries[0].attributeTypes = [];
+            return result;
+          },
+        },
+        { schemaCacheTtl: 0 }
+      );
+      expect(schema.lastSchemaIndex()).to.equal(undefined);
+      const good = await schema.schemaIndex();
+      types = false;
+      const empty = await schema.schemaIndex();
+      expect(empty.schema.attributeTypes).to.deep.equal([]);
+      expect(schema.lastSchemaIndex()).to.equal(good);
+      types = true;
+      const again = await schema.schemaIndex();
+      expect(schema.lastSchemaIndex()).to.equal(again);
+    });
+
     it('refuses an advertised subschema entry the directory lacks', async () => {
       const schema = new DirectorySchema({
         logger: logger(),

@@ -1144,6 +1144,9 @@ export function isDnSyntax(dn: string): boolean;
 export function isDummyMemberDn(member: unknown, dummy: string | undefined): boolean;
 
 // @public
+export function isStandardAttribute(type: string): boolean;
+
+// @public
 export function knownAttributeName(type: string): string | undefined;
 
 // @public (undocumented)
