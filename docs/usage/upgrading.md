@@ -4,6 +4,22 @@ What to check before deploying, newest first. Only releases that need a
 decision or a configuration change appear here; see the
 [CHANGELOG](../../CHANGELOG.md) for everything else.
 
+## Unreleased
+
+### The Docker image is based on Debian, without npm
+
+**Who is affected:** a deployment that runs its own commands in the image, or
+builds another image from it. One that only starts the server has nothing to do;
+the download grows by about 30%.
+
+- `npm` and `npx` are gone. Replace `npx ldap-rest` with `ldap-rest`, and
+  likewise `sync-james`, `sync-app-accounts` and `cleanup-external-users`.
+- `wget` is gone as well. For a health check of your own, run
+  `node /app/node_modules/ldap-rest/bin/healthcheck.mjs`, as the image does.
+- In a `Dockerfile` starting from this image, replace `apk add` with
+  `apt-get install`, and install npm packages in a stage of their own, from the
+  `node:26-trixie-slim` image: a native module built on Alpine does not load.
+
 ## From 2.15.5
 
 ### `core/auth/llng` refuses some encoded slashes

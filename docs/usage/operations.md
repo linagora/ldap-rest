@@ -53,23 +53,30 @@ The image runs as its unprivileged `node` user: with `docker run`, a
 `DM_PORT` below 1024 stops the server at startup, where the default 8081
 changes nothing.
 
-The image is built in two stages: a builder produces the package and installs
-its production dependencies, the runtime stage copies them and carries no
-compiler nor package manager cache. The runtime stage upgrades the Alpine
-packages of its base image with `apk upgrade --no-cache`, so a security fix
-published after the base image was built still reaches the image: two builds
+The image is built in three stages: a builder produces the package, a second
+stage installs it with its production dependencies, and the runtime stage, a
+Debian without npm, gets the result and the `node` binary. Debian rather than
+Alpine because Alpine has no package of Lasso, the SAML library, which the
+runtime stage installs. The commands of the package (`ldap-rest`,
+`sync-james`, `sync-app-accounts`, `cleanup-external-users`) are in the `PATH`
+of the image, to be run without `npx`.
+
+The runtime stage upgrades the Debian packages of its base image, so a security
+fix published after the base image was built still reaches the image: two builds
 from the same digest may differ in those packages. The release builds never
 take that stage from the build cache, whose key would not change with the
 packages and would keep the first upgrade forever.
 
-The base image is pinned by digest, so the image built is the one reviewed
-even if the tag moves. The pin lives in the `FROM` lines of the committed
+The base images are pinned by digest, so the image built is the one reviewed
+even if a tag moves. The pins live in the `FROM` lines of the committed
 `Dockerfile`, the only part of it `scripts/buildDockerfile.ts` does not
-write: the generator reads it back, refusing `FROM` lines that differ or carry
-no digest. When the tag
-([`26-alpine`](https://hub.docker.com/_/node/tags?name=26-alpine)) moves to a
-new digest, an edit of the `FROM` lines alone brings the Node.js and npm
-releases `apk` does not see; Dependabot ignores the image.
+write: the generator reads them back, refusing one that carries no digest, two
+node images that differ, or a runtime of another Debian release than the
+`node` binary's. When a tag
+([`node:26-trixie-slim`](https://hub.docker.com/_/node/tags?name=26-trixie-slim),
+[`debian:trixie-slim`](https://hub.docker.com/_/debian/tags?name=trixie-slim))
+moves to a new digest, an edit of the `FROM` lines alone brings it; the Node.js
+releases come that way only. Dependabot ignores the node image.
 
 ### What the shipped plugins report
 

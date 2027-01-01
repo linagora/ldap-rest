@@ -13,7 +13,7 @@ dockers:
     branch: master
     tagRegex: '^v\d+\.\d+\.\d+$'
     image: yadd/ldap-rest:{version}
-    # The FROM lines pin node by digest: see docs/usage/operations.md
+    # The FROM lines pin their images by digest: see docs/usage/operations.md
     baseDigests: [Dockerfile]
     release:
       tagBump: last
@@ -24,7 +24,7 @@ dockers:
         entry: |
           ## {tag} ({date})
 
-          Rebuild with updated Alpine packages: {packages}.
+          Rebuild with updated Debian packages: {packages}.
       bump:
         - file: package.json
           match: '^  "version": "([^"]+)"'
