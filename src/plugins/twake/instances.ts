@@ -344,21 +344,43 @@ export default class TwakeInstances extends DmPlugin {
         const slug = (address && this.slugAt([id, otherId], address)) || id;
         // Queued before a re-create of the same DN, whose add comes after
         await this.serialized(this.key(dn), async () => {
-          try {
-            // An instance another entry holds the address of is its own
-            const at = provider.address({ id: slug } as InstanceRequest);
-            if (await this.holder(dn, at))
-              throw new ConflictError(
-                `${at} belongs to another user, left in place`
-              );
-            await provider.destroy(slug, uid);
-          } catch (err) {
-            this.logger.error({
-              plugin: this.name,
-              event: 'destroy',
-              dn,
-              error: String(err),
-            });
+          // A numbered address holding no instance, or another account's, may
+          // not be the account's: its own slug comes next
+          for (const candidate of new Set([slug, id])) {
+            try {
+              // An instance another entry holds the address of is its own
+              const at = provider.address({
+                id: candidate,
+              } as InstanceRequest);
+              if (await this.holder(dn, at))
+                throw new ConflictError(
+                  `${at} belongs to another user, left in place`
+                );
+              // Away from the address the entry held, only its uid says whose
+              // the instance is
+              if (
+                at !== address?.toLowerCase() &&
+                (await this.namesake(dn, uid))
+              )
+                throw new ConflictError(
+                  `${at} may belong to another account of uid ${uid}, left in place`
+                );
+              if (await provider.destroy(candidate, uid)) break;
+            } catch (err) {
+              const entry = {
+                plugin: this.name,
+                event: 'destroy',
+                dn,
+                error: String(err),
+              };
+              // Left in place on purpose: nothing failed
+              if (err instanceof ConflictError) this.logger.warn(entry);
+              else {
+                this.logger.error(entry);
+                // The state is unknown
+                break;
+              }
+            }
           }
         });
       }
@@ -920,7 +942,28 @@ export default class TwakeInstances extends DmPlugin {
       attributes.length === 1
         ? `(${attributes[0]}=${value})`
         : `(|${attributes.map(a => `(${a}=${value})`).join('')})`;
-    // As the server: who holds an address is read whoever's write asks.
+    return this.others(dn, filter, attributes);
+  }
+
+  /**
+   * Whether an entry other than `dn` has this uid, the OIDC id of its
+   * instance. Copies a plugin derives from accounts are not accounts, unless
+   * `twake_instance_dn` takes them for one.
+   */
+  private async namesake(dn: string, uid: string): Promise<boolean> {
+    const filter = `(uid=${escapeLdapFilter(uid)})`;
+    return (await this.others(dn, filter, ['uid'])).some(
+      other => !this.server.isDerived(other) || this.match(other)
+    );
+  }
+
+  /** The entries other than `dn` that match `filter` */
+  private async others(
+    dn: string,
+    filter: string,
+    attributes: string[]
+  ): Promise<string[]> {
+    // As the server: whose an instance is is read whoever's write asks.
     // A trashed account still holds its instance, and may be restored
     const res = (await this.server.ldap.system.search(
       { paged: false, scope: 'sub', filter, attributes, includeTrash: true },

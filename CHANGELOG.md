@@ -9,6 +9,12 @@
   ([upgrade note](docs/usage/upgrading.md#coreauthllng-refuses-some-encoded-slashes)).
 - `core/auth/llng`: a request whose query changes the location rule applied is
   refused ([upgrade note](docs/usage/upgrading.md#coreauthllng-refuses-some-queries)).
+### Fixed
+
+- `core/twake/instances`: deleting an account whose numbered address has no
+  instance destroys the one its slug names.
+- `core/twake/instances`: deleting an account no longer destroys an instance at
+  an address it did not hold when another entry has its uid.
 
 ## v2.15.5 (2026-12-28)
 

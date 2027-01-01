@@ -420,11 +420,13 @@ export class CozyStackProvider
   /**
    * Destroy the instance of a deleted account, the entry being gone: one
    * another OIDC id owns is left alone.
+   *
+   * @returns false when there is no instance at this address
    */
-  async destroy(id: string, oidc: string): Promise<void> {
+  async destroy(id: string, oidc: string): Promise<boolean> {
     const fqdn = this.address({ id } as InstanceRequest);
     const found = await this.read(fqdn);
-    if (!found) return;
+    if (!found) return false;
     if (found.oidc_id !== oidc)
       throw new ConflictError(`${fqdn} belongs to another user, left in place`);
     const res = await this.call(
@@ -433,6 +435,7 @@ export class CozyStackProvider
     );
     if (!res.ok && res.status !== 404)
       throw await refused('cozy-stack refused to destroy the instance', res);
+    return true;
   }
 
   private async read(
