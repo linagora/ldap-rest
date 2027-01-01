@@ -10,6 +10,11 @@
 import { createHash } from 'node:crypto';
 
 import { expect } from 'chai';
+import {
+  Client,
+  InsufficientAccessError,
+  UnavailableCriticalExtensionError,
+} from 'ldapts';
 
 import { DM } from '../../../src/bin';
 import LdapStore from '../../../src/plugins/storage/ldap';
@@ -90,6 +95,36 @@ describe('Keyed storage, in the directory', function () {
 
   itUpdatesAtomically(() => [store, other]);
 
+  /** A store of another instance, stopped after its search or before a delete. */
+  const slowed = (at: {
+    searched?: () => Promise<unknown>;
+    deleting?: () => Promise<unknown>;
+  }): LdapStore => {
+    const real = server.ldap.system;
+    const system = {
+      search: async (
+        ...args: Parameters<typeof real.search>
+      ): ReturnType<typeof real.search> => {
+        const found = await real.search(...args);
+        if (args[0].scope === 'one') await at.searched?.();
+        return found;
+      },
+      add: real.add.bind(real),
+      modify: real.modify.bind(real),
+      delete: async (
+        ...args: Parameters<typeof real.delete>
+      ): Promise<boolean> => {
+        await at.deleting?.();
+        return real.delete(...args);
+      },
+    };
+    return new LdapStore(
+      { logger: server.logger, ldap: { system } } as unknown as DM,
+      branch,
+      'applicationProcess'
+    );
+  };
+
   describe('when a sweep meets a write', () => {
     const newRecord = (): { value: string; deadline: number } => ({
       value: 'new',
@@ -97,50 +132,6 @@ describe('Keyed storage, in the directory', function () {
     });
     const pause = (ms: number): Promise<void> =>
       new Promise(resolve => setTimeout(resolve, ms));
-
-    /** The entries about to be deleted, by DN. */
-    const doomed = async (): Promise<string[]> =>
-      (
-        (await server.ldap.search(
-          {
-            paged: false,
-            scope: 'one',
-            filter: '(description=0 doomed *)',
-            attributes: ['dn'],
-          },
-          branch
-        )) as SearchResult
-      ).searchEntries.map(e => String(e.dn));
-
-    /** A store of another instance, stopped after its search or before a delete. */
-    const slowed = (at: {
-      searched?: () => Promise<unknown>;
-      deleting?: () => Promise<unknown>;
-    }): LdapStore => {
-      const real = server.ldap.system;
-      const system = {
-        search: async (
-          ...args: Parameters<typeof real.search>
-        ): ReturnType<typeof real.search> => {
-          const found = await real.search(...args);
-          if (args[0].scope === 'one') await at.searched?.();
-          return found;
-        },
-        add: real.add.bind(real),
-        modify: real.modify.bind(real),
-        delete: async (
-          ...args: Parameters<typeof real.delete>
-        ): Promise<boolean> => {
-          await at.deleting?.();
-          return real.delete(...args);
-        },
-      };
-      return new LdapStore(
-        { logger: server.logger, ldap: { system } } as unknown as DM,
-        branch,
-        'applicationProcess'
-      );
-    };
 
     const writes: Record<string, (key: string) => Promise<void>> = {
       update: (key): Promise<void> => store.update('bcl', key, newRecord),
@@ -184,21 +175,6 @@ describe('Keyed storage, in the directory', function () {
       const kept = await Promise.all(keys.map(key => store.get('bcl', key)));
       expect(kept).to.deep.equal(keys.map(() => 'new'));
     });
-
-    it('should take over an entry whose sweep died before its delete', async () => {
-      await store.set('bcl', 'orphan', 'old', Date.now() - 1000);
-      await slowed({
-        deleting: () => Promise.reject(new Error('killed')),
-      }).sweep();
-      const [dn] = await doomed();
-      expect(await store.get('bcl', 'orphan')).to.equal(null);
-      // Long enough ago that its delete cannot come any more
-      await server.ldap.modify(dn, {
-        replace: { description: `0 doomed ${Date.now() - 61_000} someone` },
-      });
-      await store.update('bcl', 'orphan', newRecord);
-      expect(await store.get('bcl', 'orphan')).to.equal('new');
-    });
   });
 
   describe('with an entry holding no description', () => {
@@ -241,10 +217,80 @@ describe('Keyed storage, in the directory', function () {
           )
         );
         expect(await store.get('bcl', key)).to.equal('300');
-        expect(await descriptions(dn)).to.include(
-          `${deadline} bcl:${key}\n300`
-        );
+        expect(await descriptions(dn)).to.deep.equal([
+          `${deadline} bcl:${key}\n300`,
+        ]);
       }
+    });
+  });
+
+  describe('when the directory refuses the deletes', () => {
+    const { del } = Client.prototype;
+    let sent: number;
+    /** Refuse each delete asserting something; one that does not is a bug. */
+    const refuse = (error: () => Error): void => {
+      sent = 0;
+      Client.prototype.del = (_dn, controls): Promise<void> => {
+        sent++;
+        return Promise.reject(
+          [controls ?? []].flat().length
+            ? error()
+            : new Error('asserts nothing')
+        );
+      };
+    };
+    const warnings: string[] = [];
+    let quiet: LdapStore;
+
+    beforeEach(() => {
+      warnings.length = 0;
+      const warn = (line: string): void => void warnings.push(line);
+      quiet = new LdapStore(
+        { logger: { warn }, ldap: server.ldap } as unknown as DM,
+        branch,
+        'applicationProcess'
+      );
+    });
+    afterEach(() => {
+      Client.prototype.del = del;
+    });
+    const expire = async (...keys: string[]): Promise<void> => {
+      await store.sweep();
+      for (const key of keys)
+        await store.set('bcl', key, 'jane', Date.now() - 1000);
+    };
+
+    it('should delete nothing without the assertion control, and say so once', async () => {
+      await expire('jane-1', 'jane-2');
+      refuse(() => new UnavailableCriticalExtensionError());
+      expect(await quiet.sweep()).to.equal(0);
+      expect(sent, 'the pass stops at the first refusal').to.equal(1);
+      expect(await quiet.sweep()).to.equal(0);
+      expect(warnings).to.have.length(1);
+      expect(warnings[0]).to.match(/assertion control.*accumulate/);
+      Client.prototype.del = del;
+      expect(await store.sweep(), 'both are still there').to.equal(2);
+    });
+
+    it('should forget a key without the assertion control', async () => {
+      await store.set('bcl', 'kept', 'here', inAnHour());
+      refuse(() => new UnavailableCriticalExtensionError());
+      await quiet.delete('bcl', 'kept');
+      expect(await quiet.get('bcl', 'kept')).to.equal(null);
+      await quiet.delete('bcl', 'kept');
+      await quiet.set('bcl', 'kept', 'again', inAnHour());
+      expect(await quiet.get('bcl', 'kept')).to.equal('again');
+      expect(warnings).to.deep.equal([]);
+    });
+
+    it('should report the refused deletes once per pass, naming no one', async () => {
+      await expire('jane-3', 'jane-4');
+      refuse(() => new InsufficientAccessError('jane'));
+      expect(await quiet.sweep()).to.equal(0);
+      expect(sent).to.equal(2);
+      expect(warnings).to.deep.equal([
+        'storage/ldap: 2 expired record(s) not deleted, LDAP code 50',
+      ]);
     });
   });
 
@@ -271,6 +317,11 @@ describe('Keyed storage, in the directory', function () {
     };
     try {
       const deadline = inAnHour();
+      // The last delete asserts a value already replaced
+      await store.set('bcl', 'iss|sub|jane', '0', Date.now() - 1000);
+      await slowed({
+        searched: () => store.set('bcl', 'iss|sub|jane', '0', deadline),
+      }).sweep();
       await Promise.all(
         Array.from({ length: 10 }, (_, i) =>
           [store, other][i % 2].update('bcl', 'iss|sub|jane', kept => ({

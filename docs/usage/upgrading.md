@@ -32,6 +32,20 @@ upgraded, a late token may revive sessions a newer one ended.
 
 A Valkey user restricted by ACL needs one more right, see below.
 
+### The `ldap` storage needs the assertion control to delete records
+
+**Who is affected:** a deployment with `--storage-backend ldap` on a directory
+without the assertion control, `1.3.6.1.1.12`. OpenLDAP has it. To check:
+
+```bash
+ldapsearch -x -H ldap://ldap.example.com -b '' -s base supportedControl
+```
+
+Without it, expired records are no longer deleted, as the delete could take a
+record just written: they accumulate under `--storage-ldap-base`, and a warning
+says so once. Delete the old ones yourself, or choose another backend
+([details](plugins/utilities/storage.md#ldap)).
+
 ### `core/bcl` needs `EVAL` on a restricted Valkey user
 
 **Who is affected:** a deployment that loads `core/bcl` with

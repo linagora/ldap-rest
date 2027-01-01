@@ -10,6 +10,9 @@
   ([details](docs/usage/plugins/ldap/trash.md#listing-restoring-and-purging)).
 - `core/ldap/trashApi`: a restore or a purge answers 409 when another entry took
   the place of the one judged.
+- `core/bcl`: an older logout token delivered after a newer one no longer
+  revives the sessions the newer one ended
+  ([upgrade note](docs/usage/upgrading.md#corebcl-upgrade-the-instances-sharing-a-store-together)).
 
 ### Added
 
@@ -28,13 +31,9 @@
   `nodejs_eventloop_utilization_summary` and
   `nodejs_eventloop_utilization_histogram` are added.
 - `core/storage`: an expired record is reclaimed by the sweep only, so it is
-  kept forever with `--storage-sweep-interval 0`.
-
-### Security
-
-- `core/bcl`: an older logout token delivered after a newer one no longer
-  revives the sessions the newer one ended
-  ([upgrade note](docs/usage/upgrading.md#corebcl-upgrade-the-instances-sharing-a-store-together)).
+  kept forever with `--storage-sweep-interval 0`, and on a directory without the
+  assertion control
+  ([upgrade note](docs/usage/upgrading.md#the-ldap-storage-needs-the-assertion-control-to-delete-records)).
 
 ## v2.15.6 (2027-01-01)
 
