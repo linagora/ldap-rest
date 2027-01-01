@@ -196,7 +196,10 @@ organization's old DN: an administrator above it must restore the account.
 
 When these links cannot be read, recorded (with the storage plugin loaded) or
 in the directory, a restore or a purge is refused with `503` and the listing
-leaves the entry out. Without the storage plugin none is recorded, and only
+leaves the entry out. A record that stays unreadable blocks its entry, for the
+top administrator too, until the retention purge removes both. To restore or
+purge the entry before that, delete its record from the store by hand: the links
+it held are then lost. Without the storage plugin none is recorded, and only
 those the directory still holds are judged.
 
 The entry judged is the one restored or purged. When another deletion took its

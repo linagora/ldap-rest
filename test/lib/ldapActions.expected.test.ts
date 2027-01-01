@@ -115,6 +115,17 @@ describe('A write expecting an entry', function () {
       server.ldap.system.delete(dn, undefined, options),
   };
 
+  it('refuses a delete of several DNs expecting one entry, deleting none', async () => {
+    const expected = (await read(dn))!;
+    for (const options of [{ expected }, { holding: { sn: ['First'] } }])
+      expect(
+        await refusal(
+          server.ldap.system.delete([dn, target], undefined, options)
+        )
+      ).to.equal(400);
+    expect(await read(dn)).to.not.equal(undefined);
+  });
+
   for (const [name, takeAway] of Object.entries(take)) {
     describe(name, () => {
       const write = (expected: AttributesList): Promise<boolean> =>
