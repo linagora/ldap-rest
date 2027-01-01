@@ -744,6 +744,8 @@ export default class AuthzLinid1 extends AuthzBase {
     groupDn: string
   ): Promise<void> {
     const { members } = this.groupAttributes();
+    // The write names its attributes as the schema does by now: an alias or an
+    // OID still there is one nothing resolved, refused on purpose
     const same = (name: string): boolean =>
       name.split(';')[0].toLowerCase() === members.toLowerCase();
     const refuse = (what: string): never => {

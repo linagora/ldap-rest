@@ -554,7 +554,9 @@ member is attached to (its link attribute), and `C` the caller. Then:
   delegation. A `member` or `owner` attribute with no readable value is left
   out of the answer, as if the group had none. Both are recognized under any
   name of their types, through the directory schema; an attribute the schema
-  does not tell apart from them is left out of the answer.
+  does not tell apart from them is left out of the answer. If no usable schema
+  was read since the start, that leaves only the attributes the server knows of
+  itself (`cn`, `mail`, `uid`, `ou`…) and the link and delegation attributes.
 - `C` adds or removes a `member` under the same rule. Nothing else on the
   group changes: not its description, delegation, name, position or
   existence. The delegation grants no creation, rename, move or delete of a
