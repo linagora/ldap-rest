@@ -181,6 +181,11 @@ describe('LemonLDAP::NG location rules and the letter case of the path', () => {
         '^/api/v1/ldap/groups/équipe': '/\\badmins\\b/.test($groups)',
         '^/api/v1/ldap/groups/[^/]+/members': '/\\badmins\\b/.test($groups)',
         '^/api/v1/ldap/organizations/[^?]+/members': '/\\bhr\\b/.test($groups)',
+        '^/api/v1/ldap/areas/.+/members': '/\\bguests\\b/.test($groups)',
+        '^/api/v1/ldap/areas/[^/]+\\?view=short$':
+          '/\\bguests\\b/.test($groups)',
+        '^/api/v1/ldap/areas/empty\\?$': '/\\bguests\\b/.test($groups)',
+        '^/api/v1/ldap/organizations.$': '/\\bguests\\b/.test($groups)',
         '^/api/v1/ldap/titles/?$': '/\\bhr\\b/.test($groups)',
         // Refuses only guests, so that a refusal by `default` is covered too
         default: '!/\\bguests\\b/.test($groups)',
@@ -217,6 +222,9 @@ describe('LemonLDAP::NG location rules and the letter case of the path', () => {
       });
       app.get('/api/v1/ldap/organizations/:id/rename', (req, res) => {
         res.json({ rename: req.params.id });
+      });
+      app.get('/api/v1/ldap/areas/:id{/:action}', (req, res) => {
+        res.json(req.params);
       });
       app.get('/api/v1/ldap/titles', (_req, res) => {
         res.json({});
@@ -269,6 +277,27 @@ describe('LemonLDAP::NG location rules and the letter case of the path', () => {
       await get(`${organizations}/a%2Fb/members`, bob).expect(403);
       await get(`${organizations}/a/members?x=1`, bob).expect(403);
       await get(`${organizations}/a/rename?/members`, bob).expect(200);
+    });
+
+    it('does not let a query select the key of another route', async () => {
+      const groups = '/api/v1/ldap/groups';
+      // The key refuses bob, whom `default` grants
+      await get(`${groups}/a?/members`, bob).expect(400);
+      await get(`${groups}/a/members?/x`, bob).expect(403);
+      await get(`${groups}/a?attributes=cn&base=ou=a/b`, bob).expect(200);
+      // The key grants gus, whom `default` refuses
+      const areas = '/api/v1/ldap/areas';
+      await get(`${areas}/a/members?x=1`, guest).expect(200);
+      await get(`${areas}/a/rename?x=1`, guest).expect(403);
+      await get(`${areas}/a/rename?/members`, guest).expect(400);
+    });
+
+    it('applies a key testing the query on purpose', async () => {
+      const areas = '/api/v1/ldap/areas';
+      await get(`${areas}/a?view=short`, guest).expect(200);
+      await get(`${areas}/a?view=long`, guest).expect(403);
+      await get(`${areas}/a?/b?view=short`, guest).expect(403);
+      await get(`${areas}/a?b?view=short`, guest).expect(400);
     });
 
     // lemonldap-ng-handler before 0.10.2 rejected a refusal by `default`,
@@ -342,6 +371,7 @@ describe('LemonLDAP::NG location rules and the letter case of the path', () => {
           '/api/v1/ldap/users/a\\b',
         ],
         'a literal "#"': ['/api/v1/ldap/titles#', '/api/v1/ldap/titles?x#'],
+        'an empty path': ['?', '?x=/members', '?a%2Fb'],
         'a malformed host': [`http://${llngVhost};/api/v1/ldap/organizations`],
       };
       for (const [what, paths] of Object.entries(refused))
@@ -384,6 +414,17 @@ describe('LemonLDAP::NG location rules and the letter case of the path', () => {
         );
         expect((await raw(`http://${llngVhost}`, bob)).status).to.equal(404);
         expect((await raw('*', bob, 'OPTIONS')).status).to.not.equal(400);
+      });
+
+      // supertest drops the "?" of an empty query
+      it('reads an empty query as any other', async () => {
+        for (const [path, status] of [
+          ['/api/v1/ldap/organizations?', 400],
+          ['/api/v1/ldap/areas/empty?', 200],
+          ['/api/v1/ldap/areas/empty', 403],
+          ['/api/v1/ldap/titles?', 403],
+        ] as const)
+          expect((await raw(path, guest)).status, path).to.equal(status);
       });
 
       it('applies a key ending with /?$ with and without a final slash', async () => {

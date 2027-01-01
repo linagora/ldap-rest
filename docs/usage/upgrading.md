@@ -18,6 +18,22 @@ judged by `default`. To serve them, write the key with `[^?]+` instead of
 `[^/]+`, and not with `.+`, which also matches a `?`. The log names the two rules
 ([details](plugins/auth/llng.md#location-rules-and-letter-case)).
 
+### `core/auth/llng` refuses some queries
+
+**Who is affected:** a deployment that loads `core/auth/llng`, with location
+keys that hold a wildcard matching a `?` (`[^/]+`, `.+`, `[^a-z]`) or that do
+not start with `^`.
+
+The handler matches the keys against the path and the query together. A request
+whose query makes another rule apply than the path alone is now answered `400`,
+unless the key tests the query on purpose, with a `?` of its own (`\?`, `[?]`,
+`[?&]`). Such keys go on working.
+
+Write `[^/?]+` instead of `[^/]+`, `[^?]+` instead of `.+`, and start the keys
+with `^`: the query then never changes the rule. Keys without a wildcard, such
+as `^/api/v1/ldap/users`, need no change. The log names the two rules
+([details](plugins/auth/llng.md#location-rules-and-letter-case)).
+
 ## From 2.15.4
 
 ### `core/auth/llng` refuses ambiguous URLs
