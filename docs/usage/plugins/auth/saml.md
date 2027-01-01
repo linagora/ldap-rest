@@ -92,6 +92,24 @@ and a warning says so.
 A _transient_ NameID changes at each login, so no authorization rule could name
 it: the login is refused unless `--saml-user-attribute` names an attribute.
 
+### With `core/auth/authzLinid1`
+
+[`core/auth/authzLinid1`](authz-linid1.md) looks the caller up in the directory
+by [`uid`](authz-linid1.md#the-identity-has-to-be-a-uid). Have the identity
+provider send it as an attribute, and name that attribute:
+
+```bash
+--plugin core/auth/saml \
+--plugin core/auth/authzLinid1 \
+--saml-user-attribute uid
+```
+
+The NameID then does not matter, even transient. This attribute decides who
+administers what: users must not be able to change it at the provider.
+
+A login whose response lacks the attribute is refused. A caller the directory
+does not know logs in, and every operation then answers `403`.
+
 ## Routes
 
 | Route                | Purpose                                                   |
