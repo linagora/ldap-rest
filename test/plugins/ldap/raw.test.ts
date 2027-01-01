@@ -2,6 +2,7 @@ import { expect } from 'chai';
 import supertest from 'supertest';
 import { Client, Attribute } from 'ldapts';
 
+import { parseSchema, SchemaIndex } from '../../../src/lib/ldapSchema';
 import LdapRaw from '../../../src/plugins/ldap/raw';
 import { DM } from '../../../src/bin';
 import { ServiceUnavailableError } from '../../../src/lib/errors';
@@ -112,6 +113,7 @@ describe('LDAP Raw Plugin', function () {
       };
       internals.hiddenAttributes = new Set(['surname']);
       internals.getSchemaIndex = async () => ({
+        schema: { attributeTypes: [{}] },
         getAttributeType: (name: string) => {
           const key = name.toLowerCase();
           if (key === 'surname' || key === 'sn' || key === '2.5.4.4')
@@ -157,6 +159,48 @@ describe('LDAP Raw Plugin', function () {
       expect(refusal).to.be.instanceOf(ServiceUnavailableError);
     });
 
+    it('resolves hidden types again after a schema without attribute types', async () => {
+      const raw = Object.create(LdapRaw.prototype) as LdapRaw;
+      const internals = raw as unknown as {
+        hiddenAttributes: Set<string>;
+        getSchemaIndex: () => Promise<SchemaIndex>;
+        hiddenNames: () => Promise<ReadonlySet<string>>;
+      };
+      const index = (...attributeTypes: string[]): SchemaIndex =>
+        new SchemaIndex(parseSchema({ attributeTypes }));
+      const resolve = async (
+        read: () => SchemaIndex
+      ): Promise<ReadonlySet<string> | unknown> => {
+        internals.getSchemaIndex = async () => read();
+        return internals.hiddenNames().catch((err: unknown) => err);
+      };
+      internals.hiddenAttributes = new Set(['displayname']);
+      const full = index("( 1.1.3.1 NAME 'displayName' )");
+      const renamed = index("( 1.1.3.1 NAME ( 'displayName' 'shownName' ) )");
+
+      expect(await resolve(() => index())).to.be.instanceOf(
+        ServiceUnavailableError
+      );
+      const names = (await resolve(() => full)) as ReadonlySet<string>;
+      expect([...names]).to.include('1.1.3.1');
+      // A schema missing the type does not show it again
+      expect([
+        ...((await resolve(() =>
+          index("( 1.1.3.2 NAME 'other' )")
+        )) as ReadonlySet<string>),
+      ]).to.include('1.1.3.1');
+      // The names resolved serve while the schema is missing
+      expect(await resolve(() => index())).to.deep.equal(names);
+      expect(
+        await resolve(() => {
+          throw new Error('subschema unreadable');
+        })
+      ).to.deep.equal(names);
+      expect([
+        ...((await resolve(() => renamed)) as ReadonlySet<string>),
+      ]).to.include('shownname');
+    });
+
     it('reads no schema when nothing is hidden', async () => {
       const raw = Object.create(LdapRaw.prototype) as LdapRaw;
       const internals = raw as unknown as {
@@ -182,6 +226,7 @@ describe('LDAP Raw Plugin', function () {
       };
       internals.hiddenAttributes = new Set(['hometelephonenumber']);
       internals.getSchemaIndex = async () => ({
+        schema: { attributeTypes: [{}] },
         getAttributeType: (name: string) =>
           name.toLowerCase() === 'hometelephonenumber'
             ? {
@@ -648,6 +693,39 @@ describe('LDAP Raw Plugin', function () {
         internals.hiddenTypeNames = undefined;
         internals.hiddenFilterNames = undefined;
         await server.ldap.delete(dn);
+      }
+    });
+
+    it('should refuse a hidden type by its OID after an empty schema read', async () => {
+      const internals = plugin as unknown as {
+        hiddenAttributes: Set<string>;
+        hiddenTypeNames?: Set<string>;
+        getSchemaIndex?: () => Promise<SchemaIndex>;
+      };
+      const search = (): Promise<unknown> =>
+        plugin
+          .search({
+            base: `ou=users,${base}`,
+            scope: 'sub',
+            filter: '(2.16.840.1.113730.3.1.241=a*)',
+          })
+          .then(
+            () => undefined,
+            (err: unknown) => err
+          );
+      try {
+        internals.hiddenAttributes.add('displayname');
+        internals.hiddenTypeNames = undefined;
+        internals.getSchemaIndex = async () => new SchemaIndex(parseSchema({}));
+        // Still answered: it is how a client finds the schema
+        expect((await plugin.getRootDse()).dn).to.equal('');
+        expect(await search()).to.be.instanceOf(ServiceUnavailableError);
+        delete internals.getSchemaIndex;
+        expect(String(await search())).to.contain('does not expose');
+      } finally {
+        delete internals.getSchemaIndex;
+        internals.hiddenAttributes.delete('displayname');
+        internals.hiddenTypeNames = undefined;
       }
     });
 

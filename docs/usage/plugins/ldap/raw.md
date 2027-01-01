@@ -193,8 +193,10 @@ refused as well, since the directory evaluates an attribute's subtypes. An
 extensible match without an attribute (`(:octetStringMatch:=…)`) runs over
 every attribute and is refused too while attributes are hidden.
 
-When the directory schema cannot be read, an entry read or a search is
-refused with a 503 rather than answered with only the configured names
+A name once resolved stays hidden until the server restarts, whatever the
+schema read later. When the directory schema cannot be read, or lists no
+attribute types, and none was resolved since the start, an entry read or a
+search is refused with a 503 rather than answered with only the configured names
 compared, which could serve an alias or an OID. The root DSE still answers:
 it carries no entry values and is how a client discovers the schema.
 
