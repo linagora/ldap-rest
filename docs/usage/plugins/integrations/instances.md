@@ -64,7 +64,9 @@ gets no instance.
   instance's OIDC id is this account's and no other entry holds its address:
   the one its slug names, or the numbered one its entry holds the address of.
   When that numbered address has no instance, or one that is not this
-  account's, the one its slug names is destroyed instead.
+  account's, the one its slug names is destroyed instead. At any other address
+  than the one the entry held, the instance is left when another entry has the
+  same uid.
 
 ## Making sure an account has its instance
 

@@ -3029,6 +3029,127 @@ describe('Twake instances plugin', function () {
       });
     });
 
+    describe('the instance at an address the deleted entry did not hold', () => {
+      const OWN = '/instances/in-alice.example.org';
+      const NUMBERED = '/instances/in-alice2.example.org';
+      const USERS_B = `ou=users,ou=linagora,${ORGS}`;
+      const B = orgDnOf('linagora', 'in-alice');
+      const COPIES = `ou=in-copies,${ORGS}`;
+      const COPY = `uid=in-alice,${COPIES}`;
+
+      // No mail: no instance is asked for it
+      const addBare = async (dn: string, uid: string): Promise<void> => {
+        const bare: Partial<ReturnType<typeof person>> = person(uid);
+        delete bare.mail;
+        await dm.ldap.add(dn, bare as Record<string, string>, rest());
+      };
+      const write = async (dn: string, address: string): Promise<void> => {
+        await dm.ldap.modify(
+          dn,
+          address
+            ? { replace: { description: address } }
+            : { delete: ['description'] }
+        );
+      };
+      const remove = async (dn: string): Promise<void> => {
+        await dm.ldap.delete(dn);
+        await dm.hookBus.settled();
+      };
+      const ownInstance = (): nock.Scope =>
+        nock(COZY)
+          .get(OWN)
+          .optionally()
+          .reply(200, instance('in-alice@example.org', 'in-alice'))
+          .delete(OWN)
+          .optionally()
+          .reply(204);
+
+      before(async () => {
+        for (const [dn, ou] of [
+          [USERS_B, 'users'],
+          [COPIES, 'in-copies'],
+        ])
+          await dm.ldap.add(dn, {
+            objectClass: ['top', 'organizationalUnit'],
+            ou,
+          });
+      });
+      after(async () => {
+        for (const dn of [USERS_B, COPIES]) await dm.ldap.delete(dn);
+      });
+
+      beforeEach(async () => {
+        nock(COZY)
+          .get(OWN)
+          .reply(200, instance('in-alice@example.org', 'in-alice'));
+        await dm.ldap.add(dnOf('in-alice'), person('in-alice'), rest());
+      });
+      afterEach(async () => {
+        delete dm.loadedPlugins['copies'];
+        for (const dn of [B, COPY, dnOf('in-holder')])
+          await dm.ldap.delete(dn).catch(() => undefined);
+        await dm.hookBus.settled();
+      });
+
+      for (const [what, address] of [
+        ['changed', 'in-alice4.example.org'],
+        ['cleared', ''],
+      ])
+        it(`is left to an account of the same uid whose address was ${what}`, async () => {
+          await addBare(B, 'in-alice');
+          await write(B, 'in-alice2.example.org');
+          await write(dnOf('in-alice'), address);
+          const numbered = nock(COZY).get(NUMBERED).reply(404);
+          const kept = ownInstance();
+          await remove(B);
+          expect(numbered.isDone()).to.equal(true);
+          expect(kept.activeMocks()).to.have.lengthOf(2);
+        });
+
+      it('is left when the deleted entry held no address and another has its uid', async () => {
+        await addBare(B, 'in-alice');
+        await write(dnOf('in-alice'), '');
+        const kept = ownInstance();
+        await remove(B);
+        expect(kept.activeMocks()).to.have.lengthOf(2);
+      });
+
+      it('is left when another entry of the same uid holds the numbered address', async () => {
+        await addBare(B, 'in-alice');
+        await write(B, 'in-alice2.example.org');
+        await write(dnOf('in-alice'), 'in-alice2.example.org');
+        const kept = ownInstance();
+        await remove(B);
+        expect(kept.activeMocks()).to.have.lengthOf(2);
+      });
+
+      it('is destroyed when an entry of another uid holds the numbered address', async () => {
+        await addBare(dnOf('in-holder'), 'in-holder');
+        await write(dnOf('in-holder'), 'in-alice2.example.org');
+        await write(dnOf('in-alice'), 'in-alice2.example.org');
+        const destroyed = ownInstance();
+        await remove(dnOf('in-alice'));
+        expect(destroyed.activeMocks()).to.have.lengthOf(0);
+      });
+
+      it('is destroyed when the deleted entry held no address and none has its uid', async () => {
+        await write(dnOf('in-alice'), '');
+        const destroyed = ownInstance();
+        await remove(dnOf('in-alice'));
+        expect(destroyed.activeMocks()).to.have.lengthOf(0);
+      });
+
+      it('is destroyed when only a derived copy has the uid', async () => {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        dm.loadedPlugins['copies'] = { derivedBranches: [COPIES] } as any;
+        await addBare(COPY, 'in-alice');
+        await write(dnOf('in-alice'), '');
+        const destroyed = ownInstance();
+        await remove(dnOf('in-alice'));
+        expect(destroyed.activeMocks()).to.have.lengthOf(0);
+      });
+    });
+
     it('destroys the instance at the address the other dashes setting gave', async () => {
       nock(COZY)
         .get('/instances/in-alice.example.org')
