@@ -1,6 +1,6 @@
 {
   "name": "ldap-rest",
-  "version": "2.15.6",
+  "version": "2.16.0",
   "description": "Light directory manager",
   "keywords": [
     "Identity-Manager"
