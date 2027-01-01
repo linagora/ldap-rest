@@ -5,7 +5,7 @@
 ### Security
 
 - Entries judged by their organization link are judged whatever name the
-  directory answers it under.
+  directory answers it under, or `--ldap-organization-link-attribute` gives it.
 - A write naming an attribute by an OID the directory schema does not give is
   refused.
 

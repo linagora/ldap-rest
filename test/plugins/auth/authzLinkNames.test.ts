@@ -433,6 +433,19 @@ describe('Organization link under another name', function () {
 
     describe('with the directory schema', () => judges(true));
 
+    for (const spelled of [LINK.toLowerCase(), LINK_OID])
+      describe(`with the option spelling the link ${spelled}`, () => {
+        let previous: string | undefined;
+        before(() => {
+          previous = server.config.ldap_organization_link_attribute;
+          server.config.ldap_organization_link_attribute = spelled;
+        });
+        after(() => {
+          server.config.ldap_organization_link_attribute = previous;
+        });
+        judges(true);
+      });
+
     describe('with a schema listing no attribute type', () => {
       before(() => {
         const ldap = server.ldap as unknown as Record<string, unknown>;

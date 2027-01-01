@@ -1182,7 +1182,8 @@ values of the new RDN on the entry, where no check of a write saw them.
 When the directory schema cannot be read, the names, aliases and OIDs of
 the standard types (`cn`, `mail`, `uid`, `ou`…) are still resolved, as are
 the spellings of the configuration and the schemas. A name given as another
-OID is refused, and another alias is written as given.
+OID is refused, and another alias is written as given. Since 2.15.6, an OID that
+neither a readable schema nor the server knows is refused as well.
 
 ### SCIM group members are looked up as the caller
 
