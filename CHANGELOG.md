@@ -4,6 +4,9 @@
 
 ### Security
 
+- `core/auth/authzPerBranch`: an account with rights is recognized by
+  `--ldap-user-main-attribute`, whatever its RDN
+  ([details](docs/usage/plugins/auth/authz-per-branch.md#permission-resolution)).
 - `core/ldap/trashApi`: an account trashed with a role, given by an organization
   or a group, is listed, restored or purged only by who may write the branches it
   administered
@@ -12,9 +15,6 @@
   the place of the one judged.
 - `core/ldap/trashApi`: when the links of a trashed entry cannot be read, a
   restore or a purge answers 503 and the listing leaves the entry out.
-- `core/auth/authzPerBranch`: an account with rights is recognized by
-  `--ldap-user-main-attribute`, whatever its RDN
-  ([details](docs/usage/plugins/auth/authz-per-branch.md#permission-resolution)).
 
 ### Added
 
