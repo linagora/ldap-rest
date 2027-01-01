@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Security
+
+- `core/auth/llng`: a request whose encoded slash (`%2F`) changes the location
+  rule applied is refused
+  ([upgrade note](docs/usage/upgrading.md#coreauthllng-refuses-some-encoded-slashes)).
+
 ## v2.15.5 (2026-12-28)
 
 ### Security

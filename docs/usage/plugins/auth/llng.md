@@ -72,9 +72,23 @@ differently is refused with `400`:
   (`%2e`, `%2E`);
 - a path holding a literal backslash: send it as `%5C`;
 - a request holding a literal `#`: send it as `%23`;
-- an absolute request target (`http://host/path`) whose host is malformed.
+- an absolute request target (`http://host/path`) whose host is malformed;
+- a path holding an encoded slash (`%2F`, `%252F`) that changes the location
+  rule applied, as explained below.
 
-A backslash in the query string is accepted.
+A backslash or a `%2F` in the query string is accepted.
+
+The handler reads `%2F` as a separator, the router as a character of the name:
+`/api/v1/ldap/groups/a%2Fb/members` asks for the members of the group `a/b`,
+but does not match `^/api/v1/ldap/groups/[^/]+/members`. The request is served
+when both readings select the same rule. To serve entries whose name holds a
+slash, write keys that match it either way: `[^?]+` instead of `[^/]+`, and
+`[^?]` for the slash of a given name (`^/api/v1/ldap/groups/a[^?]b/members`).
+Do not use `.` there, which also matches a `?`.
+
+A key listing the characters it accepts, such as `[\w-]+`, leaves a name holding
+any other one, a slash included, to the rules after it or to `default`. With a
+class that lists the slash (`[\w/-]+`), such a name is refused too: use `[^?]+`.
 
 Two points are left to the keys themselves:
 

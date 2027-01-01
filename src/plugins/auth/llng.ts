@@ -48,13 +48,86 @@ interface LlngHandler {
  */
 const initializedFrom = new WeakMap<LlngHandler, string>();
 
+/** A location key, compiled by the handler */
+interface LocationKey {
+  source: string;
+  test(uri: string): boolean;
+}
+
 /**
  * The part of the handler `init()` resolves to that this plugin reads: the
- * location rules of each virtual host, compiled. The package does not
- * declare it; `unfoldableKeys` refuses to guess when it is not there.
+ * location rules of each virtual host, compiled, and the virtual host of a
+ * request. The package does not declare it; `unfoldableKeys` and
+ * `slashAmbiguity` refuse to guess when it is not there.
  */
 interface LlngInstance {
-  tsv?: { locationRegexp?: Record<string, Array<{ source: string }>> };
+  tsv?: { locationRegexp?: Record<string, LocationKey[]> };
+  resolveAlias?(req: DmRequest): string;
+}
+
+/**
+ * Percent-decode part of a path as `lemonldap-ng-handler` does before matching
+ * its location rules: until nothing changes, five times at most, and byte by
+ * byte what is not valid UTF-8.
+ *
+ * @param text the text, as sent
+ */
+function handlerDecoded(text: string): string {
+  for (let pass = 0; pass < 5; pass++) {
+    const decoded = text.replace(/(?:%[0-9a-f]{2})+/gi, run => {
+      try {
+        return decodeURIComponent(run);
+      } catch {
+        return run.replace(/%(..)/g, (_, hex: string) =>
+          String.fromCharCode(parseInt(hex, 16))
+        );
+      }
+    });
+    if (decoded === text) break;
+    text = decoded;
+  }
+  return text;
+}
+
+/**
+ * The URI the handler matches the location rules against, and the same one
+ * with each encoded slash read as an ordinary character of its segment, which
+ * is how Express routes it. Undefined when the path holds no encoded slash.
+ *
+ * The first follows `canonicalUri()` of `lemonldap-ng-handler`: repeated
+ * slashes are one, a decoded `?` stays encoded, the query is left as sent.
+ * U+FFFD stands for the ordinary character: `[^/]` and `[^?]` match it, a class
+ * listing what it accepts (`[\w-]`) does not, as for any unlisted character.
+ *
+ * @param url the request target given to the handler
+ */
+function slashReadings(url: string): [string, string] | undefined {
+  const target = url.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/?]*\/?/i, '/');
+  const query = target.indexOf('?');
+  const path = query === -1 ? target : target.slice(0, query);
+  // The handler decodes absolute paths only
+  if (!path.startsWith('/')) return undefined;
+  const segments = path.split('/').map(handlerDecoded);
+  if (!segments.some(segment => segment.includes('/'))) return undefined;
+  const uri = (parts: string[]): string =>
+    parts.join('/').replace(/\/+/g, '/').replace(/\?/g, '%3F') +
+    (query === -1 ? '' : target.slice(query));
+  return [
+    uri(segments),
+    uri(segments.map(segment => segment.replace(/\//g, '\uFFFD'))),
+  ];
+}
+
+/**
+ * The index of the location rule the handler applies to a URI, or -1 for
+ * `default`: the first key matching the URI with its query, or without it.
+ *
+ * @param keys the location keys of the virtual host, in order
+ * @param uri the URI, in the form the handler matches
+ */
+function appliedRule(keys: LocationKey[], uri: string): number {
+  const path = uri.split('?', 1)[0];
+  return keys.findIndex(key => key.test(uri) || key.test(path));
 }
 
 /**
@@ -562,6 +635,41 @@ export default class AuthLLNG extends AuthBase {
     return undefined;
   }
 
+  /**
+   * Why the location rule the handler applies to a path holding an encoded
+   * slash could be another one than the rule written for the route, or
+   * undefined when it is the same, or when the path holds none.
+   *
+   * The handler decodes `%2F` to a separator, Express keeps it inside one
+   * route parameter: `/groups/a%2Fb/members` reaches `/groups/:cn/members`
+   * without matching `^/groups/[^/]+/members`. The rule must be the same under
+   * both readings. The handler adds keys when its configuration reloads, so
+   * they are read on every request.
+   *
+   * @param req the request as the handler is given it
+   */
+  private slashAmbiguity(req: DmRequest): string | undefined {
+    const readings =
+      typeof req.url === 'string' ? slashReadings(req.url) : undefined;
+    if (!readings) return undefined;
+    const vhost = this.instance?.resolveAlias?.(req);
+    const keys =
+      vhost === undefined
+        ? undefined
+        : this.instance?.tsv?.locationRegexp?.[vhost];
+    if (!Array.isArray(keys))
+      return 'an encoded slash, for a virtual host whose location rules cannot be read';
+    const [separator, character] = readings.map(uri => appliedRule(keys, uri));
+    if (separator === character) return undefined;
+    const name = (index: number): string => keys[index]?.source ?? 'default';
+    return (
+      'an encoded slash, which selects the location rule ' +
+      `${name(separator)} as a separator and ${name(character)} as a ` +
+      `character of a name (virtual host ${vhost}). To serve it, write a key ` +
+      'matching both, such as [^?]+ instead of [^/]+'
+    );
+  }
+
   authMethod(req: DmRequest, res: Response, next: () => void): void {
     // api() runs before any request reaches here and would already have
     // thrown if the dependency were missing, so this only guards against
@@ -596,9 +704,18 @@ export default class AuthLLNG extends AuthBase {
       res.status(503).json({ error: 'Service Unavailable' });
       return;
     }
+    const folded = AuthLLNG.foldedPath(req);
+    const slash = this.slashAmbiguity(folded);
+    if (slash) {
+      this.logger.warn(
+        `${this.name}: refusing a request target with ${slash}: ${req.url}`
+      );
+      res.status(400).json({ error: 'Bad Request' });
+      return;
+    }
     AuthLLNG.dropForgedIdentity(req);
     if (usernameHeader) AuthLLNG.dropForgedIdentity(req, usernameHeader);
-    this.handler.run(AuthLLNG.foldedPath(req), res, () => {
+    this.handler.run(folded, res, () => {
       const user = AuthLLNG.vouchedIdentity(req);
       if (!user) {
         // The handler let the request through without naming anyone. Its
