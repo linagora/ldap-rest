@@ -67,6 +67,33 @@ describe('Credential masking in the refused-write log', function () {
     expect(failed).to.include('***');
   });
 
+  it('logs no change of a refusal its caller expects, and only of that one', async () => {
+    const missing = `uid=nobody-here,ou=users,${base}`;
+    const refusedWith = async (expectedCodes: number[]): Promise<unknown> => {
+      lines.length = 0;
+      try {
+        await server.ldap.modify(
+          missing,
+          { replace: { description: 'who-it-is' } },
+          undefined,
+          { expectedCodes }
+        );
+      } catch (err) {
+        return (err as { code?: number }).code;
+      }
+      return undefined;
+    };
+    expect(await refusedWith([16, 32]), 'still thrown').to.equal(32);
+    expect(lines.filter(l => /^(warn|error|info) /.test(l))).to.deep.equal([]);
+    expect(lines.join('\n')).to.not.match(/who-it-is|nobody-here/);
+
+    expect(await refusedWith([16])).to.equal(32);
+    expect(
+      lines.some(l => l.startsWith('warn Changes that failed')),
+      'a refusal with another code is a failure'
+    ).to.equal(true);
+  });
+
   it('masks a password a directory echoes back in its error', async () => {
     // The suite's OpenLDAP does not echo submitted values; some directories do
     // (a ppolicy diagnostic, say). The refused write's error is what the error

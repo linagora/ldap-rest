@@ -205,6 +205,12 @@ export interface ModifyOptions {
    * ldapActions.classRepair.
    */
   declaredClasses?: string[];
+  /**
+   * LDAP result codes the caller takes as answers, such as the value to
+   * delete being gone (16) for a write conditional on it. A refusal with one
+   * is thrown as any other, but is no failure to log with its changes.
+   */
+  expectedCodes?: number[];
 }
 
 const PERMISSIVE_MODIFY = '1.2.840.113556.1.4.1413';
@@ -1285,9 +1291,15 @@ class ldapActions {
       } catch (error) {
         // Credential values are masked: a refused change carries the password
         // the client sent, and the logs have wider access than the directory.
-        this.logger.warn(
-          `Changes that failed: ${dn}, ${JSON.stringify(maskSecretChanges(ldapChanges))}`
-        );
+        const code = extractLdapCode(error);
+        if (code !== undefined && options.expectedCodes?.includes(code))
+          this.logger.debug(
+            `Modify refused with code ${code}, as its caller expects`
+          );
+        else
+          this.logger.warn(
+            `Changes that failed: ${dn}, ${JSON.stringify(maskSecretChanges(ldapChanges))}`
+          );
         throw ldapModifyError(dn, error, secretValuesOfChanges(ldapChanges));
       }
     } else {

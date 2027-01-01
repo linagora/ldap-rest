@@ -1159,6 +1159,7 @@ interface Meta {
 export interface ModifyOptions {
     context?: ChangeContext;
     declaredClasses?: string[];
+    expectedCodes?: number[];
     permissive?: boolean;
 }
 
