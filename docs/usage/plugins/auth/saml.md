@@ -58,8 +58,8 @@ If your identity provider also speaks OpenID Connect, prefer
 
 4. Register `https://dm.example.com/saml/metadata` at the identity provider.
    If it does not read metadata, give it the entity ID, `/saml/acs`
-   (HTTP-POST), `/saml/slo` (HTTP-Redirect or HTTP-POST) and the certificate,
-   which serves for both signature and encryption.
+   (HTTP-POST), `/saml/slo` (HTTP-Redirect or HTTP-POST), `/saml/slo/soap` (SOAP)
+   and the certificate, which serves for both signature and encryption.
 
 The server refuses to start when a file is missing, the key is not the
 certificate's, or Lasso refuses the metadata.
@@ -112,13 +112,14 @@ does not know logs in, and every operation then answers `403`.
 
 ## Routes
 
-| Route                | Purpose                                                   |
-| -------------------- | --------------------------------------------------------- |
-| `GET /saml/metadata` | Metadata of the service provider, public                  |
-| `GET /saml/login`    | Start a login, coming back to `/`                         |
-| `POST /saml/acs`     | Response of the identity provider                         |
-| `GET /saml/logout`   | End the session here, then at the identity provider       |
-| `/saml/slo`          | Logout messages of the identity provider, `GET` or `POST` |
+| Route                 | Purpose                                                   |
+| --------------------- | --------------------------------------------------------- |
+| `GET /saml/metadata`  | Metadata of the service provider, public                  |
+| `GET /saml/login`     | Start a login, coming back to `/`                         |
+| `POST /saml/acs`      | Response of the identity provider                         |
+| `GET /saml/logout`    | End the session here, then at the identity provider       |
+| `/saml/slo`           | Logout messages of the identity provider, `GET` or `POST` |
+| `POST /saml/slo/soap` | Logout requests sent by the identity provider's server    |
 
 They belong to the plugin whatever `--auth-path-prefix` says. Any other request
 without a session is sent to the identity provider when a browser opens a page,
@@ -136,16 +137,16 @@ does not answer, every request with a session gets a `500`.
 worth nothing, then sends the browser to the identity provider. It shows a page
 rather than the application, which would log the user in again.
 
-A logout started at the identity provider ends the session here when it goes
-through the browser **and the browser sends the session cookie**. It does not
-in two cases, and the provider is then told the logout failed:
+A logout started at the identity provider ends the sessions its request names,
+wherever the request comes from: the browser, even in an iframe of another site,
+or the provider's own server over SOAP. A request naming no `SessionIndex` ends
+all the sessions of the NameID. The provider is told the logout failed when
+the request names no session known here, such as one that expired.
 
-- the provider is on another site (`idp.example.net` for `dm.example.com`) and
-  uses an iframe or a `POST`;
-- the provider calls the service provider directly (SOAP), which is not
-  supported.
+For SOAP, the provider's server must reach `/saml/slo/soap`.
 
-Shorten `--saml-session-lifetime` if that matters to you.
+Each request with a session reads up to three records of the store: the session,
+and whether the provider ended it.
 
 ## Security
 
@@ -159,6 +160,8 @@ Shorten `--saml-session-lifetime` if that matters to you.
   key derived from the private key: an anonymous visitor writes nothing to the
   store. Replicas must share the private key.
 - The store holds a digest of the session identifier, not the identifier.
+- Logout requests must be signed by the provider. They are not checked against
+  replay: all one can do is end sessions.
 - Requests are signed with RSA-SHA256. Lasso still accepts a response signed
   with RSA-SHA1: configure the provider for SHA-256.
 - A response is limited to 512 kB, about two thousand groups.

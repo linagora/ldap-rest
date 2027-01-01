@@ -22,8 +22,8 @@ declare module 'lasso.js' {
       privateKey: string,
       certificate: string
     ): Server;
-    static fromDump(dump: string): Server;
-    dump(): string;
+    /** Since 0.5.0, RSA-SHA256 by default */
+    signatureMethod?: number;
     addProviderFromBuffer(providerId: string, metadata: string): void;
   }
   export class Session {
@@ -36,6 +36,7 @@ declare module 'lasso.js' {
     get session(): Session | null;
     readonly nameId: string | null;
     readonly nameIdFormat: string | null;
+    readonly sessionIndex: string | null;
     readonly attributes: SamlAttribute[];
     relayState: string | null;
     initAuthnRequest(providerId?: string, method?: number): void;
@@ -48,6 +49,10 @@ declare module 'lasso.js' {
   export class Logout {
     constructor(server: Server);
     session: Session | null;
+    /** Of the received request, like the indexes */
+    readonly nameId: string | null;
+    /** Empty when the request ends every session of the NameID */
+    readonly sessionIndexes: string[];
     relayState: string | null;
     initRequest(providerId?: string, method?: number): void;
     buildRequestMsg(): MessageResult;
