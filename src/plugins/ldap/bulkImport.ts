@@ -454,7 +454,10 @@ export default class LdapBulkImport extends DmPlugin {
        *             duration: 0.8s
        *             linesProcessed: 10
        *   '400':
-       *     description: No file uploaded or malformed request.
+       *     description: |
+       *       No file uploaded, a malformed request or, with
+       *       `continueOnError=false`, a row refused for what it holds: `error`
+       *       says why.
        *     content:
        *       application/json:
        *         schema: { $ref: '#/components/schemas/Error' }

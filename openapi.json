@@ -1562,7 +1562,7 @@
             }
           },
           "400": {
-            "description": "No file uploaded or malformed request.",
+            "description": "No file uploaded, a malformed request or, with\n`continueOnError=false`, a row refused for what it holds: `error`\nsays why.\n",
             "content": {
               "application/json": {
                 "schema": {
