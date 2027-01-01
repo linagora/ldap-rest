@@ -942,12 +942,13 @@ export default class TwakeInstances extends DmPlugin {
 
   /**
    * Whether an entry other than `dn` has this uid, the OIDC id of its
-   * instance. Copies a plugin derives from accounts are not accounts.
+   * instance. Copies a plugin derives from accounts are not accounts, unless
+   * `twake_instance_dn` takes them for one.
    */
   private async namesake(dn: string, uid: string): Promise<boolean> {
     const filter = `(uid=${escapeLdapFilter(uid)})`;
     return (await this.others(dn, filter, ['uid'])).some(
-      other => !this.server.isDerived(other)
+      other => !this.server.isDerived(other) || this.match(other)
     );
   }
 

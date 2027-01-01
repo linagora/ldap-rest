@@ -3139,6 +3139,17 @@ describe('Twake instances plugin', function () {
         expect(destroyed.activeMocks()).to.have.lengthOf(0);
       });
 
+      it('is left to an account of the same uid in a branch declared derived', async () => {
+        const branch = dnOf('in-alice').split(',').slice(1).join(',');
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        dm.loadedPlugins['copies'] = { derivedBranches: [branch] } as any;
+        await addBare(B, 'in-alice');
+        await write(dnOf('in-alice'), '');
+        const kept = ownInstance();
+        await remove(B);
+        expect(kept.activeMocks()).to.have.lengthOf(2);
+      });
+
       it('is destroyed when only a derived copy has the uid', async () => {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         dm.loadedPlugins['copies'] = { derivedBranches: [COPIES] } as any;
