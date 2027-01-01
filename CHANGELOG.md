@@ -4,6 +4,9 @@
 
 ### Security
 
+- `core/auth/authzPerBranch`: an account with rights is recognized by
+  `--ldap-user-main-attribute`, whatever its RDN
+  ([details](docs/usage/plugins/auth/authz-per-branch.md#permission-resolution)).
 - `core/ldap/trashApi`: an account trashed with a role, given by an organization
   or a group, is listed, restored or purged only by who may write the branches it
   administered
@@ -15,6 +18,15 @@
   the place of the one judged.
 - `core/ldap/trashApi`: when the links of a trashed entry cannot be read, a
   restore or a purge answers 503 and the listing leaves the entry out.
+- `core/scim`, `core/ldap/bulkImport`: a server fault is named in the answer
+  only under `--debug`, and logged.
+- `core/ldap/enterpriseRules`: an address with several `@` or an empty local
+  part is in no domain; `core/twake/instances` and
+  `core/twake/lifecycleEvents` read the domain after the last `@`.
+- `core/auth/authzScope`: the memory of size-limit warnings is bounded.
+- `--logger file`: control characters are written escaped.
+- Group and unit editors: numeric values are escaped, and a stored 0 is shown.
+- Demo pages: directory values are escaped.
 
 ### Added
 
@@ -36,6 +48,9 @@
   `@prometheus-io/client`. The metrics keep their names and labels;
   `nodejs_eventloop_utilization_summary` and
   `nodejs_eventloop_utilization_histogram` are added.
+- `core/ldap/bulkImport`: a mistake in a row answers 400 with its reason
+  instead of 500 when `continueOnError=false`.
+- `core/scim`: the `detail` of a 5xx is `An error occurred` outside `--debug`.
 
 ## v2.15.6 (2027-01-01)
 

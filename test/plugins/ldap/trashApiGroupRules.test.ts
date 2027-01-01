@@ -52,6 +52,7 @@ const suite = (title: string, complete: boolean): Mocha.Suite =>
     const LOCAL = `${tag}-local`;
     const TOP = `${tag}-top`;
     const NARROWED = `${tag}-narrowed`;
+    const RULED = `${tag}-ruled`;
     const all = { read: true, write: true, delete: true };
     const dnOf = (uid: string): string => `uid=${uid},${userBranch}`;
     const groupOf = (cn: string): string => `cn=${tag}${cn},${groupBranch}`;
@@ -92,6 +93,7 @@ const suite = (title: string, complete: boolean): Mocha.Suite =>
           users: {
             [LOCAL]: { [userBranch]: all },
             [TOP]: { [base]: all },
+            [RULED]: { [base]: all },
             [NARROWED]: {
               [base]: all,
               [groupBranch]: { ...all, write: false },
@@ -246,6 +248,28 @@ const suite = (title: string, complete: boolean): Mocha.Suite =>
       await expectRefused(dn);
       await restoreAs(dn, TOP);
       await server.ldap.system.delete(groupOf('admins'));
+    });
+
+    it('judges an account the rules name, whatever its RDN', async () => {
+      const dn = `cn=${tag}-ruled,${userBranch}`;
+      await enrol(dn, RULED, groupOf('ruled'));
+      await trash(dn);
+      await expectRefused(dn);
+      await restoreAs(dn, TOP);
+
+      // Below the entry restored too
+      const team = `ou=${tag}ruledteam,${userBranch}`;
+      await server.ldap.system.delete(dn);
+      await server.ldap.system.add(team, {
+        objectClass: ['top', 'organizationalUnit'],
+        ou: `${tag}ruledteam`,
+      });
+      created.push(team);
+      const below = `cn=${tag}-ruled,${team}`;
+      await enrol(below, RULED, groupOf('ruledbelow'));
+      await trash(team);
+      await expectRefused(team);
+      await restoreAs(team, TOP);
     });
 
     it('judges what lies below the entry restored', async () => {

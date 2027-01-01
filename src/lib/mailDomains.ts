@@ -32,6 +32,17 @@ export const mailDomains = (values: string[] | undefined): string[] => [
 ];
 
 /**
+ * The domain part of an address, as written: what follows its `@`. Empty for
+ * an address without one, with several, or with nothing before it: it is in no
+ * domain, for the enterprise rules (`mailInDomains`) as for whoever derives a
+ * domain from it.
+ */
+export const emailDomain = (email: string): string => {
+  const at = email.indexOf('@');
+  return at > 0 && at === email.lastIndexOf('@') ? email.slice(at + 1) : '';
+};
+
+/**
  * Where the mail domain entries live, and the attribute naming their
  * domain: each loaded flat schema declaring the `domainName` role, the
  * lookup `core/ldap/enterpriseRules` makes. Without one, the branch of the

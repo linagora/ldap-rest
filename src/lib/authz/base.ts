@@ -41,6 +41,7 @@ import {
   normalizeDn,
   organizationLink,
   parseDn,
+  rdnValuesOf,
 } from '../utils.js';
 
 import { authzFor, servesRequest } from './composition.js';
@@ -1086,6 +1087,56 @@ export default abstract class AuthzBase extends DmPlugin {
   }
 
   /**
+   * The identities {@link findUserDn} finds an entry by: every value of
+   * `--ldap-user-main-attribute` it holds, whatever its RDN, and those a write
+   * is about to give it.
+   *
+   * @param dn the entry
+   * @param written the values the write gives it
+   * @param creating whether the entry is being created, so holds none
+   * @returns the identities, and whether the entry was found
+   * @throws ServiceUnavailableError when the directory cannot tell
+   */
+  protected async identitiesOf(
+    dn: string,
+    written: (AttributesList | undefined)[] = [],
+    creating = false
+  ): Promise<{ identities: string[]; found: boolean }> {
+    const attr = this.config.ldap_user_main_attribute || 'uid';
+    const identities = rdnValuesOf(dn, attr);
+    const index = written.some(Boolean)
+      ? await this.attributeTypes()
+      : undefined;
+    for (const list of written)
+      for (const [name, value] of Object.entries(list ?? {}))
+        // A name no schema tells from it may be one of its own
+        if (AuthzBase.sameAttribute(name, attr, index) ?? true)
+          identities.push(...[value ?? []].flat().map(String));
+    let found = false;
+    if (!creating)
+      try {
+        // As the server: the judgement's own read: as the caller, it would be judged by itself
+        const res = (await this.server.ldap.system.search(
+          { paged: false, scope: 'base', attributes: [attr] },
+          dn
+        )) as SearchResult;
+        const entry = res.searchEntries?.[0];
+        found = entry !== undefined;
+        // All that comes back is what was asked for, whatever it is named
+        for (const [name, value] of Object.entries(entry ?? {}))
+          if (name !== 'dn') identities.push(...[value].flat().map(String));
+      } catch (err) {
+        if ((err as { code?: unknown })?.code !== 32) {
+          this.logger.error(
+            `${this.name}: ${dn} could not be read to be authorized: ${String(err)}`
+          );
+          throw new ServiceUnavailableError('Directory unavailable');
+        }
+      }
+    return { identities: identities.filter(value => value !== ''), found };
+  }
+
+  /**
    * Resolve user identifier to the format expected by getUserPermissions
    * This allows different implementations:
    * - authzLinid1: converts uid to userDn via LDAP
@@ -1126,9 +1177,16 @@ export default abstract class AuthzBase extends DmPlugin {
    * for a model that names none.
    *
    * @param _dn the entry about to be written
-   * @returns the branches it administers
+   * @param _written the values the write gives it, for a model where they
+   *   decide what it administers
+   * @param _creating whether the entry is being created, so holds none
+   * @returns the branches it administers, once written included
    */
-  protected administeredBranches(_dn: string): Promise<string[]> {
+  protected administeredBranches(
+    _dn: string,
+    _written?: (AttributesList | undefined)[],
+    _creating?: boolean
+  ): Promise<string[]> {
     return Promise.resolve([]);
   }
 
@@ -1226,13 +1284,21 @@ export default abstract class AuthzBase extends DmPlugin {
    *
    * @param user the resolved caller
    * @param dn the entry about to be written
+   * @param written the values the write gives it
+   * @param creating whether the entry is being created, so holds none
    * @throws AuthzRefusedError when the caller does not hold one of them
    */
   protected async guardAdministratorAccount(
     user: string,
-    dn: string
+    dn: string,
+    written?: (AttributesList | undefined)[],
+    creating?: boolean
   ): Promise<void> {
-    await this.guardBranchesOf(user, dn, await this.administeredBranches(dn));
+    await this.guardBranchesOf(
+      user,
+      dn,
+      await this.administeredBranches(dn, written, creating)
+    );
   }
 
   /** Refuse a write on `dn` unless the caller writes every branch given. */
@@ -2072,7 +2138,10 @@ export default abstract class AuthzBase extends DmPlugin {
 
       // The entry written, as the directory and the rules name it
       const judged = await this.storedDn(dn);
-      await this.guardAdministratorAccount(user, judged);
+      await this.guardAdministratorAccount(user, judged, [
+        changes.add,
+        changes.replace,
+      ]);
 
       await this.authorizeModifyWrite(user, dn, judged, changes, req!);
       await this.refuseNamedWriteRule(user, judged, req!);
@@ -2104,7 +2173,7 @@ export default abstract class AuthzBase extends DmPlugin {
 
       // A DN an organization still names may have no entry: creating one
       // there would take over what the name administers.
-      await this.guardAdministratorAccount(user, dn);
+      await this.guardAdministratorAccount(user, dn, [entry], true);
 
       // If the entry has an organization link, check permissions for that
       // organization. The branch the DN lands in is judged too, unless it is

@@ -1,7 +1,7 @@
 import { expect } from 'chai';
 
 import type { DM } from '../../src/bin';
-import { declaredMailDomains } from '../../src/lib/mailDomains';
+import { declaredMailDomains, emailDomain } from '../../src/lib/mailDomains';
 
 describe('declaredMailDomains', () => {
   it('reads every page, whatever case the directory answers the attribute in', async () => {
@@ -38,5 +38,13 @@ describe('declaredMailDomains', () => {
     ]);
     // Paged, so a branch past the server's size limit is read whole
     expect(asked?.paged).to.deep.equal({ pageSize: 500 });
+  });
+});
+
+describe('emailDomain', () => {
+  it('reads the domain of an address with one @ and a local part', () => {
+    expect(emailDomain('a@Example.org')).to.equal('Example.org');
+    for (const mail of ['a@b@example.org', '@example.org', 'nobody', 'a@'])
+      expect(emailDomain(mail), mail).to.equal('');
   });
 });

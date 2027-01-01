@@ -8,18 +8,17 @@
  */
 import type { DM } from '../../bin/index.js';
 import type { Hooks, MaybePromise } from '../../hooks.js';
-import type { ModifyRequest, SearchResult } from '../../lib/ldapActions.js';
+import type {
+  AttributesList,
+  ModifyRequest,
+  SearchResult,
+} from '../../lib/ldapActions.js';
 import type { AuthConfig, BranchPermissions } from '../../config/args.js';
 import type { DmRequest } from '../../lib/auth/base.js';
 import AuthzBase, { mostSpecificBranchRule } from '../../lib/authz/base.js';
 import { AmbiguousIdentityError } from '../../lib/errors.js';
 import type { TrashReference } from '../../lib/trashSnapshot.js';
-import {
-  escapeLdapFilter,
-  getRdn,
-  normalizeDn,
-  rdnValue,
-} from '../../lib/utils.js';
+import { escapeLdapFilter, foldedValue, normalizeDn } from '../../lib/utils.js';
 import { warnUnmatchedRuleKeys } from '../../lib/auth/base.js';
 
 interface CachedGroups {
@@ -248,38 +247,68 @@ export default class AuthzPerBranch extends AuthzBase {
    * directory attribute: a group named in `groups`, an account whose
    * identity is a key of `users`, or an account in a configured group all
    * carry the branches their rules write or delete.
+   *
+   * The account is the one a caller resolves to ({@link findUserDn}), by an
+   * attribute its RDN need not name, and the groups those naming its DN
+   * ({@link lookupGroups}). An identity shared with another entry counts:
+   * the `users` rules stay usable, and the write may end the sharing.
    */
-  protected async administeredBranches(dn: string): Promise<string[]> {
-    if (!this.authConfig) return [];
-    const user = this.identityIn(dn);
-    const groups = user === undefined ? [] : await this.getUserGroups(user);
-    return this.branchesOf(dn, groups);
+  protected async administeredBranches(
+    dn: string,
+    written?: (AttributesList | undefined)[],
+    creating?: boolean
+  ): Promise<string[]> {
+    const own = this.branchesOf([this.groupRules(dn)]);
+    const byGroup = this.branchesOf(await this.rulesOfGroupsNaming([dn]));
+    // No rule to hand out: the entry need not be read
+    if (!byGroup.length && !this.usersAdminister()) return own;
+    const { identities, found } = await this.identitiesOf(
+      dn,
+      written,
+      creating
+    );
+    // Only an account has the rights of its groups, and a group in a group is
+    // none. A DN with no entry may be given to one, by a rename.
+    const account = identities.length > 0 || !(found || creating);
+    return [
+      ...new Set([
+        ...own,
+        ...(account ? byGroup : []),
+        ...this.branchesOf(this.userRules(identities)),
+      ]),
+    ];
   }
 
-  /** The identity a caller named by `dn` has, or undefined when none. */
-  private identityIn(dn: string): string | undefined {
-    const attr = getRdn(dn).split('=', 1)[0].trim().toLowerCase();
-    const mainAttr = (
-      this.config.ldap_user_main_attribute ?? 'uid'
-    ).toLowerCase();
-    // The RDN value is decoded but not folded: it is matched against a
-    // `users` key and resolved to groups the same way a caller's login is,
-    // and resolveCaller does not fold. Folding here would miss the entry's
-    // own rules and leave a privileged account unguarded.
-    return attr === mainAttr ? rdnValue(dn) || undefined : undefined;
+  /** Whether a `users` rule writes or deletes somewhere. */
+  private usersAdminister(): boolean {
+    return (
+      this.branchesOf(Object.values(this.authConfig?.users ?? {})).length > 0
+    );
   }
 
   /**
-   * The branches written or deleted in by the rules naming `dn`, as a group
-   * or a user, and by those of the groups given.
+   * The rules of the `users` keys naming one of these identities. Compared as
+   * the directory compares them: a caller signing in under another case than
+   * the entry's is found all the same.
    */
-  private branchesOf(dn: string, groups: string[]): string[] {
-    const user = this.identityIn(dn);
-    const rules = [
-      this.groupRules(dn),
-      user === undefined ? undefined : this.authConfig?.users?.[user],
-      ...groups.map(group => this.groupRules(group)),
-    ];
+  private userRules(identities: string[]): GroupRules[] {
+    const held = new Set(identities.map(foldedValue));
+    return Object.entries(this.authConfig?.users ?? {})
+      .filter(([key]) => held.has(foldedValue(key)))
+      .map(([, rules]) => rules);
+  }
+
+  /** The rules of the groups with one of these DNs for a member. */
+  private async rulesOfGroupsNaming(
+    dns: string[]
+  ): Promise<(GroupRules | undefined)[]> {
+    const groups = Object.values(this.authConfig?.groups ?? {});
+    if (!this.branchesOf(groups).length) return [];
+    return (await this.groupsNaming(dns)).map(group => this.groupRules(group));
+  }
+
+  /** The branches these rules write or delete in. */
+  private branchesOf(rules: (GroupRules | undefined)[]): string[] {
     return [
       ...new Set(
         rules.flatMap(rule =>
@@ -294,20 +323,26 @@ export default class AuthzPerBranch extends AuthzBase {
   /**
    * The branches the trashed entry's rules write or delete in, and those of
    * its groups: recorded, or still naming one of its DNs. Searched by DN: a
-   * lookup by identity leaves the trash out.
+   * lookup by identity leaves the trash out. Its identities are read from the
+   * entry in the trash.
    */
   protected async referencedBranches(
     dn: string,
     trashDn: string,
     references: TrashReference[]
   ): Promise<string[]> {
-    const groups = this.authConfig?.groups
-      ? [
-          ...(await this.holdersIn(references, [this.memberAttribute])),
-          ...(await this.groupsNaming([dn, trashDn])),
-        ]
+    const recorded = this.authConfig?.groups
+      ? await this.holdersIn(references, [this.memberAttribute])
       : [];
-    return this.branchesOf(dn, groups);
+    const identities = this.usersAdminister()
+      ? (await this.identitiesOf(trashDn)).identities
+      : [];
+    return this.branchesOf([
+      this.groupRules(dn),
+      ...recorded.map(group => this.groupRules(group)),
+      ...(await this.rulesOfGroupsNaming([dn, trashDn])),
+      ...this.userRules(identities),
+    ]);
   }
 
   protected administrationBases(): string[] {

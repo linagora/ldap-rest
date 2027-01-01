@@ -1042,6 +1042,33 @@ export function rdnTypes(dn: string): string[] {
   });
 }
 
+/**
+ * The values the first RDN of a DN gives an attribute, decoded, under any name
+ * of its type: `cn=a+userid=b,…` gives `uid` the value `b`.
+ *
+ * @param dn the DN
+ * @param attribute the attribute, by any of its names
+ */
+export function rdnValuesOf(dn: string, attribute: string): string[] {
+  const type = canonicalType(attribute.trim());
+  return splitRdn(parseDn(dn)[0] ?? '')
+    .filter(atav => {
+      const eq = atav.indexOf('=');
+      return eq > 0 && canonicalType(atav.slice(0, eq).trim()) === type;
+    })
+    .map(atav => rdnValueOf(trimUnescaped(atav)));
+}
+
+/**
+ * An attribute value as {@link normalizeDn} folds one in a DN, to compare two
+ * as the directory's case-ignoring matching rules do.
+ *
+ * @param value the value, not escaped
+ */
+export function foldedValue(value: string): string {
+  return canonicalValue(escapeDnValue(value)).toLowerCase();
+}
+
 /** An attribute type of a DN as {@link normalizeDn} spells it. */
 function canonicalType(type: string): string {
   const name = attributeTypeKey(type);

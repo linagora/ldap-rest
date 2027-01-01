@@ -556,7 +556,7 @@ newuser,New User,User,new2@example.com
     {
       "line": 10,
       "identifier": "user009",
-      "error": "Invalid DN format"
+      "error": "Organization not found: not-a-dn"
     },
     {
       "line": 11,
@@ -575,7 +575,8 @@ used, a mail domain outside the authorised ones, with
 [enterprise rules](enterprise-rules.md) loaded — carries the same `code`,
 `attribute`, `value` and `domains` as the answer of a single write: see
 [the error format](../../../client-development/api/rest-api.md#error-response-format).
-Other rows only have `error`.
+Other rows only have `error`. A server fault (the directory unreachable, say)
+reads `An error occurred` outside `--debug`; the log names it.
 
 ## Best Practices
 

@@ -51,6 +51,21 @@ const withContext = winston.format(info => {
 });
 
 /**
+ * A line of the log file stays one line, whatever a request put in it: CR,
+ * LF and the other control characters (tab aside) are written escaped.
+ */
+const neutralize = (line: string): string =>
+  line.replace(
+    // eslint-disable-next-line no-control-regex
+    /[\x00-\x08\x0a-\x1f\x7f-\x9f\u2028\u2029]/g,
+    c => {
+      if (c === '\n') return '\\n';
+      if (c === '\r') return '\\r';
+      return `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`;
+    }
+  );
+
+/**
  * @throws when `--logger` names no known logger, or `--logger file` has no
  * file: never a file nobody asked for
  */
@@ -85,8 +100,10 @@ export const buildLogger = (config: Config): winston.Logger => {
             error === undefined
               ? ''
               : ` (${typeof error === 'string' ? error : error instanceof Error ? String(error) : inspect(error, { breakLength: Infinity })})`;
-          // eslint-disable-next-line @typescript-eslint/restrict-template-expressions
-          return `${timestamp} [${level}]${request}${where}: ${message}${reason}`;
+          return neutralize(
+            // eslint-disable-next-line @typescript-eslint/restrict-template-expressions
+            `${timestamp} [${level}]${request}${where}: ${message}${reason}`
+          );
         }
       )
     ),

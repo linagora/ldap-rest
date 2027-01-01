@@ -16,6 +16,8 @@ import { UserTree } from '../../src/browser/ldap-user-editor/components/UserTree
 import { PointerField } from '../../src/browser/ldap-user-editor/components/PointerField';
 import { MoveUserModal } from '../../src/browser/ldap-user-editor/components/MoveUserModal';
 import { UserEditor } from '../../src/browser/ldap-user-editor/components/UserEditor';
+import { GroupPropertyEditor } from '../../src/browser/ldap-group-editor/components/GroupPropertyEditor';
+import { UnitPropertyEditor } from '../../src/browser/ldap-unit-editor/components/UnitPropertyEditor';
 import { MoveUnitModal } from '../../src/browser/ldap-unit-editor/components/MoveUnitModal';
 import type { UserApiClient } from '../../src/browser/ldap-user-editor/api/UserApiClient';
 import type { UnitApiClient } from '../../src/browser/ldap-unit-editor/api/UnitApiClient';
@@ -214,6 +216,30 @@ describe('Browser unit-editor: stored attributes are escaped', () => {
     assertEscaped(html, 'DNMARK');
     assertEscaped(html, 'OUMARK');
   });
+});
+
+describe('Browser property editors: numeric values are escaped', () => {
+  for (const [Editor, field] of [
+    [GroupPropertyEditor, 'group'],
+    [UnitPropertyEditor, 'unit'],
+  ] as const) {
+    const render = (value: unknown, type: string): string => {
+      const editor = new Editor(stubEl(), {} as never, 'cn=x') as unknown as {
+        renderField(name: string, attribute: unknown): string;
+      };
+      Object.assign(editor, { [field]: { count: value }, schema: null });
+      return editor.renderField('count', { type });
+    };
+
+    it(`${Editor.name} escapes a stored number and integer`, () => {
+      for (const type of ['number', 'integer'])
+        assertEscaped(render(payload('NUMMARK'), type), 'NUMMARK');
+    });
+
+    it(`${Editor.name} displays a stored 0`, () => {
+      expect(render(0, 'integer')).to.contain('value="0"');
+    });
+  }
 });
 
 describe('Browser: a single escapeHtml implementation', () => {

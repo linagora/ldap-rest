@@ -75,6 +75,7 @@ import {
 import type { ChangeContext } from '../../lib/changeContext.js';
 import { BadRequestError, ConflictError } from '../../lib/errors.js';
 import { extractLdapCode } from '../../lib/ldapCodes.js';
+import { emailDomain } from '../../lib/mailDomains.js';
 import { currentOperation } from '../../lib/operation.js';
 import { currentRequest } from '../../lib/requestContext.js';
 
@@ -341,9 +342,10 @@ export function startOfUtcDay(now: Date = new Date()): number {
 /**
  * Tell whether a mail address belongs to one of a set of domains.
  *
- * The host is taken after the *last* `@`, so the comparison cannot be fooled
- * by a prefix — the address format itself is the schema's business. A single
- * `*` among the domains authorises every domain.
+ * An address with several `@`, or nothing before it, belongs to none: the
+ * bulk import and SCIM write values the schema's pattern has not seen. The
+ * rest of the address format is the schema's business. A single `*` among the
+ * domains authorises every domain.
  *
  * @param mail address to test
  * @param domains authorised domains; an empty list authorises everything
@@ -357,9 +359,8 @@ export function mailInDomains(
 ): boolean {
   if (domains.length === 0) return true;
   if (domains.includes('*')) return true;
-  const at = mail.lastIndexOf('@');
-  if (at < 0) return false;
-  const host = mail.slice(at + 1).toLowerCase();
+  const host = emailDomain(mail).toLowerCase();
+  if (!host) return false;
   return domains.some(domain => {
     const d = domain.toLowerCase();
     return host === d || (allowSubdomains && host.endsWith(`.${d}`));

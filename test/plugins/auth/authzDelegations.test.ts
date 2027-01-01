@@ -228,6 +228,58 @@ describe('Authorization delegations endpoint', function () {
   ): ReturnType<ReturnType<typeof supertest>['get']> =>
     request.get('/api/v1/authz/delegations').query(query).set(as(uid));
 
+  describe('a listing the directory cuts at its size limit', () => {
+    it('should warn once for every spelling of a base, in a capped set', async () => {
+      const scope = server.loadedPlugins.authzScope as AuthzScope;
+      const inner = scope as unknown as {
+        sizeLimitWarned: Set<string>;
+        warnSizeLimit(walk: string, base: string, message: string): void;
+        logger: { warn: unknown };
+      };
+      const ldap = server.ldap;
+      const original = ldap.search.bind(ldap);
+      ldap.search = (async (...args: Parameters<typeof ldap.search>) => {
+        if (args[0].paged && args[1] && /DelegListTop/i.test(args[1]))
+          throw Object.assign(new Error('Size Limit Exceeded'), { code: 4 });
+        return original(...args);
+      }) as typeof ldap.search;
+      const size = inner.sizeLimitWarned.size;
+      try {
+        for (const base of [top, top.toUpperCase(), top.replace(/,/g, ' , ')]) {
+          const res = await delegations(ROOT, { base });
+          expect(res.status, JSON.stringify(res.body)).to.equal(200);
+        }
+        expect(inner.sizeLimitWarned.size).to.equal(size + 1);
+        // Both walks, one key for each base however it is written
+        inner.sizeLimitWarned.clear();
+        inner.warnSizeLimit('transit', 'ou=A,dc=x', 'x');
+        inner.warnSizeLimit('transit', 'OU=a, DC=X', 'x');
+        inner.warnSizeLimit('delegations', 'ou=a,dc=x', 'x');
+        expect([...inner.sizeLimitWarned]).to.deep.equal([
+          'transit:ou=a,dc=x',
+          'delegations:ou=a,dc=x',
+        ]);
+
+        // Past the cap, a new base is no longer said at warn
+        for (let i = 0; i < 600; i++)
+          inner.warnSizeLimit('delegations', `ou=${i},dc=x`, 'x');
+        expect(inner.sizeLimitWarned.size).to.equal(500);
+        const { warn } = inner.logger;
+        let warned = 0;
+        inner.logger.warn = () => warned++;
+        try {
+          inner.warnSizeLimit('delegations', 'ou=new,dc=x', 'x');
+        } finally {
+          inner.logger.warn = warn;
+        }
+        expect(warned).to.equal(0);
+      } finally {
+        ldap.search = original;
+        inner.sizeLimitWarned.clear();
+      }
+    });
+  });
+
   describe('over a subtree', () => {
     it('should list every organization naming a role holder, by path', async () => {
       const res = await delegations(ROOT);

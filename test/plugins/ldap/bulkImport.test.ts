@@ -13,6 +13,7 @@ import {
   skipIfMissingEnvVars,
   LDAP_ENV_VARS_WITH_ORG,
 } from '../../helpers/env';
+import { setDebug } from '../../../src/lib/expressFormatedResponses';
 
 describe('LDAP Bulk Import Plugin', function () {
   before(function () {
@@ -703,6 +704,111 @@ describe('LDAP Bulk Import Plugin', function () {
       expect(mail).to.have.lengthOf(2);
       expect(mail).to.include('bulkuser1@test.org');
       expect(mail).to.include('bulkuser1-alt@test.org');
+    });
+
+    it('does not name the server failure of a row', async () => {
+      const ldap = server.ldap;
+      const add = ldap.add;
+      ldap.add = (async () => {
+        throw new Error('connect ECONNREFUSED 10.0.0.1:389');
+      }) as typeof ldap.add;
+      setDebug(false);
+      try {
+        const res = await request
+          .post('/api/v1/ldap/bulk-import/testusers')
+          .attach(
+            'file',
+            Buffer.from(
+              'uid,cn,sn,givenName,mail,organizationDn\n' +
+                `bulkfault,Bulk Fault,F,Bulk,bulkfault@test.org,"${getTestOrg1Dn()}"`
+            ),
+            'test.csv'
+          )
+          .field('dryRun', 'false');
+        expect(res.body).to.include({ failed: 1 });
+        expect(res.body.errors[0].error).to.equal('An error occurred');
+      } finally {
+        ldap.add = add;
+        setDebug(server.config.debug === true);
+      }
+    });
+
+    it('logs one error for rows failing for one reason', async () => {
+      const ldap = server.ldap;
+      const add = ldap.add;
+      ldap.add = (async () => {
+        throw new Error('connect ECONNREFUSED 10.0.0.1:389');
+      }) as typeof ldap.add;
+      const logger = server.logger;
+      const { error, warn } = logger;
+      const logged: string[] = [];
+      logger.error = ((message: string) => {
+        logged.push(`error ${message}`);
+        return logger;
+      }) as unknown as typeof logger.error;
+      logger.warn = ((message: string) => {
+        logged.push(`warn ${message}`);
+        return logger;
+      }) as unknown as typeof logger.warn;
+      try {
+        const rows = [1, 2, 3].map(
+          i =>
+            `bulkdown${i},Bulk Down,D,Bulk,bulkdown${i}@test.org,"${getTestOrg1Dn()}"`
+        );
+        const res = await request
+          .post('/api/v1/ldap/bulk-import/testusers')
+          .attach(
+            'file',
+            Buffer.from(
+              ['uid,cn,sn,givenName,mail,organizationDn', ...rows].join('\n')
+            ),
+            'test.csv'
+          )
+          .field('dryRun', 'false');
+        expect(res.body).to.include({ failed: 3 });
+        expect(logged.filter(l => l.includes('Bulk import'))).to.deep.equal([
+          'error Bulk import line 2: connect ECONNREFUSED 10.0.0.1:389',
+          'warn Bulk import: 3 server faults',
+        ]);
+      } finally {
+        ldap.add = add;
+        logger.error = error;
+        logger.warn = warn;
+      }
+    });
+
+    it('names an organization the directory does not hold', async () => {
+      const res = await request
+        .post('/api/v1/ldap/bulk-import/testusers')
+        .attach(
+          'file',
+          Buffer.from(
+            'uid,cn,sn,givenName,mail,organizationDn\n' +
+              `bulkorphan,Bulk Orphan,O,Bulk,bulkorphan@test.org,"ou=nowhere,${process.env.DM_LDAP_BASE}"`
+          ),
+          'test.csv'
+        )
+        .field('dryRun', 'false');
+      expect(res.body).to.include({ failed: 1 });
+      expect(res.body.errors[0].error).to.match(/Organization not found/);
+    });
+
+    it('names a malformed organization DN as not found', async () => {
+      const res = await request
+        .post('/api/v1/ldap/bulk-import/testusers')
+        .attach(
+          'file',
+          Buffer.from(
+            'uid,cn,sn,givenName,mail,organizationDn\n' +
+              'bulkbad,Bulk Bad,B,Bulk,bulkbad@test.org,not-a-dn'
+          ),
+          'test.csv'
+        )
+        .field('dryRun', 'false');
+      expect(res.body).to.include({ failed: 1 });
+      expect(res.body.errors[0].error).to.equal(
+        'Organization not found: not-a-dn'
+      );
     });
 
     it('should reject non-CSV files', async () => {

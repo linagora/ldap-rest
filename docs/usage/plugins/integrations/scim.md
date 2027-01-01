@@ -757,6 +757,9 @@ All errors conform to RFC 7644 §3.12:
 }
 ```
 
+The `detail` of a server fault (5xx) is `An error occurred` outside `--debug`;
+the log names the failure.
+
 ## Hooks
 
 Other plugins can observe and transform SCIM operations via the dynamic hooks

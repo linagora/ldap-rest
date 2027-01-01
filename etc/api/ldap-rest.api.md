@@ -966,6 +966,9 @@ interface FlatHookBus {
     notify(suffix: string, ...args: unknown[]): void;
 }
 
+// @public
+export function foldedValue(value: string): string;
+
 // @public (undocumented)
 export class ForbiddenError extends HttpError {
     constructor(message?: string);
@@ -1404,6 +1407,9 @@ export function rdnTypes(dn: string): string[];
 
 // @public
 export function rdnValue(dn: string): string;
+
+// @public
+export function rdnValuesOf(dn: string, attribute: string): string[];
 
 // @public
 export const recordHookOwner: (fn: HookFn, plugin: string, hook: string) => void;

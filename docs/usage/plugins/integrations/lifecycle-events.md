@@ -212,7 +212,8 @@ Payload and `when` values are sources:
   `scim`); left out for a write no request made, such as a scheduled task
 - `$changed.attr`: the attribute after the write, only if the write changed
   it; an attribute the write removed gives `""`
-- `$attr|domain`, `$previous.attr|domain`: what follows the `@`
+- `$attr|domain`, `$previous.attr|domain`: what follows the `@`; left out for a
+  value with no `@`, several, or nothing before it
 - `$now`: the current time, ISO 8601
 - `$deletedAt`: in a `deleted` event, the time of the deletion, ISO 8601 to
   the millisecond: for a tombstone, the date written with it

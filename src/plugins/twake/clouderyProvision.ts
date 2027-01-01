@@ -38,6 +38,7 @@ import {
   slugAt,
 } from '../../lib/instanceProviders.js';
 import { escapeLdapFilter, isChildOf, normalizeDn } from '../../lib/utils.js';
+import { emailDomain } from '../../lib/mailDomains.js';
 import type RabbitMq from '../rabbitmq.js';
 import { BaseResolver } from '../scim/baseResolver.js';
 import { scimOptionsOf } from '../scim/scim.options.js';
@@ -513,7 +514,7 @@ export default class ClouderyProvision extends DmPlugin {
           domain: this.clouderyDomain,
           skip_email_validation: true,
           internal_email: email,
-          org_domain: orgDomain,
+          ...(orgDomain ? { org_domain: orgDomain } : {}),
           org_id: ctx.orgId,
         });
       } catch (err) {
@@ -1189,8 +1190,9 @@ export default class ClouderyProvision extends DmPlugin {
 
     const message: Record<string, unknown> = {
       twakeId: p.twakeId,
-      domain: p.orgDomain,
-      organizationDomain: p.orgDomain,
+      ...(p.orgDomain
+        ? { domain: p.orgDomain, organizationDomain: p.orgDomain }
+        : {}),
       workplaceFqdn: p.fqdn,
       organizationId: p.orgId,
     };
@@ -1248,7 +1250,7 @@ export default class ClouderyProvision extends DmPlugin {
     try {
       await rabbitmq.publish(this.b2bExchange, this.userDeletedRoutingKey, {
         workplaceFqdn: fqdn,
-        domain,
+        ...(domain ? { domain } : {}),
       });
       this.logger.info({
         plugin: this.name,
@@ -1448,11 +1450,6 @@ export default class ClouderyProvision extends DmPlugin {
     }
     return this.defaultLocale;
   }
-}
-
-function emailDomain(email: string): string {
-  const at = email.lastIndexOf('@');
-  return at >= 0 ? email.slice(at + 1) : '';
 }
 
 /** Reduce a stored workspace value to a bare FQDN, tolerating a protocol/path. */

@@ -1,6 +1,10 @@
 import { expect } from 'chai';
 
-import { scimErrorFromException } from '../../../src/plugins/scim/errors';
+import {
+  ScimError,
+  scimErrorFromException,
+} from '../../../src/plugins/scim/errors';
+import { setDebug } from '../../../src/lib/expressFormatedResponses';
 import {
   BadRequestError,
   ConflictError,
@@ -63,5 +67,41 @@ describe('SCIM errors from LDAP refusals', () => {
       })
     );
     expect(body).to.include({ status: '400', scimType: 'invalidValue' });
+  });
+});
+
+describe('SCIM 5xx answers', () => {
+  const secret = 'connect ECONNREFUSED 10.0.0.1:389';
+  const faults = [
+    new Error(secret),
+    new HttpError(secret, 503),
+    new ScimError(500, secret),
+    new Error('Failed to add', { cause: new HttpError(secret, 502) }),
+  ];
+
+  afterEach(() => setDebug(false));
+
+  it('should not name the failure', () => {
+    setDebug(false);
+    for (const fault of faults)
+      expect(scimErrorFromException(fault).detail).to.equal(
+        'An error occurred'
+      );
+  });
+
+  it('should name it under --debug', () => {
+    setDebug(true);
+    expect(scimErrorFromException(new HttpError(secret, 503))).to.include({
+      status: '503',
+      detail: secret,
+    });
+    expect(scimErrorFromException(new Error(secret)).detail).to.equal(secret);
+  });
+
+  it('should keep the message of a 4xx', () => {
+    setDebug(false);
+    expect(
+      scimErrorFromException(new BadRequestError('bad value')).detail
+    ).to.equal('bad value');
   });
 });

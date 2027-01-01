@@ -88,6 +88,21 @@ describe('buildLogger', () => {
     ]);
   });
 
+  it('writes one line whatever a message holds', async () => {
+    const file = path.join(dir, 'dm-forge.log');
+    const logger = build({ logger: 'file', log_file: file });
+    logger.warn({
+      message: 'a\nb\r\u001b\u0085\u2028c\td',
+      plugin: 'x\ny',
+      error: new Error('e\nf'),
+    });
+    await new Promise<void>(resolve => logger.on('finish', resolve).end());
+    const written = fs.readFileSync(file, 'utf8');
+    expect(written.replace(/^\S+ /, '')).to.equal(
+      '[warn] [x\\ny]: a\\nb\\r\\u001b\\u0085\\u2028c\td (Error: e\\nf)\n'
+    );
+  });
+
   it('refuses a logger it does not know', () => {
     expect(() => build({ logger: 'syslog' as Config['logger'] })).to.throw(
       /Unknown logger "syslog": --logger takes console or file/

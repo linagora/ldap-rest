@@ -149,7 +149,10 @@
         // Add objectClass as hidden field
         const objectClasses = userSchema.entity.objectClass || [];
         fieldsHtml += objectClasses
-          .map(oc => `<input type="hidden" name="objectClass" value="${oc}" />`)
+          .map(
+            oc =>
+              `<input type="hidden" name="objectClass" value="${escapeHtml(oc)}" />`
+          )
           .join('');
 
         // API loader for pointer options
