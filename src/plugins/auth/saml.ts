@@ -212,13 +212,15 @@ export default class Saml extends AuthBase {
 
   /** The only identity provider the metadata describe */
   private entityIdOf(metadata: string): string {
+    // A comment matches as a whole, so what it holds is not counted
     const ids = [
-      ...metadata
-        .replace(/<!--[\s\S]*?-->/g, '')
-        .matchAll(
-          /<(?:[\w.-]+:)?EntityDescriptor\b[^>]*?\sentityID\s*=\s*(?:"([^"]+)"|'([^']+)')/g
-        ),
-    ].map(match => unescapeXml(match[1] ?? match[2]));
+      ...metadata.matchAll(
+        /<!--[\s\S]*?-->|<(?:[\w.-]+:)?EntityDescriptor\b[^>]*?\sentityID\s*=\s*(?:"([^"]+)"|'([^']+)')/g
+      ),
+    ]
+      .map(match => match[1] ?? match[2])
+      .filter(id => id !== undefined)
+      .map(unescapeXml);
     if (ids.length !== 1)
       throw new Error(
         `${this.name}: --saml-idp-metadata-file must describe one identity ` +

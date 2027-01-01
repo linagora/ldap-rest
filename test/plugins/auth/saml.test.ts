@@ -519,6 +519,20 @@ describe('SAML', function () {
         .and.include(`<NameIDFormat>${EMAIL}</NameIDFormat>`);
       expect(xml).to.not.include('PRIVATE');
     });
+
+    it('should ignore a commented-out provider in those of the provider', async () => {
+      const { browser } = await world.server({
+        saml_idp_metadata_file: world.files.path(
+          'commented.xml',
+          idpMetadata(world.idpCertificate).replace(
+            '<IDPSSODescriptor',
+            '<!-- <EntityDescriptor entityID="old"/> --><IDPSSODescriptor'
+          )
+        ),
+      });
+      await world.login(browser);
+      expect(browser.cookies.has(SESSION)).to.equal(true);
+    });
   });
 
   describe('refuses to start', () => {
