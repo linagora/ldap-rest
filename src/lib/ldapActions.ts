@@ -2,9 +2,16 @@
  * LDAP low-level library
  * @author Xavier Guimard <xguimard@linagora.com>
  */
+import { isDeepStrictEqual } from 'util';
+
 import type { Request } from 'express';
-import { Attribute, Change, Control } from 'ldapts';
-import type { ClientOptions, SearchResult, SearchOptions } from 'ldapts';
+import { Attribute, BerWriter, Change, Control, EqualityFilter } from 'ldapts';
+import type {
+  Client,
+  ClientOptions,
+  SearchResult,
+  SearchOptions,
+} from 'ldapts';
 import type winston from 'winston';
 import pLimit from 'p-limit';
 
@@ -213,7 +220,44 @@ export interface ModifyOptions {
   expectedCodes?: number[];
 }
 
+/** Options of a write that takes an entry away from its DN: move, delete. */
+export interface RemovalOptions extends Pick<ModifyOptions, 'context'> {
+  /**
+   * The entry the DN must still hold, as a search answered it with
+   * `entryUUID` and `modifyTimestamp` asked for beside what it judged. For a
+   * write decided on an earlier read of a DN that changes hands, such as a
+   * trash slot: another entry there is refused with a `ConflictError`, and
+   * nothing is written. One DN at a time.
+   */
+  expected?: AttributesList;
+}
+
 const PERMISSIVE_MODIFY = '1.2.840.113556.1.4.1413';
+
+/** The assertion control (RFC 4528): write only if the entry is this one. */
+class EntryAssertion extends Control {
+  constructor(private readonly uuid: string) {
+    super('1.3.6.1.1.12', { critical: true });
+  }
+
+  protected override writeControl(writer: BerWriter): void {
+    const value = new BerWriter();
+    new EqualityFilter({ attribute: 'entryUUID', value: this.uuid }).write(
+      value
+    );
+    writer.writeBuffer(value.buffer, 4);
+  }
+}
+
+/** The result code of an assertion the entry does not meet (RFC 4528) */
+const ASSERTION_FAILED = 122;
+
+/** The refusal of a write expecting another entry than the one there. */
+const entryChanged = (dn: string): Error =>
+  withCode(
+    new ConflictError(`Entry ${dn} changed meanwhile, nothing was written`),
+    ASSERTION_FAILED
+  );
 
 // Code
 
@@ -368,6 +412,7 @@ function unstorableRdn(dn: string, code: number | undefined): Error | null {
  */
 function ldapWriteError(context: string, dn: string, error: unknown): Error {
   const code = extractLdapCode(error);
+  if (code === ASSERTION_FAILED) return entryChanged(dn);
   return isSchemaRefusal(code)
     ? ldapRefusal(`The directory refused this write to ${dn}`, code!, error)
     : ldapError(context, error);
@@ -498,6 +543,7 @@ function ldapRenameError(
   const code = extractLdapCode(error);
   if (code === 68)
     return withCode(new ConflictError(`Entry ${newDn} already exists`), code);
+  if (code === ASSERTION_FAILED) return entryChanged(dn);
   const tooLong = unstorableRdn(newDn, code);
   if (tooLong) return tooLong;
   return isSchemaRefusal(code)
@@ -1434,13 +1480,14 @@ class ldapActions {
    * @param req - Request behind the move, when there is one
    * @param options - its `context` names the real actor when the move is made
    *   as the server on behalf of a request (a trash restore), which the empty
-   *   context of a `system` operation would otherwise lose
+   *   context of a `system` operation would otherwise lose; its `expected`
+   *   refuses the move when the DN holds another entry
    */
   async move(
     dn: string,
     newDn: string,
     req?: Request,
-    options: Pick<ModifyOptions, 'context'> = {}
+    options: RemovalOptions = {}
   ): Promise<boolean> {
     req ??= currentRequest();
     dn = this.setDn(dn);
@@ -1457,7 +1504,9 @@ class ldapActions {
       this.cache.invalidate(dn);
       this.cache.invalidate(newDn);
       this.cache.invalidateReferences(dn);
-      await timedLdap('rename', () => pooled.client.modifyDN(dn, newDn));
+      await this.sendExpecting(pooled.client, dn, options.expected, controls =>
+        timedLdap('rename', () => pooled.client.modifyDN(dn, newDn, controls))
+      );
       // Invalidate both ends — see rename() above for why both matter.
       this.cache.invalidate(dn);
       this.cache.invalidate(newDn);
@@ -1494,7 +1543,7 @@ class ldapActions {
   async delete(
     dn: string | string[],
     req?: Request,
-    options: Pick<ModifyOptions, 'context'> = {}
+    options: RemovalOptions = {}
   ): Promise<boolean> {
     req ??= currentRequest();
     const requested = (Array.isArray(dn) ? dn : [dn]).map(d => this.setDn(d));
@@ -1512,7 +1561,7 @@ class ldapActions {
   private async applyDelete(
     dn: string | string[],
     req: Request | undefined,
-    options: Pick<ModifyOptions, 'context'>,
+    options: RemovalOptions,
     done: Promise<void>[]
   ): Promise<boolean> {
     [dn] = await this.parent.hookBus.chain('ldapdeleterequest', [dn, req]);
@@ -1529,7 +1578,9 @@ class ldapActions {
           // overtook from putting it back.
           this.cache.invalidate(entry);
           this.cache.invalidateReferences(entry);
-          await timedLdap('delete', () => client.del(entry));
+          await this.sendExpecting(client, entry, options.expected, controls =>
+            timedLdap('delete', () => client.del(entry, controls))
+          );
           // Invalidate cache for this DN, and for what named it: a deleted
           // group leaves its members' `memberOf`
           this.cache.invalidate(entry);
@@ -1550,6 +1601,49 @@ class ldapActions {
       }
     });
     return true;
+  }
+
+  /**
+   * Send a write only if `dn` still holds the entry expected, when one is.
+   * The directory checks it with the write, on the `entryUUID`. One that does
+   * not know the control (12 unavailableCriticalExtension) or shows no
+   * `entryUUID` has the entry read again right before the write, which
+   * leaves only the time between the two.
+   *
+   * @param client the connection the write goes on, held by the caller: the
+   *   read goes on it too, past the cache
+   */
+  private async sendExpecting(
+    client: Client,
+    dn: string,
+    expected: AttributesList | undefined,
+    send: (controls?: Control[]) => Promise<void>
+  ): Promise<void> {
+    if (!expected) return send();
+    const uuid = String([expected.entryUUID ?? []].flat()[0] ?? '');
+    if (uuid) {
+      try {
+        return await send([new EntryAssertion(uuid)]);
+      } catch (error) {
+        if (extractLdapCode(error) !== 12) throw error;
+      }
+    }
+    const compared = uuid
+      ? ['entryUUID']
+      : Object.keys(expected).filter(name => name !== 'dn');
+    const found = await timedLdap('search', () =>
+      client.search(dn, { scope: 'base', attributes: compared })
+    ).catch((error: unknown) => {
+      if (extractLdapCode(error) === 32) return undefined;
+      throw error;
+    });
+    const entry = found?.searchEntries[0];
+    if (
+      !entry ||
+      !compared.every(name => isDeepStrictEqual(entry[name], expected[name]))
+    )
+      throw entryChanged(dn);
+    return send();
   }
 
   private setDn(dn: string): string {

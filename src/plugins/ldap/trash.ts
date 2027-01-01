@@ -25,6 +25,7 @@ import {
 } from '../../lib/utils.js';
 import { extractLdapCode } from '../../lib/ldapCodes.js';
 import {
+  ENTRY_ID_ATTRIBUTE,
   TRASHED_AT_ATTRIBUTE,
   trashContainerOf,
   trashDnFor,
@@ -522,7 +523,11 @@ class TrashPlugin extends DmPlugin {
     try {
       // As the server: the trash is the server's, and nobody's branch
       result = (await this.server.ldap.system.search(
-        { paged: false, scope: 'sub', attributes: [TRASHED_AT_ATTRIBUTE] },
+        {
+          paged: false,
+          scope: 'sub',
+          attributes: [TRASHED_AT_ATTRIBUTE, ENTRY_ID_ATTRIBUTE],
+        },
         this.trashBase
       )) as SearchResult;
     } catch (error) {
@@ -540,7 +545,10 @@ class TrashPlugin extends DmPlugin {
       const dn = String(entry.dn);
       try {
         // As the server: a purge is the retention firing, not a caller's delete
-        await this.server.ldap.system.delete(dn);
+        // Only the entry read: a later delete may have taken its slot since
+        await this.server.ldap.system.delete(dn, undefined, {
+          expected: entry,
+        });
         if (store)
           await store
             .delete(TRASH_SNAPSHOT_NAMESPACE, normalizeDn(dn))

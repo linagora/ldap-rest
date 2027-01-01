@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Security
+
+- `core/ldap/trashApi`: an account trashed with a role, given by an organization
+  or a group, is listed, restored or purged only by who may write the branches it
+  administered
+  ([details](docs/usage/plugins/ldap/trash.md#listing-restoring-and-purging)).
+- `core/ldap/trashApi`: a restore or a purge answers 409 when another entry took
+  the place of the one judged.
+
 ### Added
 
 - `core/auth/saml`: login through a SAML 2.0 identity provider
