@@ -284,6 +284,21 @@ describe('AuthzLinid1 group delegation', function () {
     };
     const member = (): string => `(2.5.4.31=${dnOf(CAROL)})`;
 
+    // The raw API refuses a search without a schema while it hides attributes:
+    // it hides none here, for the delegation alone to judge
+    let hidden: Set<string>;
+    const raw = (): { hiddenAttributes: Set<string> } =>
+      server.loadedPlugins['ldapRaw'] as unknown as {
+        hiddenAttributes: Set<string>;
+      };
+    before(() => {
+      hidden = raw().hiddenAttributes;
+      raw().hiddenAttributes = new Set();
+    });
+    after(() => {
+      raw().hiddenAttributes = hidden;
+    });
+
     it('judges them without a schema, and once it is back', async () => {
       await withTypes([], async () => {
         expect(await found(member())).to.equal(false);
