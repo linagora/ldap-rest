@@ -324,6 +324,22 @@ describe('Organization link under another name', function () {
         expect(reads).to.deep.equal(Object.keys(links));
       });
 
+      it('does not answer what may be the link unless it was asked', async () => {
+        answer = dn =>
+          Promise.resolve({
+            searchEntries: [{ dn, xLinkNames: orgA }],
+            searchReferences: [],
+          });
+        const dn = groupDn(GROUP_A);
+        const entry = { dn, cn: GROUP_A, '1.2.3.4': orgA };
+        expect(await filter([entry], ['cn'])).to.deep.equal([
+          { dn, cn: GROUP_A },
+        ]);
+        expect(await filter([entry], ['cn', '1.2.3.4'])).to.deep.equal([entry]);
+        // `+` brings attributes the schema may not list
+        expect(await filter([entry], ['cn', '+'])).to.deep.equal([entry]);
+      });
+
       it('leaves out an entry removed meanwhile', async () => {
         answer = () =>
           Promise.reject(Object.assign(new Error('gone'), { code: 32 }));

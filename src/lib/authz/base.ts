@@ -1569,7 +1569,8 @@ export default abstract class AuthzBase extends DmPlugin {
 
   /**
    * Remove from an answer an attribute the search was widened for, under any
-   * name but those the caller asked it by.
+   * name but those the caller asked it by. An attribute that cannot be told
+   * from it goes too, unless a selector (`+`) may have brought it.
    */
   private static dropWidened(
     result: SearchResult,
@@ -1581,13 +1582,13 @@ export default abstract class AuthzBase extends DmPlugin {
       [opts?.attributes ?? []].flat().map(name => String(name).toLowerCase())
     );
     asked.delete(attr.toLowerCase());
+    const unsure = !asked.has('+') && !asked.has('*');
     for (const entry of result.searchEntries)
-      for (const name of Object.keys(entry))
-        if (
-          !asked.has(name.toLowerCase()) &&
-          AuthzBase.sameAttribute(name, attr, index)
-        )
+      for (const name of Object.keys(entry)) {
+        if (name === 'dn' || asked.has(name.toLowerCase())) continue;
+        if (AuthzBase.sameAttribute(name, attr, index) ?? unsure)
           delete entry[name];
+      }
   }
 
   /**

@@ -4,6 +4,26 @@ What to check before deploying, newest first. Only releases that need a
 decision or a configuration change appear here; see the
 [CHANGELOG](../../CHANGELOG.md) for everything else.
 
+## From 2.15.5
+
+### Writes naming an attribute by an unknown OID are refused
+
+**Who is affected:** a client that names attributes by their OID in its writes,
+on a directory whose schema does not list them all to the service account.
+
+Such a write is now answered `400` when neither the directory schema nor the
+server knows the OID. Check the OIDs your clients write: use the name of the
+attribute, or let the service account read the whole schema.
+
+### Listings when the schema does not list the organization link
+
+**Who is affected:** a deployment with `--ldap-organization-link-attribute`,
+on a directory whose schema does not list that attribute to the service account.
+
+An entry without a link is then read once more if it holds another attribute
+the schema does not list, which slows large listings. Let the service account
+read the whole schema: nothing more is read then, even with `attributes=+`.
+
 ## From 2.15.4
 
 ### `core/auth/llng` refuses ambiguous URLs
@@ -1182,8 +1202,7 @@ values of the new RDN on the entry, where no check of a write saw them.
 When the directory schema cannot be read, the names, aliases and OIDs of
 the standard types (`cn`, `mail`, `uid`, `ou`…) are still resolved, as are
 the spellings of the configuration and the schemas. A name given as another
-OID is refused, and another alias is written as given. Since 2.15.6, an OID that
-neither a readable schema nor the server knows is refused as well.
+OID is refused, and another alias is written as given.
 
 ### SCIM group members are looked up as the caller
 
