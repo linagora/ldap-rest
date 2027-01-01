@@ -257,6 +257,40 @@ export const openidconnectOptions = defineOptions({
 });
 export type OpenidconnectOptions = OptionsOf<typeof openidconnectOptions>;
 
+export const samlOptions = defineOptions({
+  saml_idp_metadata_file: opt.string({
+    env: 'DM_SAML_IDP_METADATA_FILE',
+    default: '',
+  }),
+  saml_private_key_file: opt.string({
+    env: 'DM_SAML_PRIVATE_KEY_FILE',
+    default: '',
+  }),
+  saml_certificate_file: opt.string({
+    env: 'DM_SAML_CERTIFICATE_FILE',
+    default: '',
+  }),
+  saml_entity_id: opt.string({ env: 'DM_SAML_ENTITY_ID', default: '' }),
+  saml_name_id_format: opt.string({
+    env: 'DM_SAML_NAME_ID_FORMAT',
+    default: '',
+  }),
+  saml_user_attribute: opt.string({
+    env: 'DM_SAML_USER_ATTRIBUTE',
+    default: '',
+  }),
+  saml_username_attribute: opt.string({
+    env: 'DM_SAML_USERNAME_ATTRIBUTE',
+    default: '',
+  }),
+  saml_session_lifetime: opt.number({
+    env: 'DM_SAML_SESSION_LIFETIME',
+    default: 28800,
+    min: 1,
+  }),
+});
+export type SamlOptions = OptionsOf<typeof samlOptions>;
+
 /** The default of `--jwt-algorithm` */
 const JWT_DEFAULT_ALGORITHMS = [
   'RS256',

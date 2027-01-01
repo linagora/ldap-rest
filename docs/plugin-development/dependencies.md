@@ -65,6 +65,13 @@ the registration rules.
 - **Consumes Hooks**: `beforeAuth`, `afterAuth`
 - **Notes**: OAuth2/OIDC authentication
 
+#### `saml` (core/auth/saml)
+
+- **Dependencies**: `storage` (core/storage), which keeps the sessions
+- **Provides Hooks**: None
+- **Consumes Hooks**: `beforeAuth`, `afterAuth`
+- **Notes**: SAML 2.0 service provider; needs the Lasso library
+
 #### `crowdsec` (core/auth/crowdsec)
 
 - **Dependencies**: None
