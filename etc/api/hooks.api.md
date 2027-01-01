@@ -754,6 +754,9 @@ function fillPattern(pattern: string, placeholder: string, value: string): strin
 export type FlatHookPrefix = `ldap${string}`;
 
 // @public
+function foldedValue(value: string): string;
+
+// @public
 function getCompiledRegex(pattern: string, flags?: string): RegExp;
 
 // @public
@@ -1013,6 +1016,9 @@ function rdnTypes(dn: string): string[];
 function rdnValue(dn: string): string;
 
 // @public
+function rdnValuesOf(dn: string, attribute: string): string[];
+
+// @public
 const recordHookOwner: (fn: HookFn, plugin: string, hook: string) => void;
 
 // @public
@@ -1197,6 +1203,8 @@ declare namespace utils {
         knownAttributeName,
         isStandardAttribute,
         rdnTypes,
+        rdnValuesOf,
+        foldedValue,
         normalizeDn,
         canonicalDn,
         isDummyMemberDn,

@@ -12,6 +12,9 @@
   the place of the one judged.
 - `core/ldap/trashApi`: when the links of a trashed entry cannot be read, a
   restore or a purge answers 503 and the listing leaves the entry out.
+- `core/auth/authzPerBranch`: an account with rights is recognized by
+  `--ldap-user-main-attribute`, whatever its RDN
+  ([details](docs/usage/plugins/auth/authz-per-branch.md#permission-resolution)).
 
 ### Added
 

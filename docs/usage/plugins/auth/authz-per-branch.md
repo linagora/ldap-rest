@@ -146,11 +146,27 @@ groups name the branch by its DN: once a caller allowed to move it has done
 so, they no longer apply to it, and need rewriting for the new DN.
 
 Writing an entry this configuration grants rules to — a group named in
-`groups`, or an account whose identity is a key of `users` — is held, on top
-of its own branch, to every branch those rules write or delete. Taking such
-a group or account over would hand its holder those branches, so a caller
-who does not already write them all cannot create, modify, move, rename or
-delete it. An entry that grants no rules is judged on its branch alone.
+`groups`, an account whose identity is a key of `users`, or a member of such a
+group — is held, on top of its own branch, to every branch those rules write or
+delete. Taking such a group or account over would hand its holder those
+branches, so a caller who does not already write them all cannot create, modify,
+move, rename or delete it, nor restore it from the trash or purge it. An entry
+that grants no rules is judged on its branch alone.
+
+A rule that only deletes counts too: its holder, who does not write the branch,
+cannot modify their own account.
+
+An account is recognized as a caller is: by every value of
+`--ldap-user-main-attribute` it holds, whatever its RDN is, compared without
+regard to case, and by the groups naming its DN. Giving an entry an identity
+that is a key of `users` is held to the same branches. This costs at most one
+read of the entry and one search of its groups per entry judged, none when no
+rule writes or deletes. A directory that cannot be read refuses the write.
+
+A `users` key that is not a value of `--ldap-user-main-attribute`, such as an
+OpenID Connect `sub`, cannot be linked to an account, which is then judged on
+its branch alone: key the rules on logins, with
+[`--authz-identity req.userName`](oidc.md).
 
 ## How It Works
 
