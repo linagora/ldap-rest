@@ -63,6 +63,10 @@ the assertion control (RFC 4528), which OpenLDAP has: `1.3.6.1.1.12` among the
 `supportedControl` values of the root DSE. Without it, expired records are not
 deleted and accumulate, and a warning says so once; they still count as absent.
 
+An entry without a `description`, which this store never writes, is deleted
+before its key is written again. Without the assertion control, or the right to
+delete, writing that key fails until you remove the entry.
+
 ### `file`
 
 One file per record under `--storage-file-directory`. A write goes to a

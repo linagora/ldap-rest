@@ -43,8 +43,8 @@ ldapsearch -x -H ldap://ldap.example.com -b '' -s base supportedControl
 
 Without it, expired records are no longer deleted, as the delete could take a
 record just written: they accumulate under `--storage-ldap-base`, and a warning
-says so once. Delete the old ones yourself, or choose another backend
-([details](plugins/utilities/storage.md#ldap)).
+says so once. Delete the old ones with the instances stopped, or choose another
+backend ([details](plugins/utilities/storage.md#ldap)).
 
 ### `core/bcl` needs `EVAL` on a restricted Valkey user
 
