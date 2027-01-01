@@ -196,8 +196,8 @@ every attribute and is refused too while attributes are hidden.
 A name once resolved stays hidden until the server restarts, whatever the
 schema read later. When the directory schema cannot be read, or lists no
 attribute types, and none was resolved since the start, an entry read or a
-search is refused with a 503 rather than answered with only the configured names
-compared, which could serve an alias or an OID. The root DSE still answers:
+search is refused with a 503 rather than answered by comparing the configured
+names alone, which could serve an alias or an OID. The root DSE still answers:
 it carries no entry values and is how a client discovers the schema.
 
 Note that hiding an attribute here keeps it out of the API, not out of the directory: an account able to bind to LDAP directly still reads it. This is a guard against casual exposure through the browsing UI, not an access control — use [authz-per-branch](../auth/authz-per-branch.md) or directory ACLs for that.

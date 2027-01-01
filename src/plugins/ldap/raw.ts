@@ -168,7 +168,10 @@ export default class LdapRaw extends DmPlugin {
    * tests (RFC 4511 §4.5.1.7.1).
    */
   private hiddenFilterNames?: ReadonlySet<string>;
-  /** The schema both were resolved with */
+  /**
+   * The schema both were resolved with: the object the schema cache answers,
+   * not its content. A new read resolves them again, even if nothing changed.
+   */
   private hiddenTypesFrom?: SchemaIndex;
   /** True when credential attributes are served instead of being hidden */
   showSecrets: boolean;
