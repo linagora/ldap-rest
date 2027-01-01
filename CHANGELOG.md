@@ -16,6 +16,9 @@
   `@prometheus-io/client`. The metrics keep their names and labels;
   `nodejs_eventloop_utilization_summary` and
   `nodejs_eventloop_utilization_histogram` are added.
+- `core/ldap/bulkImport`: a mistake in a row answers 400 with its reason
+  instead of 500 when `continueOnError=false`.
+- `core/scim`: the `detail` of a 5xx is `An error occurred` outside `--debug`.
 
 ### Security
 
