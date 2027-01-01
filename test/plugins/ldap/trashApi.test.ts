@@ -15,7 +15,11 @@ import type { Hooks } from '../../../src/hooks';
 import type { SearchResult } from '../../../src/lib/ldapActions';
 import { AuthzRefusedError } from '../../../src/lib/errors';
 import { trashDnFor, trashSlotId } from '../../../src/lib/trashSlot';
-import { encodeTrashMetadata } from '../../../src/lib/trashSnapshot';
+import {
+  TRASH_SNAPSHOT_NAMESPACE,
+  encodeTrashMetadata,
+} from '../../../src/lib/trashSnapshot';
+import { normalizeDn } from '../../../src/lib/utils';
 
 describe('Trash API (list, restore, purge)', function () {
   let server: DM;
@@ -409,6 +413,22 @@ describe('Trash API (list, restore, purge)', function () {
     } finally {
       storage.store.get = get;
     }
+    expect(await inTrash()).to.equal(true);
+  });
+
+  it('touches nothing whose recorded links are corrupt', async () => {
+    await createUser();
+    await server.ldap.delete(userDn);
+    await storage.store.set(
+      TRASH_SNAPSHOT_NAMESPACE,
+      normalizeDn(trashDn),
+      '{"references":',
+      Date.now() + 60_000
+    );
+    const restore = await request.post(`/api/v1/trash/${trashId}/restore`);
+    expect(restore.status).to.equal(503);
+    const purge = await request.delete(`/api/v1/trash/${trashId}`);
+    expect(purge.status).to.equal(503);
     expect(await inTrash()).to.equal(true);
   });
 

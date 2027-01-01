@@ -169,20 +169,23 @@ export default abstract class DmPlugin {
   computesReference?(holder: string, attribute: string): Promise<boolean>;
 
   /**
-   * Judge the references an entry held before it was trashed, for an
+   * Judge the references a restore would give an entry back, for an
    * authorization plugin that reads rights from them: an organization naming
-   * it an administrator, a group that rules name. The trash strips them, so
-   * the judgement of the entry no longer finds them, and a restore puts them
-   * back.
+   * it an administrator, a group that rules name. Those recorded when it was
+   * trashed are given; the plugin looks for those the directory still holds,
+   * which may name either DN (`refint` follows the move, both ways).
    *
    * @param dn DN the entry had
-   * @param references the entries that named it, and in which attribute
+   * @param trashDn DN it has in the trash
+   * @param references the entries recorded as naming it, and in which
+   *   attribute; empty when nothing was recorded
    * @param req the request restoring, purging or listing it
    * @throws AuthzRefusedError when the caller may not write an account
    *   holding these references
    */
   judgeReferences?(
     dn: string,
+    trashDn: string,
     references: TrashReference[],
     req?: Request
   ): Promise<void>;

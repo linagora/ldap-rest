@@ -12,9 +12,10 @@
  * the authorization plugins, on the entry's original DN, so the same rules
  * that governed the entry alive govern it in the trash. A caller who may not
  * manage it is answered as for an entry that is not there, never with a
- * refusal that would reveal the entry exists. The links recorded when the
- * entry was trashed count as if it still had them: an account that administers
- * a branch stays out of reach of who may not write that branch.
+ * refusal that would reveal the entry exists. The links a restore gives back,
+ * recorded at the delete or still in the directory, count as if the entry
+ * still had them: an account that administers a branch stays out of reach of
+ * who may not write that branch.
  *
  * @group Plugins
  */
@@ -38,6 +39,7 @@ import { extractLdapCode } from '../../lib/ldapCodes.js';
 import type Store from '../../lib/storage/store.js';
 import {
   ENTRY_ID_ATTRIBUTE,
+  HAS_CHILDREN_ATTRIBUTE,
   TRASHED_AT_ATTRIBUTE,
   trashDnOfId,
   trashedAtOf,
@@ -46,6 +48,7 @@ import {
 } from '../../lib/trashSlot.js';
 import {
   TRASH_SNAPSHOT_NAMESPACE,
+  type TrashReference,
   type TrashSnapshot,
   decodeSnapshot,
   descriptionValues,
@@ -57,6 +60,7 @@ import {
   getRdn,
   normalizeDn,
   organizationLink,
+  parseDn,
 } from '../../lib/utils.js';
 import type Storage from '../storage.js';
 
@@ -307,7 +311,12 @@ export default class TrashApi extends DmPlugin {
         {
           paged: false,
           scope: 'base',
-          attributes: ['*', ENTRY_ID_ATTRIBUTE, TRASHED_AT_ATTRIBUTE],
+          attributes: [
+            '*',
+            ENTRY_ID_ATTRIBUTE,
+            TRASHED_AT_ATTRIBUTE,
+            HAS_CHILDREN_ATTRIBUTE,
+          ],
         },
         trashDn
       )) as SearchResult;
@@ -316,6 +325,7 @@ export default class TrashApi extends DmPlugin {
       const entry = { ...stored };
       delete entry[ENTRY_ID_ATTRIBUTE];
       delete entry[TRASHED_AT_ATTRIBUTE];
+      delete entry[HAS_CHILDREN_ATTRIBUTE];
       return { entry, stored };
     } catch {
       return null;
@@ -397,30 +407,72 @@ export default class TrashApi extends DmPlugin {
   /**
    * What the trash recorded about the entry at `trashDn`, when the caller may
    * manage it: it may be written where it was deleted from, and so may an
-   * account holding the links recorded, which a restore puts back. The
-   * snapshot is read once, here: the one judged is the one applied.
+   * account holding the links a restore gives back, to it and to the entries
+   * below it. The snapshot is read once, here: the one judged is the one
+   * applied.
    *
+   * @param stored the entry as read, operational attributes included
    * @returns undefined when the caller may not manage it, to answer as for
    *   an entry that is not there
-   * @throws ServiceUnavailableError when the snapshot cannot be read
+   * @throws ServiceUnavailableError when the snapshot or the links cannot be
+   *   read
    */
   private async manageable(
     trashDn: string,
     originalDn: string,
-    entry: AttributesList,
+    stored: AttributesList,
     req: Request
   ): Promise<{ snapshot?: TrashSnapshot } | undefined> {
-    if (!(await this.mayWrite(originalDn, entry, req))) return undefined;
+    if (!(await this.mayWrite(originalDn, stored, req))) return undefined;
     const snapshot = await this.snapshotOf(trashDn);
-    if (!snapshot) return {};
-    try {
+    const judge = async (
+      dn: string,
+      at: string,
+      references: TrashReference[]
+    ): Promise<void> => {
       for (const plugin of Object.values(this.server.loadedPlugins))
-        await plugin.judgeReferences?.(originalDn, snapshot.references, req);
+        await plugin.judgeReferences?.(dn, at, references, req);
+    };
+    try {
+      await judge(originalDn, trashDn, snapshot?.references ?? []);
+      if (this.firstOf(stored, HAS_CHILDREN_ATTRIBUTE) !== 'FALSE')
+        for (const below of await this.entriesBelow(trashDn, originalDn))
+          await judge(below.dn, below.trashDn, []);
       return { snapshot };
     } catch (error) {
       if (isAuthzRefusal(error)) return undefined;
-      throw error;
+      this.logger.warn(
+        `Trash: could not judge the links of ${trashDn}: ${String(error)}`
+      );
+      throw new ServiceUnavailableError(
+        'could not read the links a restore would give this entry back'
+      );
     }
+  }
+
+  /**
+   * The entries below a trashed one: the move takes a subtree along, and a
+   * restore brings it back.
+   *
+   * @returns the DN each had, and the one it has in the trash
+   */
+  private async entriesBelow(
+    trashDn: string,
+    originalDn: string
+  ): Promise<{ dn: string; trashDn: string }[]> {
+    // As the server: the trash is nobody's branch; what is found is judged
+    const result = (await this.server.ldap.system.search(
+      { paged: false, scope: 'sub', attributes: ['1.1'] },
+      trashDn
+    )) as SearchResult;
+    const depth = parseDn(trashDn).length;
+    return result.searchEntries
+      .map(entry => ({ trashDn: entry.dn, rdns: parseDn(entry.dn) }))
+      .filter(({ rdns }) => rdns.length > depth)
+      .map(({ trashDn: at, rdns }) => ({
+        dn: [...rdns.slice(0, -depth), originalDn].join(','),
+        trashDn: at,
+      }));
   }
 
   /**
@@ -446,7 +498,7 @@ export default class TrashApi extends DmPlugin {
     const originalDn = read && this.originalDnOf(read.entry, trashDn);
     const managed =
       originalDn &&
-      (await this.manageable(trashDn, originalDn, read.entry, req));
+      (await this.manageable(trashDn, originalDn, read.stored, req));
     if (!managed) throw new NotFoundError(`No trashed entry ${id}`);
     return { trashDn, originalDn, ...read, ...managed };
   }
@@ -464,9 +516,10 @@ export default class TrashApi extends DmPlugin {
   ): Promise<boolean> {
     const attributes = { ...entry };
     delete attributes.dn;
-    // Only the listing reads it: without it, the listing, the restore and the
+    // Only the listing hands them: without them, the listing, the restore and the
     // purge judge the same entry
     delete attributes[TRASHED_AT_ATTRIBUTE];
+    delete attributes[HAS_CHILDREN_ATTRIBUTE];
     try {
       await this.server.ldap.authorize('ldapaddrequest', [
         originalDn,
@@ -497,10 +550,10 @@ export default class TrashApi extends DmPlugin {
     const id = trashSlotId(trashDn, this.trashBase);
     if (id === undefined) return undefined;
     try {
-      const entry = (await this.readTrashEntry(trashDn))?.entry;
-      const originalDn = entry && this.originalDnOf(entry, trashDn);
-      if (!entry || !originalDn) return undefined;
-      return (await this.manageable(trashDn, originalDn, entry, req))
+      const read = await this.readTrashEntry(trashDn);
+      const originalDn = read && this.originalDnOf(read.entry, trashDn);
+      if (!read || !originalDn) return undefined;
+      return (await this.manageable(trashDn, originalDn, read.stored, req))
         ? id
         : undefined;
     } catch (error) {
@@ -539,7 +592,7 @@ export default class TrashApi extends DmPlugin {
         {
           paged: false,
           scope: 'sub',
-          attributes: ['*', TRASHED_AT_ATTRIBUTE],
+          attributes: ['*', TRASHED_AT_ATTRIBUTE, HAS_CHILDREN_ATTRIBUTE],
           ...(mail ? { filter: this.mailFilter(mail) } : {}),
         },
         this.trashBase

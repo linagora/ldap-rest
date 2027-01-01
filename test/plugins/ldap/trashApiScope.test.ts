@@ -15,6 +15,7 @@ import { join } from 'path';
 
 import { expect } from 'chai';
 import supertest from 'supertest';
+import { Attribute, Change, Client } from 'ldapts';
 import type { Response } from 'express';
 
 import { DM } from '../../../src/bin';
@@ -589,6 +590,37 @@ describe('Trash API scope (by organization)', function () {
       expect(await values(orgSub(), 'twakeLocalAdminLink')).to.include(
         dnOf(uid)
       );
+    });
+
+    it('which the directory moved to the trash DN counts, recorded or not', async () => {
+      const uid = `${tag}.followed`;
+      await account(uid, orgA);
+      await trash(uid);
+      // What `refint` leaves when it follows the attribute: written past the
+      // plugins, which refuse a pointer to the trash
+      const link = (operation: 'add' | 'delete', dn: string): Change =>
+        new Change({
+          operation,
+          modification: new Attribute({
+            type: 'twakeLocalAdminLink',
+            values: [dn],
+          }),
+        });
+      const raw = new Client({ url: process.env.DM_LDAP_URL as string });
+      await raw.bind(
+        process.env.DM_LDAP_DN as string,
+        process.env.DM_LDAP_PWD as string
+      );
+      try {
+        await raw.modify(orgB, link('add', trashDnOf(uid)));
+        await expectHidden(uid, ADMIN_A);
+        await restoreAs(uid, ADMIN_ALL);
+      } finally {
+        await raw
+          .modify(orgB, link('delete', trashDnOf(uid)))
+          .catch(() => undefined);
+        await raw.unbind();
+      }
     });
 
     it('does not keep back a member of a group the caller does not administer', async () => {

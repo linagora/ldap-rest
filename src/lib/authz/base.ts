@@ -1133,16 +1133,43 @@ export default abstract class AuthzBase extends DmPlugin {
   }
 
   /**
-   * The branches `dn` would administer if the references recorded when it was
-   * trashed were put back: what {@link administeredBranches} would read from
-   * them in the directory. Empty for a model that reads none there.
+   * Where this model reads administrators from: the base holding the branches
+   * it gives, then the branches under it judged by something else than the
+   * caller's rules. Empty for a model that reads none.
+   */
+  protected administrationBases(): string[] {
+    return [];
+  }
+
+  /**
+   * Whether the caller writes every branch this model may give. The narrowest
+   * rule holding a branch decides there, so each rule and the base granting
+   * write leaves none refused.
+   */
+  private async writesEveryBranch(user: string): Promise<boolean> {
+    const bases = this.administrationBases();
+    const rules = await this.ruleBranches(user);
+    if (!bases.length || !rules.some(rule => isDnInBranch(bases[0], rule)))
+      return false;
+    for (const branch of [...bases, ...rules])
+      if (!(await this.getUserPermissions(user, branch)).write) return false;
+    return true;
+  }
+
+  /**
+   * The branches a trashed entry would administer once restored: what
+   * {@link administeredBranches} would read then. Given by the references
+   * recorded, and by those the directory holds to either DN. Empty for a
+   * model that reads none there.
    *
    * @param _dn the DN the entry had
+   * @param _trashDn the DN it has in the trash
    * @param _references the references recorded
    * @returns the branches they give it
    */
   protected referencedBranches(
     _dn: string,
+    _trashDn: string,
     _references: TrashReference[]
   ): Promise<string[]> {
     return Promise.resolve([]);
@@ -1150,7 +1177,7 @@ export default abstract class AuthzBase extends DmPlugin {
 
   /**
    * The entries holding a reference in one of these attributes, under any
-   * name of its type.
+   * name of its type. An attribute no schema tells apart from them counts.
    */
   protected async holdersIn(
     references: TrashReference[],
@@ -1159,27 +1186,30 @@ export default abstract class AuthzBase extends DmPlugin {
     const index = await this.attributeTypes();
     return references
       .filter(({ attribute }) =>
-        attributes.some(name => AuthzBase.sameAttribute(attribute, name, index))
+        attributes.some(
+          name => AuthzBase.sameAttribute(attribute, name, index) ?? true
+        )
       )
       .map(({ dn }) => dn);
   }
 
   /**
    * See {@link DmPlugin.judgeReferences}: {@link guardAdministratorAccount},
-   * on the references recorded rather than those the directory holds.
+   * on what the entry administers once restored.
    */
   async judgeReferences(
     dn: string,
+    trashDn: string,
     references: TrashReference[],
     req?: DmRequest
   ): Promise<void> {
-    if (references.length === 0 || this.shouldSkipAuthorization(req)) return;
+    if (this.shouldSkipAuthorization(req)) return;
     const user = await this.resolveCaller(req!);
-    if (!user) return;
+    if (!user || (await this.writesEveryBranch(user))) return;
     await this.guardBranchesOf(
       user,
       dn,
-      await this.referencedBranches(dn, references)
+      await this.referencedBranches(dn, trashDn, references)
     );
   }
 

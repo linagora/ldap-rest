@@ -875,7 +875,7 @@ abstract class DmPlugin {
     hookBus: HookBus;
     hooks?: Hooks;
     init?(): MaybePromise<void>;
-    judgeReferences?(dn: string, references: TrashReference[], req?: Request_2): Promise<void>;
+    judgeReferences?(dn: string, trashDn: string, references: TrashReference[], req?: Request_2): Promise<void>;
     // (undocumented)
     logger: winston.Logger;
     // (undocumented)

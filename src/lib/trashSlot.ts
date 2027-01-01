@@ -123,6 +123,12 @@ export const TRASHED_AT_ATTRIBUTE = 'modifyTimestamp';
  */
 export const ENTRY_ID_ATTRIBUTE = 'entryUUID';
 
+/**
+ * The operational attribute telling whether entries lie below this one:
+ * request it by name.
+ */
+export const HAS_CHILDREN_ATTRIBUTE = 'hasSubordinates';
+
 /** When the entry entered the trash, or undefined when unreadable. */
 export function trashedAtOf(entry: Record<string, unknown>): Date | undefined {
   const raw = entry[TRASHED_AT_ATTRIBUTE];

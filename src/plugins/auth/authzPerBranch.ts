@@ -251,54 +251,67 @@ export default class AuthzPerBranch extends AuthzBase {
    */
   protected async administeredBranches(dn: string): Promise<string[]> {
     if (!this.authConfig) return [];
-    const branches = new Set<string>();
-    const add = (rules?: GroupRules): void => {
-      for (const branch of this.writtenBranches(rules)) branches.add(branch);
-    };
-    add(this.groupRules(dn));
+    const user = this.identityIn(dn);
+    const groups = user === undefined ? [] : await this.getUserGroups(user);
+    return this.branchesOf(dn, groups);
+  }
+
+  /** The identity a caller named by `dn` has, or undefined when none. */
+  private identityIn(dn: string): string | undefined {
+    const attr = getRdn(dn).split('=', 1)[0].trim().toLowerCase();
+    const mainAttr = (
+      this.config.ldap_user_main_attribute ?? 'uid'
+    ).toLowerCase();
     // The RDN value is decoded but not folded: it is matched against a
     // `users` key and resolved to groups the same way a caller's login is,
     // and resolveCaller does not fold. Folding here would miss the entry's
     // own rules and leave a privileged account unguarded.
-    const value = rdnValue(dn);
-    if (value && this.isNamedAsUser(dn)) {
-      add(this.authConfig.users?.[value]);
-      for (const groupDn of await this.getUserGroups(value))
-        add(this.groupRules(groupDn));
-    }
-    return [...branches];
+    return attr === mainAttr ? rdnValue(dn) || undefined : undefined;
   }
 
   /**
-   * The branches written or deleted in by the groups the references recorded
-   * name `dn` a member of.
+   * The branches written or deleted in by the rules naming `dn`, as a group
+   * or a user, and by those of the groups given.
    */
-  protected async referencedBranches(
-    dn: string,
-    references: TrashReference[]
-  ): Promise<string[]> {
-    if (!this.authConfig?.groups || !this.isNamedAsUser(dn)) return [];
-    const groups = await this.holdersIn(references, [this.memberAttribute]);
+  private branchesOf(dn: string, groups: string[]): string[] {
+    const user = this.identityIn(dn);
+    const rules = [
+      this.groupRules(dn),
+      user === undefined ? undefined : this.authConfig?.users?.[user],
+      ...groups.map(group => this.groupRules(group)),
+    ];
     return [
       ...new Set(
-        groups.flatMap(group => this.writtenBranches(this.groupRules(group)))
+        rules.flatMap(rule =>
+          Object.entries(rule ?? {})
+            .filter(([, perms]) => perms?.write || perms?.delete)
+            .map(([branch]) => branch)
+        )
       ),
     ];
   }
 
-  /** The branches rules write or delete in */
-  private writtenBranches(rules?: GroupRules): string[] {
-    return Object.entries(rules ?? {})
-      .filter(([, perms]) => perms?.write || perms?.delete)
-      .map(([branch]) => branch);
+  /**
+   * The branches the trashed entry's rules write or delete in, and those of
+   * its groups: recorded, or still naming one of its DNs. Searched by DN: a
+   * lookup by identity leaves the trash out.
+   */
+  protected async referencedBranches(
+    dn: string,
+    trashDn: string,
+    references: TrashReference[]
+  ): Promise<string[]> {
+    const groups = this.authConfig?.groups
+      ? [
+          ...(await this.holdersIn(references, [this.memberAttribute])),
+          ...(await this.groupsNaming([dn, trashDn])),
+        ]
+      : [];
+    return this.branchesOf(dn, groups);
   }
 
-  /** Whether `dn` is named by the attribute a caller's identity is read in */
-  private isNamedAsUser(dn: string): boolean {
-    return (
-      getRdn(dn).split('=', 1)[0].trim().toLowerCase() ===
-      (this.config.ldap_user_main_attribute ?? 'uid').toLowerCase()
-    );
+  protected administrationBases(): string[] {
+    return [this.server.ldap.base];
   }
 
   /**
@@ -444,8 +457,15 @@ export default class AuthzPerBranch extends AuthzBase {
     }
     if (!userDn) return [];
 
-    const memberAttr = this.memberAttribute;
-    const filter = `(${memberAttr}=${escapeLdapFilter(userDn)})`;
+    return this.groupsNaming([userDn]);
+  }
+
+  /** The groups with one of these DNs for a member. */
+  private async groupsNaming(dns: string[]): Promise<string[]> {
+    const terms = dns.map(
+      dn => `(${this.memberAttribute}=${escapeLdapFilter(dn)})`
+    );
+    const filter = terms.length === 1 ? terms[0] : `(|${terms.join('')})`;
     // As the server: the caller's groups decide what they may do: read before any judgement
     const searchResult = (await this.server.ldap.system.search(
       {

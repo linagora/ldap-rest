@@ -181,17 +181,23 @@ restore is refused with `409`.
 
 **Scope.** An entry is listed, restored or purged only to a caller who could
 write it in the organization it was deleted from, judged by the authorization
-plugins on its original DN. The links recorded at the deletion (see
-**Restoring the links** below) count as if the account still had
-them: an account that administered an organization, or belonged to a group
-whose rules write a branch, is managed only by a caller who may write there
-too. Its other links are not judged: a restore gives back the membership of a
-group the caller does not administer. A caller who may not manage an entry is
+plugins on its original DN. The links a restore gives back count as if the
+account still had them: those recorded at the deletion (see **Restoring the
+links** below), and those the directory still holds to its original DN or to
+its DN in the trash. So an account that administered an organization, or
+belonged to a group whose rules write a branch, is managed only by a caller who
+may write there too. The entries below a trashed one are judged the same way.
+Its other links are not judged: a restore gives back the membership of a group
+the caller does not administer. A caller who may not manage an entry is
 answered as for an entry that is not there.
 
-When the storage plugin is loaded but the recorded links cannot be read, a
-restore or a purge is refused with `503` and the listing leaves the entry out.
-Without it no link is recorded, so none is judged.
+A role on an organization renamed or deleted since is judged on the
+organization's old DN: an administrator above it must restore the account.
+
+When these links cannot be read, recorded (with the storage plugin loaded) or
+in the directory, a restore or a purge is refused with `503` and the listing
+leaves the entry out. Without the storage plugin none is recorded, and only
+those the directory still holds are judged.
 
 The entry judged is the one restored or purged. When another deletion took its
 place in the trash meanwhile, the answer is `409` and nothing is written; list
