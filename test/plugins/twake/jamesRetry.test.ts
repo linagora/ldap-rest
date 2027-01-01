@@ -4,8 +4,7 @@ import type winston from 'winston';
 
 import { DM } from '../../../src/bin';
 import James from '../../../src/plugins/twake/james';
-import { outboundRequestDuration } from '../../../src/lib/metrics';
-import { outboundCalls } from '../../helpers/metrics';
+import { outboundCalls, outboundSeconds } from '../../helpers/metrics';
 import { answerAfter } from '../../helpers/nock';
 
 /**
@@ -169,13 +168,8 @@ describe('James Plugin - replication lag', () => {
   });
 
   it('counts each attempt under its status, the wait between them left out', async () => {
-    const refusedSeconds = async (): Promise<number> =>
-      (await outboundRequestDuration.get()).values.find(
-        v =>
-          v.metricName === 'ldap_rest_outbound_request_duration_seconds_sum' &&
-          v.labels.target === 'james' &&
-          v.labels.status === '404'
-      )?.value ?? 0;
+    const refusedSeconds = (): Promise<number> =>
+      outboundSeconds('james', '404');
     const before = {
       refused: await outboundCalls('james', '404'),
       refusedSeconds: await refusedSeconds(),
@@ -308,13 +302,7 @@ describe('James Plugin - replication lag', () => {
   });
 
   it('times a call from the moment it is sent, the wait for a slot left out', async () => {
-    const doneSeconds = async (): Promise<number> =>
-      (await outboundRequestDuration.get()).values.find(
-        v =>
-          v.metricName === 'ldap_rest_outbound_request_duration_seconds_sum' &&
-          v.labels.target === 'james' &&
-          v.labels.status === '204'
-      )?.value ?? 0;
+    const doneSeconds = (): Promise<number> => outboundSeconds('james', '204');
     const before = await doneSeconds();
     dm.config.james_concurrency = 1;
     james = Object.assign(new James(dm), { logger: james.logger });

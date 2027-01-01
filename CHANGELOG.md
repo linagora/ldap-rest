@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- `core/metrics`: `prom-client`, deprecated, is replaced by
+  `@prometheus-io/client`. The metrics keep their names and labels;
+  `nodejs_eventloop_utilization_summary` and
+  `nodejs_eventloop_utilization_histogram` are added.
+
 ## v2.15.6 (2027-01-01)
 
 ### Security
