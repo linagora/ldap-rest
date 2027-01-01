@@ -228,6 +228,36 @@ describe('Authorization delegations endpoint', function () {
   ): ReturnType<ReturnType<typeof supertest>['get']> =>
     request.get('/api/v1/authz/delegations').query(query).set(as(uid));
 
+  describe('a listing the directory cuts at its size limit', () => {
+    it('should warn once for every spelling of a base, in a capped set', async () => {
+      const scope = server.loadedPlugins.authzScope as AuthzScope;
+      const inner = scope as unknown as {
+        sizeLimitWarned: Set<string>;
+        warnSizeLimit(key: string, message: string): void;
+      };
+      const ldap = server.ldap;
+      const original = ldap.search.bind(ldap);
+      ldap.search = (async (...args: Parameters<typeof ldap.search>) => {
+        if (args[0].paged && args[1] && /DelegListTop/i.test(args[1]))
+          throw Object.assign(new Error('Size Limit Exceeded'), { code: 4 });
+        return original(...args);
+      }) as typeof ldap.search;
+      const size = inner.sizeLimitWarned.size;
+      try {
+        for (const base of [top, top.toUpperCase(), top.replace(/,/g, ' , ')]) {
+          const res = await delegations(ROOT, { base });
+          expect(res.status, JSON.stringify(res.body)).to.equal(200);
+        }
+        expect(inner.sizeLimitWarned.size).to.equal(size + 1);
+        for (let i = 0; i < 600; i++) inner.warnSizeLimit(`key${i}`, 'x');
+        expect(inner.sizeLimitWarned.size).to.equal(500);
+      } finally {
+        ldap.search = original;
+        inner.sizeLimitWarned.clear();
+      }
+    });
+  });
+
   describe('over a subtree', () => {
     it('should list every organization naming a role holder, by path', async () => {
       const res = await delegations(ROOT);

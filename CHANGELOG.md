@@ -24,6 +24,7 @@
 - `core/ldap/enterpriseRules`: an address with several `@` or an empty local
   part is in no domain; `core/twake/instances` and
   `core/twake/lifecycleEvents` read the domain after the last `@`.
+- `core/auth/authzScope`: the memory of size-limit warnings is bounded.
 
 ## v2.15.6 (2027-01-01)
 

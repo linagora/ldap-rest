@@ -239,6 +239,8 @@ export default class AuthzScope extends DmPlugin {
 
   /** The target bases a partial addressee search was already logged for. */
   private sizeLimitWarned = new Set<string>();
+  /** How many of them to remember: some keys come from the request */
+  private static readonly SIZE_LIMIT_WARNED_MAX = 500;
 
   /**
    * Register `GET {api_prefix}/v1/authz/scope`.
@@ -889,11 +891,7 @@ export default class AuthzScope extends DmPlugin {
       'the directory will list in one answer, so the addressees answered ' +
       'are partial. Raise the size limit for the account ldap-rest binds ' +
       'as (olcLimits, or olcSizeLimit) to search them all.';
-    if (this.sizeLimitWarned.has(base)) this.logger.debug(message);
-    else {
-      this.sizeLimitWarned.add(base);
-      this.logger.warn(message);
-    }
+    this.warnSizeLimit(base, message);
     return {
       entries: (bounded.searchEntries ?? []).filter(eligible).slice(0, cap),
       partial: true,
@@ -1326,18 +1324,37 @@ export default class AuthzScope extends DmPlugin {
       if (code === 34) throw new BadRequestError(`${base} is not a valid DN`);
       if (code !== 4) throw err;
     }
-    const key = `delegations:${base}`;
+    // One key for every spelling of a base
+    let key: string;
+    try {
+      key = `delegations:${normalizeDn(base)}`;
+    } catch {
+      key = `delegations:${base.toLowerCase()}`;
+    }
     const message =
       `${this.name}: a delegation listing under ${base} matched more entries ` +
       'than the directory will list in one answer, so it is partial. Raise ' +
       'the size limit for the account ldap-rest binds as (olcLimits, or ' +
       'olcSizeLimit) to list them all.';
-    if (this.sizeLimitWarned.has(key)) this.logger.debug(message);
-    else {
-      this.sizeLimitWarned.add(key);
-      this.logger.warn(message);
-    }
+    this.warnSizeLimit(key, message);
     return { entries, partial: true };
+  }
+
+  /**
+   * Warn once per key, then say it at `debug`. The set is bounded: past
+   * `SIZE_LIMIT_WARNED_MAX` keys, a new one is warned about every time.
+   *
+   * @param key what the warning is about
+   * @param message what to say
+   */
+  private warnSizeLimit(key: string, message: string): void {
+    if (this.sizeLimitWarned.has(key)) {
+      this.logger.debug(message);
+      return;
+    }
+    if (this.sizeLimitWarned.size < AuthzScope.SIZE_LIMIT_WARNED_MAX)
+      this.sizeLimitWarned.add(key);
+    this.logger.warn(message);
   }
 
   /**
