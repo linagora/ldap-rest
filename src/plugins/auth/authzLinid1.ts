@@ -598,7 +598,7 @@ export default class AuthzLinid1 extends AuthzBase {
       type = index?.getAttributeType(sup);
     }
     // A supertype the schema does not give may be one of ours
-    if (seen.size > 0) return undefined;
+    if (seen.size > 0) return isStandardAttribute(key) ? false : undefined;
 
     // Not the names learned from the directory: they come without supertypes
     const safe =

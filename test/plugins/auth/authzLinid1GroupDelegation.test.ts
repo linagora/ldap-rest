@@ -699,6 +699,21 @@ describe('AuthzLinid1 group delegation', function () {
           }
         ));
 
+    it('answers a usual attribute whose supertype is not published', () =>
+      withSchema(
+        async () =>
+          new SchemaIndex(
+            parseSchema({
+              attributeTypes: ["( 2.5.4.3 NAME 'cn' SUP name )"],
+            })
+          ),
+        async () => {
+          const entry = await judge({ member: [dnOf(ALICE), dnOf(CAROL)] });
+          expect(entry).to.have.property('cn', GROUP);
+          expect(entry?.member).to.deep.equal([dnOf(ALICE)]);
+        }
+      ));
+
     it('keeps the group when the client asks an unknown attribute', async () => {
       const list = await request
         .get('/api/v1/ldap/groups')

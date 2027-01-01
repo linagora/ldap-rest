@@ -572,7 +572,9 @@ A search whose filter tests `member`, `owner`, or a supertype they inherit
 apart from them, does not return a delegated group: the directory judged
 the full group, and answering from the filtered membership would tell the
 caller whether a user of another organization belongs to it. The group stays
-in the ordinary listing and can be read directly.
+in the ordinary listing and can be read directly. If a console search misses
+delegated groups, check that its filter names no attribute the directory's
+schema lacks.
 
 `GET /api/v1/authz/scope` lists the delegated groups under
 `delegatedGroups`, so a client does not duplicate the rule
