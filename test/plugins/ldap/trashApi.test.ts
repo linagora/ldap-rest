@@ -543,7 +543,11 @@ describe('Trash API (list, restore, purge)', function () {
       roles: Role[] = ['authz'];
       hooks: Hooks = {
         ldapaddrequest: ([dn, entry, req]) => {
-          if (Object.keys(entry).some(k => /^modifytimestamp$/i.test(k)))
+          if (
+            Object.keys(entry).some(k =>
+              /^(modifytimestamp|entryuuid|hassubordinates)$/i.test(k)
+            )
+          )
             throw new AuthzRefusedError('operational attribute');
           return [dn, entry, req];
         },
@@ -559,6 +563,8 @@ describe('Trash API (list, restore, purge)', function () {
       (await request.get('/api/v1/trash')).body.entries as { id: string }[]
     ).map(entry => entry.id);
     expect(ids).to.include(trashId);
+    const res = await request.post(`/api/v1/trash/${trashId}/restore`);
+    expect(res.status, JSON.stringify(res.body)).to.equal(200);
   });
 
   it('answers 404 for an unknown trashed entry', async () => {

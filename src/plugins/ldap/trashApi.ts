@@ -516,8 +516,9 @@ export default class TrashApi extends DmPlugin {
   ): Promise<boolean> {
     const attributes = { ...entry };
     delete attributes.dn;
-    // Only the listing hands them: without them, the listing, the restore and the
-    // purge judge the same entry
+    // Operational attributes, which no create carries: without them, the
+    // listing, the restore and the purge judge the same entry
+    delete attributes[ENTRY_ID_ATTRIBUTE];
     delete attributes[TRASHED_AT_ATTRIBUTE];
     delete attributes[HAS_CHILDREN_ATTRIBUTE];
     try {
