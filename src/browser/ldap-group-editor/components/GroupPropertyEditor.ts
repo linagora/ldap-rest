@@ -281,7 +281,7 @@ export class GroupPropertyEditor {
       return `
         <div class="form-group" style="margin-bottom: 16px;">
           <label style="display: block; margin-bottom: 8px; font-weight: 500;">${escapeHtml(label)}</label>
-          <input type="number" name="${escapeHtml(fieldName)}" value="${value || ''}" style="width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 4px;" ${required} />
+          <input type="number" name="${escapeHtml(fieldName)}" value="${escapeHtml(String(value ?? ''))}" style="width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 4px;" ${required} />
         </div>
       `;
     }

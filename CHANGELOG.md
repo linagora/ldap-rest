@@ -26,6 +26,7 @@
   `core/twake/lifecycleEvents` read the domain after the last `@`.
 - `core/auth/authzScope`: the memory of size-limit warnings is bounded.
 - `--logger file`: control characters are written escaped.
+- Group and unit editors: numeric values are escaped, and a stored 0 is shown.
 
 ## v2.15.6 (2027-01-01)
 
