@@ -21,6 +21,7 @@ import type { Role } from '../../abstract/plugin.js';
 import type { DM } from '../../bin/index.js';
 import AuthBase, { type DmRequest } from '../../lib/auth/base.js';
 import { baseAndTrustedOrigins, crossSite } from '../../lib/auth/crossSite.js';
+import { routeKey } from '../../lib/auth/routeKey.js';
 import {
   cookiesOf,
   seal,
@@ -63,8 +64,8 @@ const ANSWERED = 'saml-answered';
 const LOGIN_TTL_MS = 10 * 60 * 1000;
 /** Keeps the login cookie under the 4096 bytes browsers accept */
 const MAX_RETURN_LENGTH = 1024;
-/** An assertion listing hundreds of groups passes the default 100 kB */
-const MAX_MESSAGE_SIZE = '1mb';
+/** A thousand groups with long DNs take about 300 kB once encrypted */
+const MAX_RESPONSE_SIZE = '512kb';
 
 /** Leaves the format to the identity provider */
 const UNSPECIFIED = 'urn:oasis:names:tc:SAML:1.1:nameid-format:unspecified';
@@ -86,6 +87,11 @@ interface PendingLogin {
   login: string;
   returnTo: string;
   deadline: number;
+  /**
+   * Digest of the session cookie held when it left. SameSite=Lax keeps that
+   * cookie out of the response a provider on another site posts.
+   */
+  previous?: string;
 }
 
 const escapeXml = (text: string): string =>
@@ -108,12 +114,6 @@ const digest = (value: string): string =>
 
 const textOf = (value: unknown): string | undefined =>
   typeof value === 'string' && value !== '' ? value : undefined;
-
-/** A request path as express matches a route: any case, trailing slash or not */
-const routeOf = (path: string): string => {
-  const lower = path.toLowerCase();
-  return lower.length > 1 && lower.endsWith('/') ? lower.slice(0, -1) : lower;
-};
 
 /**
  * Whether a request is a browser opening a page, which can be sent to the
@@ -250,12 +250,19 @@ export default class Saml extends AuthBase {
     const entityId = this.settings.saml_entity_id || this.baseUrl + METADATA;
     const format = this.settings.saml_name_id_format;
     const at = (path: string): string => escapeXml(this.baseUrl + path);
+    // Both uses are spelled out: some providers encrypt only for a key that
+    // says so
+    const keys = ['signing', 'encryption']
+      .map(
+        use => `    <KeyDescriptor use="${use}">
+      <KeyInfo xmlns="http://www.w3.org/2000/09/xmldsig#"><X509Data><X509Certificate>${certificate}</X509Certificate></X509Data></KeyInfo>
+    </KeyDescriptor>`
+      )
+      .join('\n');
     return `<?xml version="1.0" encoding="UTF-8"?>
 <EntityDescriptor xmlns="urn:oasis:names:tc:SAML:2.0:metadata" entityID="${escapeXml(entityId)}">
   <SPSSODescriptor AuthnRequestsSigned="true" WantAssertionsSigned="true" protocolSupportEnumeration="urn:oasis:names:tc:SAML:2.0:protocol">
-    <KeyDescriptor>
-      <KeyInfo xmlns="http://www.w3.org/2000/09/xmldsig#"><X509Data><X509Certificate>${certificate}</X509Certificate></X509Data></KeyInfo>
-    </KeyDescriptor>
+${keys}
     <SingleLogoutService Binding="${BINDING}:HTTP-Redirect" Location="${at(SLO)}"/>
     <SingleLogoutService Binding="${BINDING}:HTTP-POST" Location="${at(SLO)}"/>
 ${format ? `    <NameIDFormat>${escapeXml(format)}</NameIDFormat>\n` : ''}    <AssertionConsumerService Binding="${BINDING}:HTTP-POST" Location="${at(ACS)}" index="0" isDefault="true"/>
@@ -291,7 +298,7 @@ ${format ? `    <NameIDFormat>${escapeXml(format)}</NameIDFormat>\n` : ''}    <A
       );
       sp.addProviderFromBuffer(this.idpEntityId, this.idpMetadata);
       // Lasso signs with SHA-1 by default, and its dump is the only place
-      // lasso.js lets the method be chosen
+      // lasso.js lets the method be chosen, for all the server signs
       this.sp = this.lasso.Server.fromDump(
         sp
           .dump()
@@ -326,15 +333,14 @@ ${format ? `    <NameIDFormat>${escapeXml(format)}</NameIDFormat>\n` : ''}    <A
         `${this.name}: needs core/storage, which keeps the sessions`
       );
     this.storage = storage;
-    for (const path of [ACS, SLO])
-      this.server.registerBodyParser(
-        path,
-        bodyParser.urlencoded({
-          extended: false,
-          limit: MAX_MESSAGE_SIZE,
-          verify: keepRawBody,
-        })
-      );
+    this.server.registerBodyParser(
+      ACS,
+      bodyParser.urlencoded({
+        extended: false,
+        limit: MAX_RESPONSE_SIZE,
+        verify: keepRawBody,
+      })
+    );
     super.api(app);
   }
 
@@ -366,7 +372,7 @@ ${format ? `    <NameIDFormat>${escapeXml(format)}</NameIDFormat>\n` : ''}    <A
    * InResponseTo protect the first, the provider's signature the second.
    */
   protected crossSiteExempt(req: DmRequest): boolean {
-    return [ACS, SLO].includes(routeOf(req.path));
+    return [ACS, SLO].includes(routeKey(req.path));
   }
 
   authMethod(req: DmRequest, res: Response, next: () => void): void {
@@ -378,12 +384,12 @@ ${format ? `    <NameIDFormat>${escapeXml(format)}</NameIDFormat>\n` : ''}    <A
     res: Response,
     next: () => void
   ): Promise<void> {
-    const route = routeOf(req.path);
+    const route = routeKey(req.path);
     const reads = req.method === 'GET' || req.method === 'HEAD';
     const posts = req.method === 'POST';
     if (route === METADATA && reads)
       return void res.type('application/samlmetadata+xml').send(this.metadata);
-    if (route === LOGIN && reads) return this.sendToProvider(res, '/');
+    if (route === LOGIN && reads) return this.sendToProvider(req, res, '/');
     if (route === ACS && posts) return this.consume(req, res);
     if (route === LOGOUT && reads) return this.logout(req, res);
     if (route === SLO && (reads || posts)) return this.singleLogout(req, res);
@@ -393,7 +399,7 @@ ${format ? `    <NameIDFormat>${escapeXml(format)}</NameIDFormat>\n` : ''}    <A
       this.publishIdentity(req, session.user, session.userName);
       return next();
     }
-    if (opensPage(req)) return this.sendToProvider(res, req.originalUrl);
+    if (opensPage(req)) return this.sendToProvider(req, res, req.originalUrl);
     unauthorized(res);
   }
 
@@ -426,12 +432,14 @@ ${format ? `    <NameIDFormat>${escapeXml(format)}</NameIDFormat>\n` : ''}    <A
   /**
    * Send the browser to the identity provider.
    *
+   * @param req incoming request
    * @param res response, ended here
    * @param returnTo the path to come back to
    */
-  private sendToProvider(res: Response, returnTo: string): void {
+  private sendToProvider(req: Request, res: Response, returnTo: string): void {
     const state = randomUUID();
     const { url, dump } = this.startLogin(state);
+    const held = cookiesOf(req).get(SESSION_COOKIE);
     const pending: PendingLogin = {
       login: dump,
       returnTo:
@@ -439,6 +447,7 @@ ${format ? `    <NameIDFormat>${escapeXml(format)}</NameIDFormat>\n` : ''}    <A
           ? returnTo
           : '/',
       deadline: Date.now() + LOGIN_TTL_MS,
+      previous: held && digest(held),
     };
     res.cookie(
       LOGIN_COOKIE + state,
@@ -496,7 +505,9 @@ ${format ? `    <NameIDFormat>${escapeXml(format)}</NameIDFormat>\n` : ''}    <A
       now + this.settings.saml_session_lifetime * 1000,
       ...ends
     );
-    if (!(deadline > now))
+    if (Number.isNaN(deadline))
+      return this.refuse(res, 'its SessionNotOnOrAfter is not a date');
+    if (deadline <= now)
       return this.refuse(res, 'the provider says the session is over');
 
     // The cookie is dropped below, but a copy of it would open the door
@@ -505,8 +516,9 @@ ${format ? `    <NameIDFormat>${escapeXml(format)}</NameIDFormat>\n` : ''}    <A
       return this.refuse(res, 'this response was already used');
     await this.store.set(ANSWERED, state, '1', pending.deadline);
 
-    const previous = cookiesOf(req).get(SESSION_COOKIE);
-    if (previous) await this.store.delete(SESSIONS, digest(previous));
+    const held = cookiesOf(req).get(SESSION_COOKIE);
+    for (const previous of new Set([pending.previous, held && digest(held)]))
+      if (previous) await this.store.delete(SESSIONS, previous);
     const id = randomBytes(32).toString('base64url');
     const record: SessionRecord = { ...identity, lasso: session };
     await this.store.set(

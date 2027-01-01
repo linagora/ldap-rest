@@ -22,6 +22,7 @@ import {
   crossSite,
   originsOf,
 } from '../../lib/auth/crossSite.js';
+import { routeKey } from '../../lib/auth/routeKey.js';
 import { type Role } from '../../abstract/plugin.js';
 import {
   forbidden,
@@ -80,21 +81,6 @@ const NO_END_SESSION = /end_session_endpoint/;
 
 /** `/logout` as express matches a route: any case, trailing slash or not. */
 const LOGOUT = /^\/logout\/?$/i;
-
-/**
- * A path as express matches a route — any case, trailing slash or not —
- * with the leading slash the library adds to a route.
- *
- * @param path a route or a request path
- * @returns the form two paths express takes for the same route share
- */
-const routeKey = (path: string): string => {
-  const lower = path.toLowerCase();
-  const slashed = lower.startsWith('/') ? lower : `/${lower}`;
-  return slashed.length > 1 && slashed.endsWith('/')
-    ? slashed.slice(0, -1)
-    : slashed;
-};
 
 /**
  * Where the session keeps the id this server gave it at login, the one

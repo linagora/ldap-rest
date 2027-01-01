@@ -57,6 +57,9 @@ If your identity provider also speaks OpenID Connect, prefer
    ```
 
 4. Register `https://dm.example.com/saml/metadata` at the identity provider.
+   If it does not read metadata, give it the entity ID, `/saml/acs`
+   (HTTP-POST), `/saml/slo` (HTTP-Redirect or HTTP-POST) and the certificate,
+   which serves for both signature and encryption.
 
 The server refuses to start when a file is missing, the key is not the
 certificate's, or Lasso refuses the metadata.
@@ -107,7 +110,8 @@ and answered `401` otherwise. `GET /api/v1/config` gives the logout route under
 ## Sessions and logout
 
 A session ends after `--saml-session-lifetime`, or at the `SessionNotOnOrAfter`
-of the assertion if that is sooner. It is not extended by use. While the store
+of the assertion if that is sooner. It is not extended by use. A new login of the
+same browser ends the previous session. While the store
 does not answer, every request with a session gets a `500`.
 
 `/saml/logout` deletes the session from the store, so a copy of the cookie is
@@ -139,17 +143,19 @@ Shorten `--saml-session-lifetime` if that matters to you.
 - The store holds a digest of the session identifier, not the identifier.
 - Requests are signed with RSA-SHA256. Lasso still accepts a response signed
   with RSA-SHA1: configure the provider for SHA-256.
+- A response is limited to 512 kB, about two thousand groups.
 - Changing the private key ends the logins under way, not the sessions.
 
 ## Troubleshooting
 
 The browser is only told `SAML login refused`; the log gives the reason.
 
-| Log                                              | Cause                                                                                        |
-| ------------------------------------------------ | -------------------------------------------------------------------------------------------- |
-| `no login of this browser awaits this response`  | More than 10 minutes at the provider, a login started there, or cookies blocked              |
-| `the NameID is transient`                        | Set `--saml-user-attribute`, or ask for another format with `--saml-name-id-format`          |
-| `no single value for the "…" attribute`          | The provider does not send the attribute to this server                                      |
-| `The assertion is intended for another audience` | `--saml-entity-id` differs from the entity ID registered at the provider                     |
-| `The assertion is expired or not yet valid`      | The clocks differ                                                                            |
-| `lasso.js cannot be loaded` (startup)            | The Lasso library was missing when ldap-rest was installed: install it, then ldap-rest again |
+| Log                                              | Cause                                                                                                       |
+| ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------- |
+| `no login of this browser awaits this response`  | More than 10 minutes at the provider, a login started there, or cookies blocked                             |
+| `the NameID is transient`                        | Set `--saml-user-attribute`, or ask for another format with `--saml-name-id-format`                         |
+| `no single value for the "…" attribute`          | The provider does not send the attribute to this server                                                     |
+| `The assertion is intended for another audience` | The provider knows this server by another entity ID: register its metadata again, or set `--saml-entity-id` |
+| `its SessionNotOnOrAfter is not a date`          | The provider sends an invalid assertion                                                                     |
+| `The assertion is expired or not yet valid`      | The clocks differ                                                                                           |
+| `lasso.js cannot be loaded` (startup)            | The Lasso library was missing when ldap-rest was installed: install it, then ldap-rest again                |

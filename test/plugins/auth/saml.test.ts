@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync } from 'node:fs';
-import { inflateRawSync } from 'node:zlib';
+import { deflateRawSync, inflateRawSync } from 'node:zlib';
 
 import { expect } from 'chai';
 
@@ -30,6 +30,16 @@ describe('SAML', function () {
 
   const whoAmI = async (browser: Browser) =>
     (await browser.open('/api/whoami', { Accept: 'application/json' })).body;
+
+  /** The warnings a plugin logs from now on */
+  const warningsOf = (saml: Saml): string[] => {
+    const logged: string[] = [];
+    const plugin = saml as unknown as { logger: object };
+    plugin.logger = Object.assign(Object.create(plugin.logger), {
+      warn: (message: string) => logged.push(message),
+    });
+    return logged;
+  };
 
   describe('login', () => {
     it('should send a page to the provider, and back to it once logged in', async () => {
@@ -104,6 +114,34 @@ describe('SAML', function () {
         const { form } = await world.answer(browser, start.headers.location);
         const res = await browser.post('/saml/acs', form);
         expect(res.headers.location).to.equal(BASE_URL + page);
+      }
+    });
+
+    it('should start from its own route too', async () => {
+      const { browser } = await world.server();
+      const { res } = await world.login(browser, '/saml/login');
+      expect(res.status).to.equal(303);
+      expect(res.headers.location).to.equal(`${BASE_URL}/`);
+    });
+
+    it('should leave the provider ten minutes', async () => {
+      const real = Date.now;
+      for (const [minutes, status] of [
+        [9, 303],
+        [11, 403],
+      ]) {
+        const { browser } = await world.server();
+        const start = await browser.open('/api/whoami');
+        const { form } = await world.answer(browser, start.headers.location);
+        Date.now = () => real() + minutes * 60_000;
+        try {
+          expect((await browser.post('/saml/acs', form)).status).to.equal(
+            status
+          );
+        } finally {
+          Date.now = real;
+        }
+        await world.closeServers();
       }
     });
 
@@ -257,6 +295,33 @@ describe('SAML', function () {
       await refused(browser, form);
     });
 
+    it('an assertion for another audience, and says so in the log', async () => {
+      const { browser, saml } = await world.server();
+      const start = await browser.open('/api/whoami');
+      // The provider knows this server by another name, and checks no signature
+      const old = 'urn:old-name';
+      const metadata = await browser.metadata();
+      browser.metadata = async () =>
+        metadata
+          .replace(`entityID="${SP}"`, `entityID="${old}"`)
+          .replace('AuthnRequestsSigned="true"', 'AuthnRequestsSigned="false"');
+      const url = new URL(start.headers.location);
+      const request = inflateRawSync(
+        Buffer.from(url.searchParams.get('SAMLRequest') as string, 'base64')
+      ).toString();
+      expect(request).to.include(SP);
+      const renamed = new URLSearchParams({
+        SAMLRequest: deflateRawSync(request.replace(SP, old)).toString(
+          'base64'
+        ),
+        RelayState: url.searchParams.get('RelayState') as string,
+      });
+      const { form } = await world.answer(browser, `${IDP}/sso?${renamed}`);
+      const logged = warningsOf(saml);
+      await refused(browser, form);
+      expect(logged.join()).to.match(/intended for another audience/);
+    });
+
     it('a user attribute that is missing or has two values', async () => {
       const { browser } = await world.server({ saml_user_attribute: 'uid' });
       for (const attributes of [
@@ -296,6 +361,20 @@ describe('SAML', function () {
       });
     });
 
+    it('should find an attribute by its friendly name', async () => {
+      const { browser } = await world.server({ saml_user_attribute: 'uid' });
+      await world.login(browser, '/api/whoami', {
+        attributes: [
+          {
+            name: 'urn:oid:0.9.2342.19200300.100.1.1',
+            friendlyName: 'uid',
+            values: ['alice'],
+          },
+        ],
+      });
+      expect((await whoAmI(browser)).user).to.equal('alice');
+    });
+
     it('should fall back to req.user without the name attribute', async () => {
       const { browser } = await world.server({
         saml_username_attribute: 'mail',
@@ -320,8 +399,11 @@ describe('SAML', function () {
     it('should end when the provider says, a value imitating it aside', async () => {
       const until = (ms: number): string => new Date(ms).toISOString();
       const inOneHour = Date.now() + 3600_000;
-      const answering = async (end: string): Promise<Browser> => {
+      const answering = async (
+        end: string
+      ): Promise<{ browser: Browser; logged: string }> => {
         const { browser, saml } = await world.server();
+        const logged = warningsOf(saml);
         const held = saml as unknown as { lasso: typeof import('lasso.js') };
         const assertion = `<saml:Assertion><saml:AttributeValue>AuthnStatement SessionNotOnOrAfter="${until(0)}"</saml:AttributeValue><saml:AuthnStatement AuthnInstant="x" SessionNotOnOrAfter="${end}"/></saml:Assertion>`;
         held.lasso = {
@@ -335,15 +417,22 @@ describe('SAML', function () {
         };
         await world.login(browser);
         await world.closeServers();
-        return browser;
+        return { browser, logged: logged.join() };
       };
 
-      const line = (await answering(until(inOneHour))).cookies.get(SESSION)
-        ?.line as string;
+      const line = (await answering(until(inOneHour))).browser.cookies.get(
+        SESSION
+      )?.line as string;
       const expires = Date.parse(/Expires=([^;]+)/.exec(line)?.[1] as string);
       expect(Math.abs(expires - inOneHour)).to.be.below(2000);
-      for (const end of [until(Date.now() - 1000), 'not a date'])
-        expect((await answering(end)).cookies.has(SESSION)).to.equal(false);
+      for (const [end, reason] of [
+        [until(Date.now() - 1000), /the session is over/],
+        ['not a date', /SessionNotOnOrAfter is not a date/],
+      ] as const) {
+        const { browser, logged } = await answering(end);
+        expect(browser.cookies.has(SESSION)).to.equal(false);
+        expect(logged).to.match(reason);
+      }
     });
 
     it('should replace the one the browser held', async () => {
@@ -363,6 +452,20 @@ describe('SAML', function () {
         '/saml/acs',
         (await world.answer(browser, two.headers.location)).form
       );
+      expect((await whoAmI(browser)).user).to.equal('alice@example.test');
+      expect(await whoAmI(old)).to.not.have.property('user');
+    });
+
+    it('should replace it when the provider is on another site', async () => {
+      const { browser } = await world.server();
+      await world.login(browser);
+      const old = new Browser(browser.request);
+      for (const [name, cookie] of browser.cookies)
+        old.cookies.set(name, cookie);
+      expect((await whoAmI(old)).user).to.equal('alice@example.test');
+
+      const { res } = await world.login(browser, '/saml/login');
+      expect(res.status).to.equal(303);
       expect((await whoAmI(browser)).user).to.equal('alice@example.test');
       expect(await whoAmI(old)).to.not.have.property('user');
     });
@@ -398,6 +501,9 @@ describe('SAML', function () {
       const res = await browser.open('/saml/logout');
       expect(res.status).to.equal(302);
       expect(res.headers.location.startsWith(`${IDP}/slo?`)).to.equal(true);
+      expect(new URL(res.headers.location).searchParams.get('SigAlg')).to.match(
+        /rsa-sha256$/
+      );
       await world.readLogout(browser, login, res.headers.location);
 
       expect(browser.cookies.size).to.equal(0);

@@ -192,7 +192,7 @@ export class Browser {
 export interface Answer {
   nameId?: string;
   format?: string;
-  attributes?: { name: string; values: string[] }[];
+  attributes?: { name: string; friendlyName?: string; values: string[] }[];
   lifetime?: number;
 }
 
