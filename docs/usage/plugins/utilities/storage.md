@@ -57,6 +57,16 @@ records to follow, and to one where no other store is available. Several
 instances must write to the same provider: two providers taking writes at once
 (multi-provider replication) cannot order two updates of one record.
 
+A write names the value it replaces, so none is lost between instances. A
+delete cannot: the instance removing an entry first replaces its `description`
+by a mark, `0 doomed <time> <id>`, and the others wait for the entry to go
+before they write a new one. A mark older than a minute is one whose instance
+died, and is written over. So a new record can be lost in one case only: the
+directory applies a delete more than a minute after the mark. An instance sends
+none past 30 seconds, by its own clock: keep the clocks of the instances within
+30 seconds of each other. An entry found without a `description` is given
+`0 empty`, which counts as no record.
+
 ### `file`
 
 One file per record under `--storage-file-directory`. A write goes to a
@@ -151,9 +161,11 @@ await storage.store.delete('myplugin', key);
 
 `set` overwrites whatever is there. When the new record depends on the kept
 one, `update` computes it and writes it with no write of another instance lost
-in between; its function may run several times:
+in between; its function may run several times. It rejects when other writes
+keep getting in first, after 2.5 seconds of pauses at most:
 
 ```ts
+const candidate = Math.floor(Date.now() / 1000);
 await storage.store.update('myplugin', key, kept => ({
   value: String(Math.max(Number(kept?.value ?? 0), candidate)),
   deadline: Date.now() + 3600_000,

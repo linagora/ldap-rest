@@ -7,6 +7,8 @@
  * the wording of a message this repository writes about itself — and the
  * branch is left as it was found.
  */
+import { createHash } from 'node:crypto';
+
 import { expect } from 'chai';
 
 import { DM } from '../../../src/bin';
@@ -87,6 +89,207 @@ describe('Keyed storage, in the directory', function () {
   });
 
   itUpdatesAtomically(() => [store, other]);
+
+  describe('when a sweep meets a write', () => {
+    const newRecord = (): { value: string; deadline: number } => ({
+      value: 'new',
+      deadline: inAnHour(),
+    });
+    const pause = (ms: number): Promise<void> =>
+      new Promise(resolve => setTimeout(resolve, ms));
+
+    /** The entries about to be deleted, by DN. */
+    const doomed = async (): Promise<string[]> =>
+      (
+        (await server.ldap.search(
+          {
+            paged: false,
+            scope: 'one',
+            filter: '(description=0 doomed *)',
+            attributes: ['dn'],
+          },
+          branch
+        )) as SearchResult
+      ).searchEntries.map(e => String(e.dn));
+
+    /** A store of another instance, stopped after its search or before a delete. */
+    const slowed = (at: {
+      searched?: () => Promise<unknown>;
+      deleting?: () => Promise<unknown>;
+    }): LdapStore => {
+      const real = server.ldap.system;
+      const system = {
+        search: async (
+          ...args: Parameters<typeof real.search>
+        ): ReturnType<typeof real.search> => {
+          const found = await real.search(...args);
+          if (args[0].scope === 'one') await at.searched?.();
+          return found;
+        },
+        add: real.add.bind(real),
+        modify: real.modify.bind(real),
+        delete: async (
+          ...args: Parameters<typeof real.delete>
+        ): Promise<boolean> => {
+          await at.deleting?.();
+          return real.delete(...args);
+        },
+      };
+      return new LdapStore(
+        { logger: server.logger, ldap: { system } } as unknown as DM,
+        branch,
+        'applicationProcess'
+      );
+    };
+
+    const writes: Record<string, (key: string) => Promise<void>> = {
+      update: (key): Promise<void> => store.update('bcl', key, newRecord),
+      set: (key): Promise<void> => store.set('bcl', key, 'new', inAnHour()),
+    };
+    for (const [name, write] of Object.entries(writes)) {
+      it(`should keep the record written by ${name} after the search`, async () => {
+        const key = `searched-${name}`;
+        await store.set('bcl', key, 'old', Date.now() - 1000);
+        await slowed({ searched: () => write(key) }).sweep();
+        expect(await store.get('bcl', key)).to.equal('new');
+      });
+
+      it(`should keep the record written by ${name} before the delete`, async () => {
+        const key = `deleting-${name}`;
+        await store.set('bcl', key, 'old', Date.now() - 1000);
+        let written: Promise<void> | undefined;
+        await slowed({
+          deleting: () => {
+            written ??= write(key);
+            return pause(40);
+          },
+        }).sweep();
+        expect(written, 'the sweep deleted a record').to.not.equal(undefined);
+        await written;
+        expect(await store.get('bcl', key)).to.equal('new');
+      });
+    }
+
+    it('should keep every record written while several sweep', async () => {
+      const keys = Array.from({ length: 30 }, (_, i) => `swept-${i}`);
+      await Promise.all(
+        keys.map(key => store.set('bcl', key, 'old', Date.now() - 1000))
+      );
+      await Promise.all([
+        store.sweep(),
+        other.sweep(),
+        ...keys.map(key => other.update('bcl', key, newRecord)),
+        store.sweep(),
+      ]);
+      const kept = await Promise.all(keys.map(key => store.get('bcl', key)));
+      expect(kept).to.deep.equal(keys.map(() => 'new'));
+    });
+
+    it('should take over an entry whose sweep died before its delete', async () => {
+      await store.set('bcl', 'orphan', 'old', Date.now() - 1000);
+      await slowed({
+        deleting: () => Promise.reject(new Error('killed')),
+      }).sweep();
+      const [dn] = await doomed();
+      expect(await store.get('bcl', 'orphan')).to.equal(null);
+      // Long enough ago that its delete cannot come any more
+      await server.ldap.modify(dn, {
+        replace: { description: `0 doomed ${Date.now() - 61_000} someone` },
+      });
+      await store.update('bcl', 'orphan', newRecord);
+      expect(await store.get('bcl', 'orphan')).to.equal('new');
+    });
+  });
+
+  describe('with an entry holding no description', () => {
+    const emptied = async (key: string): Promise<string> => {
+      const cn = createHash('sha256').update(`bcl\u0000${key}`).digest('hex');
+      const dn = `cn=${cn},${branch}`;
+      await server.ldap.add(dn, {
+        objectClass: ['top', 'applicationProcess'],
+        cn,
+      });
+      return dn;
+    };
+    const descriptions = async (dn: string): Promise<string[]> => {
+      const res = (await server.ldap.search(
+        { paged: false, scope: 'base', attributes: ['description'] },
+        dn
+      )) as SearchResult;
+      return [res.searchEntries[0].description].flat().map(String);
+    };
+
+    it('should read nothing, then keep what is written', async () => {
+      const dn = await emptied('bare');
+      expect(await store.get('bcl', 'bare')).to.equal(null);
+      await store.set('bcl', 'bare', 'v', inAnHour());
+      expect(await store.get('bcl', 'bare')).to.equal('v');
+      expect(await descriptions(dn)).to.have.length(1);
+    });
+
+    it('should lose none of the updates that start from it', async () => {
+      for (let round = 0; round < 10; round++) {
+        const key = `bare-${round}`;
+        const dn = await emptied(key);
+        const deadline = inAnHour();
+        await Promise.all(
+          [200, 100, 300, 99].map((value, i) =>
+            [store, other][i % 2].update('bcl', key, kept => ({
+              value: String(Math.max(Number(kept?.value ?? 0), value)),
+              deadline,
+            }))
+          )
+        );
+        expect(await store.get('bcl', key)).to.equal('300');
+        expect(await descriptions(dn)).to.include(
+          `${deadline} bcl:${key}\n300`
+        );
+      }
+    });
+  });
+
+  it('should replace a value by one differing only in case', async () => {
+    const deadline = inAnHour();
+    await store.set('bcl', 'case', 'Value', deadline);
+    await store.set('bcl', 'case', 'value', deadline);
+    expect(await store.get('bcl', 'case')).to.equal('value');
+  });
+
+  it('should not log a conflict as a failure, nor whom it is about', async () => {
+    const lines: string[] = [];
+    const holder = server.ldap as unknown as { logger: unknown };
+    const real = holder.logger;
+    const keep =
+      (level: string) =>
+      (...args: unknown[]): void =>
+        void lines.push(`${level} ${JSON.stringify(args)}`);
+    holder.logger = {
+      debug: keep('debug'),
+      info: keep('info'),
+      warn: keep('warn'),
+      error: keep('error'),
+    };
+    try {
+      const deadline = inAnHour();
+      await Promise.all(
+        Array.from({ length: 10 }, (_, i) =>
+          [store, other][i % 2].update('bcl', 'iss|sub|jane', kept => ({
+            value: String(Number(kept?.value ?? 0) + 1),
+            deadline,
+          }))
+        )
+      );
+    } finally {
+      holder.logger = real;
+    }
+    expect(await store.get('bcl', 'iss|sub|jane')).to.equal('10');
+    expect(
+      lines.some(l => l.includes('as its caller expects')),
+      'writes did conflict'
+    ).to.equal(true);
+    expect(lines.filter(l => !l.startsWith('debug'))).to.deep.equal([]);
+    expect(lines.join('\n')).to.not.include('jane');
+  });
 
   it('should reclaim what expired and leave the rest', async () => {
     // The expired records the tests above left: a read does not reclaim them

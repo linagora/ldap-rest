@@ -13,13 +13,33 @@
  * `description` beside the deadline, so an operator reading the branch can
  * tell what a record is about.
  *
+ * Every write names the value it replaces, so none is lost between instances.
+ * A delete cannot name one. So an expired record is first replaced by a mark,
+ * and only the instance that wrote the mark deletes the entry: no other write
+ * touches a marked entry, each waits for it to go.
+ *
  * @group Plugins
  */
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
 import Store, { type StoredRecord } from '../../lib/storage/store.js';
 import type { DM } from '../../bin/index.js';
-import type { AttributesList, SearchResult } from '../../lib/ldapActions.js';
+import type { SearchResult } from '../../lib/ldapActions.js';
+
+/** The value given to an entry holding none, so the next write can name it. */
+const EMPTY = '0 empty';
+/** The mark of an entry about to be deleted: when, and by whose delete. */
+const DOOMED = /^0 doomed (\d+) /;
+/** How long a mark holds, in milliseconds: past it, its writer has died. */
+const DOOMED_FOR = 60_000;
+/**
+ * What the directory answers when another write got in first: the value read
+ * is gone (16), the new one is already there (20), or the entry went (32).
+ */
+const CONFLICTS = [16, 20, 32];
+
+const codeOf = (err: unknown): number | undefined =>
+  (err as { code?: number })?.code;
 
 const errorText = (err: unknown): string =>
   err instanceof Error ? err.message : JSON.stringify(err);
@@ -41,17 +61,26 @@ export default class LdapStore extends Store {
     return `cn=${createHash('sha256').update(key).digest('hex')},${this.base}`;
   }
 
-  private entry(dn: string, description: string): AttributesList {
-    return {
-      objectClass: ['top', this.objectClass],
-      cn: dn.slice(3, dn.indexOf(',')),
-      description,
-    };
+  protected async load(key: string): Promise<StoredRecord | null> {
+    return LdapStore.decode(await this.read(key));
   }
 
-  protected async load(key: string): Promise<StoredRecord | null> {
-    const kept = await this.read(key);
-    return kept && LdapStore.decodeRecord(kept);
+  /** The record among the values of an entry; a mark reads as expired. */
+  private static decode(kept: string[] | null): StoredRecord | null {
+    const values = kept?.filter(value => value !== EMPTY);
+    return values?.length ? LdapStore.decodeRecord(values) : null;
+  }
+
+  /** Whether another instance is about to delete the entry. */
+  private static doomed(kept: string[]): boolean {
+    return kept.some(value => {
+      const since = DOOMED.exec(value)?.[1];
+      return since !== undefined && Date.now() - Number(since) < DOOMED_FOR;
+    });
+  }
+
+  private static values(description: unknown): string[] {
+    return [description ?? []].flat().map(String);
   }
 
   /** The `description` of the entry as it stands, or null without an entry. */
@@ -63,69 +92,94 @@ export default class LdapStore extends Store {
         this.dn(key)
       )) as SearchResult;
       const entry = res.searchEntries?.[0];
-      return entry ? [entry.description ?? []].flat().map(String) : null;
+      return entry ? LdapStore.values(entry.description) : null;
     } catch (err) {
       // 32 is noSuchObject, the ordinary "absent" outcome. Read the code and
       // not the sentence: the sentence is one this repository writes about
       // itself. Any other error is a read that failed, not an absent record:
       // rethrow, so a security read fails closed.
-      if ((err as { code?: number })?.code === 32) return null;
+      if (codeOf(err) === 32) return null;
       this.logger.warn(`${this.name}: cannot read a record: ${errorText(err)}`);
       throw err;
     }
   }
 
-  protected async save(key: string, record: StoredRecord): Promise<void> {
+  /** Add the entry. Returns false when it is already there. */
+  private async create(key: string, description: string): Promise<boolean> {
     const dn = this.dn(key);
-    const description = LdapStore.encodeRecord(key, record);
     try {
       // As the server: the plugins' own storage, not the caller's data
-      await this.server.ldap.system.add(dn, this.entry(dn, description));
+      await this.server.ldap.system.add(dn, {
+        objectClass: ['top', this.objectClass],
+        cn: dn.slice(3, dn.indexOf(',')),
+        description,
+      });
+      return true;
     } catch (err) {
-      // 68 is entryAlreadyExists, the ordinary case when a record is written
-      // twice: the later one wins. Anything else is a write that did not
-      // happen, and is raised so the caller knows nothing was kept.
-      if ((err as { code?: number })?.code !== 68) {
-        this.logger.warn(
-          `${this.name}: cannot write a record: ${errorText(err)}`
-        );
-        throw err;
-      }
-      // As the server: the plugins' own storage, not the caller's data
-      await this.server.ldap.system.modify(dn, { replace: { description } });
+      // 68 is entryAlreadyExists, recognised by its code
+      if (codeOf(err) === 68) return false;
+      throw err;
     }
   }
 
   /**
-   * The value read is deleted by name in the same modify that adds the new
-   * one: the directory applies both or neither, and refuses them once another
-   * write has replaced that value.
+   * Replace the values read by another: they are deleted by name in the same
+   * modify, which the directory applies whole or refuses. An entry holding
+   * none is given `EMPTY` first, for the next try to name: two writers adding
+   * their own value would both succeed.
+   *
+   * @returns false when another write got in first, or the entry was empty
    */
-  protected async tryUpdate(
-    key: string,
-    next: (current: StoredRecord | null) => StoredRecord | null
+  private async swap(
+    dn: string,
+    kept: string[],
+    description: string
   ): Promise<boolean> {
-    const dn = this.dn(key);
-    const kept = await this.read(key);
-    const record = next(kept && LdapStore.decodeRecord(kept));
-    if (!record) return true;
-    const description = LdapStore.encodeRecord(key, record);
     try {
-      if (kept)
-        // As the server: the plugins' own storage, not the caller's data
-        await this.server.ldap.system.modify(dn, {
-          add: { description },
-          ...(kept.length ? { delete: { description: kept } } : {}),
-        });
       // As the server: the plugins' own storage, not the caller's data
-      else await this.server.ldap.system.add(dn, this.entry(dn, description));
-      return true;
+      await this.server.ldap.system.modify(
+        dn,
+        kept.length
+          ? { add: { description }, delete: { description: kept } }
+          : { add: { description: EMPTY } },
+        undefined,
+        { expectedCodes: CONFLICTS }
+      );
+      return kept.length > 0;
     } catch (err) {
-      // Another write got in first: the value read is gone (16), the new one
-      // is already there (20), the entry went (32) or came (68).
-      const code = (err as { code?: number })?.code;
-      if (code !== undefined && (kept ? [16, 20, 32] : [68]).includes(code))
-        return false;
+      const code = codeOf(err);
+      if (code !== undefined && CONFLICTS.includes(code)) return false;
+      throw err;
+    }
+  }
+
+  /**
+   * Delete an entry holding the values read, and nothing else.
+   *
+   * @returns false when another write got in first, or the entry was empty
+   */
+  private async reclaim(dn: string, kept: string[]): Promise<boolean> {
+    const since = Date.now();
+    if (!(await this.swap(dn, kept, `0 doomed ${since} ${randomUUID()}`)))
+      return false;
+    // Too late to delete before the mark stops holding: a later sweep will
+    if (Date.now() - since > DOOMED_FOR / 2) return false;
+    try {
+      // As the server: the plugins' own storage, not the caller's data
+      await this.server.ldap.system.delete(dn);
+    } catch (err) {
+      if (codeOf(err) !== 32) throw err;
+    }
+    return true;
+  }
+
+  protected async save(key: string, record: StoredRecord): Promise<void> {
+    try {
+      // A record written twice is ordinary: the later one wins.
+      if (!(await this.create(key, LdapStore.encodeRecord(key, record))))
+        await this.untilDone(() => this.tryWrite(key, () => record));
+    } catch (err) {
+      // Raised, so the caller knows nothing was kept
       this.logger.warn(
         `${this.name}: cannot write a record: ${errorText(err)}`
       );
@@ -133,16 +187,61 @@ export default class LdapStore extends Store {
     }
   }
 
+  protected async tryUpdate(
+    key: string,
+    next: (current: StoredRecord | null) => StoredRecord | null
+  ): Promise<boolean> {
+    try {
+      return await this.tryWrite(key, next);
+    } catch (err) {
+      this.logger.warn(
+        `${this.name}: cannot write a record: ${errorText(err)}`
+      );
+      throw err;
+    }
+  }
+
+  private async tryWrite(
+    key: string,
+    next: (current: StoredRecord | null) => StoredRecord | null
+  ): Promise<boolean> {
+    const kept = await this.read(key);
+    if (kept && LdapStore.doomed(kept)) return false;
+    const current = LdapStore.decode(kept);
+    const record = next(current);
+    if (!record) return true;
+    const description = LdapStore.encodeRecord(key, record);
+    if (!kept) return this.create(key, description);
+    if (kept.length === 1 && kept[0] === description) return true;
+    // The directory ignores case and repeated spaces when it compares two
+    // values, and refuses to add one equal to the value it replaces: the
+    // deadline, a millisecond later, tells them apart.
+    const folded = (value: string): string =>
+      value.toLowerCase().replace(/\s+/g, ' ').trim();
+    return this.swap(
+      this.dn(key),
+      kept,
+      kept.some(value => folded(value) === folded(description))
+        ? LdapStore.encodeRecord(key, {
+            ...record,
+            deadline: record.deadline + 1,
+          })
+        : description
+    );
+  }
+
   protected async drop(key: string): Promise<void> {
-    // As the server: the plugins' own storage, not the caller's data
-    await this.server.ldap.system
-      .delete(this.dn(key))
-      .catch((err: { code?: number }) => {
-        if (err?.code !== 32)
-          this.logger.warn(
-            `${this.name}: cannot drop a record, it keeps counting: ${errorText(err)}`
-          );
+    try {
+      await this.untilDone(async () => {
+        const kept = await this.read(key);
+        if (!kept || LdapStore.doomed(kept)) return true;
+        return this.reclaim(this.dn(key), kept);
       });
+    } catch (err) {
+      this.logger.warn(
+        `${this.name}: cannot drop a record, it may keep counting: ${errorText(err)}`
+      );
+    }
   }
 
   async sweep(): Promise<number> {
@@ -159,15 +258,13 @@ export default class LdapStore extends Store {
       this.base
     )) as SearchResult;
     for (const entry of res.searchEntries || []) {
-      const record = LdapStore.decodeRecord(entry.description);
+      const kept = LdapStore.values(entry.description);
+      const record = LdapStore.decode(kept);
       // A record nothing can be read from goes too: it cannot expire on its
       // own and would sit there forever.
       if (record !== null && record.deadline > now) continue;
-      // As the server: the plugins' own storage, not the caller's data
-      await this.server.ldap.system
-        .delete(String(entry.dn))
-        .catch(() => undefined);
-      gone++;
+      if (LdapStore.doomed(kept)) continue;
+      if (await this.reclaim(String(entry.dn), kept).catch(() => false)) gone++;
     }
     return gone;
   }
