@@ -8,13 +8,13 @@
   or a group, is listed, restored or purged only by who may write the branches it
   administered
   ([details](docs/usage/plugins/ldap/trash.md#listing-restoring-and-purging)).
+- `core/bcl`: an older logout token delivered after a newer one no longer
+  revives the sessions the newer one ended
+  ([upgrade note](docs/usage/upgrading.md#corebcl-upgrade-the-instances-sharing-a-store-together)).
 - `core/ldap/trashApi`: a restore or a purge answers 409 when another entry took
   the place of the one judged.
 - `core/ldap/trashApi`: when the links of a trashed entry cannot be read, a
   restore or a purge answers 503 and the listing leaves the entry out.
-- `core/bcl`: an older logout token delivered after a newer one no longer
-  revives the sessions the newer one ended
-  ([upgrade note](docs/usage/upgrading.md#corebcl-upgrade-the-instances-sharing-a-store-together)).
 
 ### Added
 
@@ -28,14 +28,14 @@
 - Docker image: based on Debian trixie instead of Alpine, without `npm` nor
   `npx`, and with the Lasso library
   ([upgrade note](docs/usage/upgrading.md#the-docker-image-is-based-on-debian-without-npm)).
-- `core/metrics`: `prom-client`, deprecated, is replaced by
-  `@prometheus-io/client`. The metrics keep their names and labels;
-  `nodejs_eventloop_utilization_summary` and
-  `nodejs_eventloop_utilization_histogram` are added.
 - `core/storage`: an expired record is reclaimed by the sweep only, so it is
   kept forever with `--storage-sweep-interval 0`, and on a directory without the
   assertion control
   ([upgrade note](docs/usage/upgrading.md#the-ldap-storage-needs-the-assertion-control-to-delete-records)).
+- `core/metrics`: `prom-client`, deprecated, is replaced by
+  `@prometheus-io/client`. The metrics keep their names and labels;
+  `nodejs_eventloop_utilization_summary` and
+  `nodejs_eventloop_utilization_histogram` are added.
 
 ## v2.15.6 (2027-01-01)
 
