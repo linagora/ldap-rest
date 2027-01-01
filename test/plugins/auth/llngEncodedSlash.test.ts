@@ -9,7 +9,7 @@ import { llngVhost } from '../../helpers/llngHandler';
 
 const groups = '/api/v1/ldap/groups';
 
-/** The routes a slash in a group name can be confused between */
+/** The routes a slash in a group name, or a query, can be confused between */
 const routes = (plugin: AuthLLNG): Express => {
   const app = express();
   app.use(plugin.authMethod.bind(plugin) as RequestHandler);
@@ -19,12 +19,15 @@ const routes = (plugin: AuthLLNG): Express => {
   app.get(`${groups}/:cn/members`, (req, res) => {
     res.json({ membersOf: req.params.cn });
   });
+  app.get(`${groups}/:cn/rename`, (req, res) => {
+    res.json({ rename: req.params.cn });
+  });
   return app;
 };
 
 // llngPathCase.test.ts holds the cases run with the real handler, which one
 // process initializes only once
-describe('LemonLDAP::NG location rules and the encoded slash', () => {
+describe('LemonLDAP::NG location rules, the encoded slash and the query', () => {
   /** The plugin's routes, behind a handler holding `keys`, and its warnings */
   const serve = async (
     keys: string[],
@@ -150,6 +153,108 @@ describe('LemonLDAP::NG location rules and the encoded slash', () => {
     expect(await status(app, `${groups}/a%2Fb/members`)).to.equal(400);
   });
 
+  describe('with a query', () => {
+    const explicit = `^${groups}/[^/]+\\?.*admin`;
+    const loose = `^${groups}/.+/members`;
+
+    const refused: Array<[string, string[], string]> = [
+      ['a segment run past it', [members], '/a?/members'],
+      ['a path run past it', [loose], '/a/rename?/members'],
+      ['a value holding a path', [loose], '/a?base=x/members'],
+      ['another rule for the path', [members, `^${groups}/`], '/a?/members'],
+      ['an earlier rule', [`^${groups}/a.b`, `^${groups}/`], '/a?b'],
+      ['a second "?"', [members], '/a?b?/members'],
+      ['a missing name', [`^${groups}/[^/]+$`], '/?attributes=cn'],
+      ['a key with no anchor', ['members'], '/a?attributes=members'],
+      ['a class listing a "?"', [`^${groups}/[\\w?-]+/members`], '/a?/members'],
+      ['a range holding a "?"', [`^${groups}/[!-~]+/members`], '/a?/members'],
+      ['a narrow range', [`^${groups}/a[:-?]/members`], '/a?/members'],
+      ['a wide range', [`^${groups}/a[?-_]/members`], '/a?/members'],
+      ['a negated class', [`^${groups}/a\\W/members`], '/a?/members'],
+      [
+        'an explicit "?" matching another one',
+        [`^${groups}/.+/members\\?x=1`],
+        '/a/rename?/members?x=1',
+      ],
+      [
+        'an explicit "?" in another branch',
+        [`^${groups}/[^/]+(?:/members|\\?debug)`],
+        '/a?/members',
+      ],
+      [
+        'the same, with a second "?"',
+        [`^${groups}/[^/]+(?:/members|\\?debug)`],
+        '/a?/members?debug',
+      ],
+      ['an optional "?"', [`^${groups}/a\\??.b`], '/a?b'],
+      // The key matches the path read by the handler, not the one routed
+      [
+        'an encoded slash as well',
+        [`^${groups}/.+/b/members`],
+        '/a%2Fb/members?x/b/members',
+      ],
+    ];
+    for (const [what, keys, path] of refused)
+      it(`refuses ${what}`, async () => {
+        const { app, warnings } = await serve(keys);
+        expect(await status(app, groups + path)).to.equal(400);
+        expect(warnings).to.have.length(1);
+      });
+
+    const served: Array<[string, string[], string]> = [
+      ['a prefix', [`^${groups}`], '/a?attributes=cn,mail&match=*a*'],
+      ['a segment', [members], '/a/members?base=ou=a/b'],
+      ['a value holding a path', [members], '/a?next=/x/members'],
+      ['a path holding one', [loose], '/a/members?next=/x/members'],
+      ['a key with [^/?]+', [`^${groups}/[^/?]+/members`], '/a?/members'],
+      ['a key with [^?]+', [`^${groups}/[^?]+/members`], '/a/rename?/members'],
+      ['a key ending with $', [`^${groups}/a$`, `^${groups}`], '/a?x=1'],
+      ['a key ending with \\b', [`^${groups}/a\\b`], '/a?x=1'],
+      ['keys matching neither', ['^/scim/v2'], '/a?/members'],
+      ['a virtual host with no key', [], '/a?/members'],
+      ['an encoded "?" in a name', [members], '/a%3Fb/members'],
+      // Keys testing the query on purpose
+      ['an explicit "?"', [`^${groups}/a\\?x=1`], '/a?x=1'],
+      ['one in a class', [`^${groups}/a[?]x=1`], '/a?x=1'],
+      ['an encoded one', [`^${groups}/a\\x3Fx=1`], '/a?x=1'],
+      ['an optional one', [`^${groups}/a(?:\\?.*)?$`], '/a?x=1'],
+      ['one after a wildcard', [explicit], '/a?admin'],
+      ['one, and a second "?"', [explicit], '/a?b?admin'],
+      ['one, and a path before a "?"', [explicit], '/a?/b?admin'],
+      ['two', [`^${groups}/a\\?.*\\?x`], '/a?b?x'],
+      [
+        'one branch of a key',
+        [`^${groups}/[^/]+(?:/members|\\?debug)`],
+        '/a?debug',
+      ],
+      ['a first parameter', ['[?&]debug=1'], '/a?debug=1'],
+      ['a later parameter', ['[?&]debug=1(?:&|$)'], '/a?x=1&debug=1&y=2'],
+    ];
+    for (const [what, keys, path] of served)
+      it(`serves ${what}`, async () => {
+        const { app, warnings } = await serve(keys);
+        expect(await status(app, groups + path)).to.equal(200);
+        expect(warnings).to.deep.equal([]);
+      });
+
+    it('tells the operator which rules and what to write', async () => {
+      const { app, list, warnings } = await serve([members, `^${groups}/`]);
+      await status(app, `${groups}/a?/members`);
+      expect(warnings).to.have.length(1);
+      expect(warnings[0]).to.include(list[0].source);
+      expect(warnings[0]).to.include(`selects ${list[1].source} (`);
+      expect(warnings[0]).to.include('[^/?]+');
+    });
+
+    it('reads a bounded part of a long query', async () => {
+      const { app } = await serve([loose]);
+      const long = '&a'.repeat(4000);
+      const started = Date.now();
+      expect(await status(app, `${groups}/a?${long}/members`)).to.equal(400);
+      expect(Date.now() - started).to.be.below(1000);
+    });
+  });
+
   it('refuses only such paths when the rules cannot be read', async () => {
     const unknown = await serve([]);
     const host = 'other.example.com';
@@ -159,6 +264,7 @@ describe('LemonLDAP::NG location rules and the encoded slash', () => {
     expect(await status(unknown.app, `${groups}/a/members`, host)).to.equal(
       200
     );
+    expect(await status(unknown.app, `${groups}/a?x=1`, host)).to.equal(400);
     const unresolved = await serve([], { resolveAlias: undefined });
     expect(await status(unresolved.app, `${groups}/a%2Fb`)).to.equal(400);
     expect(await status(unresolved.app, `${groups}/a`)).to.equal(200);

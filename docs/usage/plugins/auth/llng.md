@@ -74,7 +74,9 @@ differently is refused with `400`:
 - a request holding a literal `#`: send it as `%23`;
 - an absolute request target (`http://host/path`) whose host is malformed;
 - a path holding an encoded slash (`%2F`, `%252F`) that changes the location
-  rule applied, as explained below.
+  rule applied, as explained below;
+- a request whose query changes the location rule applied, unless the key tests
+  the query on purpose, as explained below too.
 
 A backslash or a `%2F` in the query string is accepted.
 
@@ -89,6 +91,22 @@ Do not use `.` there, which also matches a `?`.
 A key listing the characters it accepts, such as `[\w-]+`, leaves a name holding
 any other one, a slash included, to the rules after it or to `default`. With a
 class that lists the slash (`[\w/-]+`), such a name is refused too: use `[^?]+`.
+
+The handler matches each key against the path followed by the query, then
+against the path alone, and a wildcard such as `[^/]+` or `.+` also matches the
+`?`. The rule applied must be the one the path alone selects, or come from a key
+that tests the query on purpose, with a `?` of its own: `\?`, `[?]`, `[?&]`. Any
+other request is refused, and the log names the two rules. To keep ordinary
+queries from being refused:
+
+- write `[^/?]+` for one segment and `[^?]+` for several, rather than `[^/]+`
+  and `.+`: a value holding a `/` could otherwise complete the key, and with
+  `^/api/v1/ldap/groups/[^/]+` a query on `/api/v1/ldap/groups/` is refused;
+- start the keys with `^`: a key such as `members` also matches the query
+  `?attributes=members`;
+- to test the query, write the `?` in every branch that does, and only once:
+  `^/api/v1/ldap/users\?(?:.*&)?match=`. With `[?&]match=`, the parameter is
+  looked for among the first 32 only.
 
 Two points are left to the keys themselves:
 
