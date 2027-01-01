@@ -974,7 +974,8 @@ export function registerAttributeTypes(
   }
 }
 
-registerAttributeTypes([
+/** The usual attribute types, known before the directory schema is read */
+const STANDARD_ATTRIBUTE_TYPES = [
   { oid: '2.5.4.0', names: ['objectClass'] },
   { oid: '2.5.4.3', names: ['cn', 'commonName'] },
   { oid: '2.5.4.4', names: ['sn', 'surname'] },
@@ -997,7 +998,8 @@ registerAttributeTypes([
   { oid: '2.16.840.1.113730.3.1.3', names: ['employeeNumber'] },
   { oid: '1.3.6.1.1.1.1.0', names: ['uidNumber'] },
   { oid: '1.3.6.1.1.1.1.1', names: ['gidNumber'] },
-]);
+];
+registerAttributeTypes(STANDARD_ATTRIBUTE_TYPES);
 
 /**
  * The name an attribute type is known by, spelled as declared, from the
@@ -1009,6 +1011,22 @@ registerAttributeTypes([
  */
 export function knownAttributeName(type: string): string | undefined {
   return attributeTypeSpellings.get(attributeTypeKey(type));
+}
+
+const standardAttributeKeys = new Set(
+  STANDARD_ATTRIBUTE_TYPES.flatMap(({ oid, names }) => [oid, ...names]).map(
+    name => name.toLowerCase()
+  )
+);
+
+/**
+ * Whether a name or OID is one of the usual attribute types this server knows
+ * of itself, whatever {@link registerAttributeTypes} was given since.
+ *
+ * @param type attribute name or OID
+ */
+export function isStandardAttribute(type: string): boolean {
+  return standardAttributeKeys.has(attributeTypeKey(type));
 }
 
 /**

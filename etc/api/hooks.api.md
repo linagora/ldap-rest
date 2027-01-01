@@ -884,6 +884,9 @@ function isDnSyntax(dn: string): boolean;
 function isDummyMemberDn(member: unknown, dummy: string | undefined): boolean;
 
 // @public
+function isStandardAttribute(type: string): boolean;
+
+// @public
 function knownAttributeName(type: string): string | undefined;
 
 // @public (undocumented)
@@ -1177,6 +1180,7 @@ declare namespace utils {
         isDirectChildOf,
         registerAttributeTypes,
         knownAttributeName,
+        isStandardAttribute,
         rdnTypes,
         normalizeDn,
         canonicalDn,

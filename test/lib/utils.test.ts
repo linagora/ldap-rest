@@ -14,6 +14,7 @@ import {
   normalizeDn,
   canonicalDn,
   registerAttributeTypes,
+  isStandardAttribute,
   knownAttributeName,
   isDnInBranch,
   isDirectChildOf,
@@ -755,6 +756,14 @@ describe('LDAP Utils', () => {
       expect(knownAttributeName('OID.2.5.4.3')).to.equal('cn');
       expect(knownAttributeName('Oid.CommonName')).to.equal('cn');
       expect(knownAttributeName('oidcn')).to.equal(undefined);
+    });
+
+    it('tells the usual types from those learned since', () => {
+      registerAttributeTypes([{ oid: '1.2.3.4.7', names: ['learnedType'] }]);
+      expect(knownAttributeName('learnedType')).to.equal('learnedType');
+      expect(isStandardAttribute('learnedType')).to.equal(false);
+      for (const name of ['cn', 'COMMONNAME', 'OID.2.5.4.3'])
+        expect(isStandardAttribute(name), name).to.equal(true);
     });
   });
 

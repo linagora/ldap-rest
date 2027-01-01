@@ -28,6 +28,7 @@ import {
   escapeLdapFilter,
   isDnInBranch,
   isDummyMemberDn,
+  isStandardAttribute,
   knownAttributeName,
   normalizeDn,
   organizationLink,
@@ -408,8 +409,7 @@ export default class AuthzLinid1 extends AuthzBase {
         const delegations = this.delegationsOf(entry, attr);
         if (!delegationsIntersect(branches, delegations)) continue;
         const copy = { ...entry };
-        if (!(await this.keepManagedMembers(copy, delegations, manages, index)))
-          continue;
+        await this.keepManagedMembers(copy, delegations, manages, index);
         if (widenedLink && linkAttr) delete copy[linkAttr];
         if (widenedObjectClass) delete copy.objectClass;
         entries.push(copy);
@@ -569,7 +569,8 @@ export default class AuthzLinid1 extends AuthzBase {
 
   /**
    * The directory schema, to tell the member and owner values of an answer.
-   * When it cannot be read, the last one read is used, if any.
+   * When it cannot be read, or lists no attribute types, the last one that
+   * did is used, if any.
    */
   private async memberTypesIndex(): Promise<SchemaIndex | undefined> {
     try {
@@ -590,40 +591,44 @@ export default class AuthzLinid1 extends AuthzBase {
    *
    * @param name attribute description, as the entry carries it
    * @param index the directory schema, when one was read
-   * @returns undefined when it cannot be told: neither the directory schema
-   *          nor this server's configuration knows the name
+   * @returns undefined when it cannot be told: the directory schema does not
+   *          follow the type up to its root, nor is the name a usual one
    */
   private holdsMembers(name: string, index?: SchemaIndex): boolean | undefined {
+    const canonical = (type: string): string =>
+      (knownAttributeName(type) ?? type).toLowerCase();
     const { members, owners } = this.groupAttributes();
     const reduced = [members, owners].map(filterAttributeKey);
     const key = filterAttributeKey(name);
-    if (reduced.includes(key)) return true;
+    if (reduced.some(own => own === key || canonical(own) === canonical(key)))
+      return true;
 
     const seen = new Set<string>();
     let type = index?.getAttributeType(key);
     while (type && !seen.has(type.oid)) {
       seen.add(type.oid);
+      const { oid, names, sup } = type;
       if (
-        [type.oid, ...type.names].some(n => reduced.includes(n.toLowerCase()))
+        [oid, ...names, ...(sup ? [sup] : [])].some(own =>
+          reduced.includes(own.toLowerCase())
+        )
       )
         return true;
-      if (!type.sup) return false;
-      type = index?.getAttributeType(type.sup);
+      if (!sup) return false;
+      type = index?.getAttributeType(sup);
     }
+    // A supertype the schema does not give may be one of ours
+    if (seen.size > 0) return undefined;
 
-    const known = knownAttributeName(key);
-    if (known) return reduced.includes(known.toLowerCase());
-    const groups = this.server.loadedPlugins['ldapGroups'] as
-      { schema?: Schema } | undefined;
-    const declared = [
-      'dn',
-      this.groupAdminAttr,
-      this.config.ldap_organization_link_attribute ?? '',
-      ...Object.keys(groups?.schema?.attributes ?? {}),
-    ];
-    return declared.some(n => filterAttributeKey(n) === key)
-      ? false
-      : undefined;
+    // Not the names learned from the directory: they come without supertypes
+    const safe =
+      isStandardAttribute(key) ||
+      [
+        'dn',
+        this.groupAdminAttr,
+        this.config.ldap_organization_link_attribute ?? '',
+      ].some(own => filterAttributeKey(own) === key);
+    return safe ? false : undefined;
   }
 
   /**
@@ -641,30 +646,32 @@ export default class AuthzLinid1 extends AuthzBase {
 
   /**
    * Keep only the members and owners this caller manages, in place. An
-   * attribute left with no value is removed from the entry.
+   * attribute left with no value is removed from the entry, and so is one
+   * that may hold members without our knowing.
    *
    * @param entry group entry about to be answered
    * @param delegations the organizations the group delegates to
    * @param manages tells whether a member's organization is one of them
    * @param index the directory schema, when one was read
-   * @returns false when an attribute may hold members without our knowing:
-   *          the entry must not be answered
    */
   private async keepManagedMembers(
     entry: AttributesList,
     delegations: string[],
     manages: (dn: string, delegations: string[]) => Promise<boolean>,
     index?: SchemaIndex
-  ): Promise<boolean> {
+  ): Promise<void> {
     for (const [attr, value] of Object.entries(entry)) {
       if (value === undefined || value === null) continue;
       const reduced = this.holdsMembers(attr, index);
       if (reduced === undefined) {
+        // ldapts answers an attribute asked for and absent as an empty list
+        if (Array.isArray(value) && value.length === 0) continue;
         this.logger.debug(
-          `AuthzLinid1: leaving out ${String(entry.dn)}, whose attribute ` +
-            `${attr} may hold members`
+          `AuthzLinid1: leaving ${attr} out of ${String(entry.dn)}: it may ` +
+            'hold members'
         );
-        return false;
+        delete entry[attr];
+        continue;
       }
       if (!reduced) continue;
       const kept: string[] = [];
@@ -674,7 +681,6 @@ export default class AuthzLinid1 extends AuthzBase {
       if (kept.length === 0) delete entry[attr];
       else entry[attr] = Array.isArray(value) ? kept : kept[0];
     }
-    return true;
   }
 
   /** The organizations a group delegates membership management to. */

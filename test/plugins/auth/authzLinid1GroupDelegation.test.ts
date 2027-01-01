@@ -17,6 +17,8 @@ import AuthzLinid1 from '../../../src/plugins/auth/authzLinid1';
 import AuthzScope from '../../../src/plugins/auth/authzScope';
 import LdapGroups from '../../../src/plugins/ldap/groups';
 import LdapOrganizations from '../../../src/plugins/ldap/organizations';
+import LdapRaw from '../../../src/plugins/ldap/raw';
+import { registerAttributeTypes } from '../../../src/lib/utils';
 import { parseSchema, SchemaIndex } from '../../../src/lib/ldapSchema';
 import { skipIfMissingEnvVars } from '../../helpers/env';
 
@@ -204,6 +206,7 @@ describe('AuthzLinid1 group delegation', function () {
       'ldapOrganizations',
       new LdapOrganizations(server)
     );
+    await server.registerPlugin('ldapRaw', new LdapRaw(server));
     const scope = new AuthzScope(server);
     await server.registerPlugin('authzScope', scope);
     scope.afterLoad();
@@ -590,23 +593,79 @@ describe('AuthzLinid1 group delegation', function () {
           withSchema(read, async () => {
             const entry = await judge({
               objectClass: ['top', 'groupOfNames'],
-              description: 'Everyone',
+              commonName: 'Everyone',
               member: [dnOf(ALICE), dnOf(CAROL)],
               'OWNER;x-foo': [dnOf(CAROL)],
             });
             expect(entry?.member).to.deep.equal([dnOf(ALICE)]);
-            expect(entry).to.have.property('description', 'Everyone');
+            expect(entry).to.have.property('commonName', 'Everyone');
             expect(entry).to.not.have.property('OWNER;x-foo');
           }));
 
-        it('leaves out a group holding a name it cannot tell', () =>
+        it('leaves out an attribute it cannot tell, not the group', () =>
           withSchema(read, async () => {
-            for (const name of ['2.5.4.31', 'groupMember'])
-              expect(await judge({ [name]: [dnOf(CAROL)] }), name).to.equal(
-                undefined
-              );
+            // Learned at startup, as the whole directory schema is
+            registerAttributeTypes([
+              { oid: '1.1.2.1', names: ['guestMember'] },
+            ]);
+            for (const name of ['groupMember', 'guestMember', '1.1.2.1']) {
+              const entry = await judge({
+                [name]: [dnOf(CAROL)],
+                member: [dnOf(ALICE), dnOf(CAROL)],
+              });
+              expect(entry, name).to.have.property('cn', GROUP);
+              expect(entry, name).to.not.have.property(name);
+              expect(entry?.member, name).to.deep.equal([dnOf(ALICE)]);
+            }
           }));
       });
+
+    for (const sup of ['member', 'localMember'])
+      it(`does not answer a subtype whose supertype ${sup} is not published`, () =>
+        withSchema(
+          async () =>
+            new SchemaIndex(
+              parseSchema({
+                attributeTypes: [`( 1.1.2.1 NAME 'guestMember' SUP ${sup} )`],
+              })
+            ),
+          async () => {
+            registerAttributeTypes([
+              { oid: '1.1.2.1', names: ['guestMember'] },
+            ]);
+            const entry = await judge({ guestMember: [dnOf(CAROL)] });
+            expect(entry).to.have.property('cn', GROUP);
+            expect(entry).to.not.have.property('guestMember');
+          }
+        ));
+
+    it('keeps the group when the client asks an unknown attribute', async () => {
+      const list = await request
+        .get('/api/v1/ldap/groups')
+        .query({ attributes: 'cn,member,nosuchattr' })
+        .set(as(SOPHIE));
+      expect(list.status, JSON.stringify(list.body)).to.equal(200);
+      expect(list.body).to.have.property(GROUP);
+      expect(membersOf(list.body[GROUP])).to.have.members([
+        dnOf(ALICE),
+        dnOf(BOB),
+      ]);
+    });
+
+    it('answers the raw entry, operational attributes included', async () => {
+      const res = await request
+        .get(
+          `/api/v1/ldap/raw/entry/${encodeURIComponent(`cn=${GROUP},${groupBranch}`)}`
+        )
+        .set(as(SOPHIE));
+      expect(res.status, JSON.stringify(res.body)).to.equal(200);
+      expect(res.body.attributes.member.values).to.have.members([
+        dnOf(ALICE),
+        dnOf(BOB),
+      ]);
+      expect(res.body.attributes).to.have.property('entryUUID');
+      expect(JSON.stringify(res.body)).to.not.include(CAROL);
+    });
 
     it('uses the last schema read when it cannot be read again', async () => {
       await server.ldap.schemaIndex();
