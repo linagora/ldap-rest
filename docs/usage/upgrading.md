@@ -4,6 +4,20 @@ What to check before deploying, newest first. Only releases that need a
 decision or a configuration change appear here; see the
 [CHANGELOG](../../CHANGELOG.md) for everything else.
 
+## From 2.15.5
+
+### `core/auth/llng` refuses some encoded slashes
+
+**Who is affected:** a deployment that loads `core/auth/llng`, with entries
+whose name holds a slash, sent as `%2F` in the path.
+
+Such a request is now answered `400` when the slash, read as a separator or as
+a character of the name, does not select the same location rule. With the key
+`^/api/v1/ldap/groups/[^/]+/members`, the members of the group `a/b` were
+judged by `default`. To serve them, write the key with `[^?]+` instead of
+`[^/]+`, and not with `.+`, which also matches a `?`. The log names the two rules
+([details](plugins/auth/llng.md#location-rules-and-letter-case)).
+
 ## From 2.15.4
 
 ### `core/auth/llng` refuses ambiguous URLs

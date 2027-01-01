@@ -179,6 +179,8 @@ describe('LemonLDAP::NG location rules and the letter case of the path', () => {
         '^/api/v1/ldap/users': '/\\bhr\\b/.test($groups)',
         '^/api/v1/ldap/groups/admins': '/\\badmins\\b/.test($groups)',
         '^/api/v1/ldap/groups/équipe': '/\\badmins\\b/.test($groups)',
+        '^/api/v1/ldap/groups/[^/]+/members': '/\\badmins\\b/.test($groups)',
+        '^/api/v1/ldap/organizations/[^?]+/members': '/\\bhr\\b/.test($groups)',
         '^/api/v1/ldap/titles/?$': '/\\bhr\\b/.test($groups)',
         // Refuses only guests, so that a refusal by `default` is covered too
         default: '!/\\bguests\\b/.test($groups)',
@@ -204,8 +206,17 @@ describe('LemonLDAP::NG location rules and the letter case of the path', () => {
       app.get('/api/v1/ldap/groups/:id', (req, res) => {
         res.json({ id: req.params.id });
       });
+      app.get('/api/v1/ldap/groups/:id/members', (req, res) => {
+        res.json({ membersOf: req.params.id });
+      });
       app.get('/api/v1/ldap/organizations', (_req, res) => {
         res.json({});
+      });
+      app.get('/api/v1/ldap/organizations/:id/members', (req, res) => {
+        res.json({ membersOf: req.params.id });
+      });
+      app.get('/api/v1/ldap/organizations/:id/rename', (req, res) => {
+        res.json({ rename: req.params.id });
       });
       app.get('/api/v1/ldap/titles', (_req, res) => {
         res.json({});
@@ -237,6 +248,27 @@ describe('LemonLDAP::NG location rules and the letter case of the path', () => {
       await get('/api/v1/ldap/groups/%C3%A9quipe', carol).expect(403);
       await get('/api/v1/ldap/groups/%c3%a9quipe', carol).expect(403);
       await get('/api/v1/ldap/groups/%C3%89QUIPE', carol).expect(403);
+    });
+
+    it('does not let an encoded slash escape the key of its route', async () => {
+      const groups = '/api/v1/ldap/groups';
+      await get(`${groups}/a/members`, bob).expect(403);
+      for (const slash of ['%2F', '%2f', '%252F', '%2F%2F'])
+        await get(`${groups}/a${slash}b/members`, bob).expect(400);
+      const res = await get(`${groups}/a%2Fb`, bob).expect(200);
+      expect(res.body).to.deep.equal({ id: 'a/b' });
+    });
+
+    it('applies a key with [^?]+ to a slash in a name, not to the query', async () => {
+      const organizations = '/api/v1/ldap/organizations';
+      // The key grants carol and refuses bob, whom `default` grants
+      const res = await get(`${organizations}/a%2Fb/members`, carol).expect(
+        200
+      );
+      expect(res.body).to.deep.equal({ membersOf: 'a/b' });
+      await get(`${organizations}/a%2Fb/members`, bob).expect(403);
+      await get(`${organizations}/a/members?x=1`, bob).expect(403);
+      await get(`${organizations}/a/rename?/members`, bob).expect(200);
     });
 
     // lemonldap-ng-handler before 0.10.2 rejected a refusal by `default`,
