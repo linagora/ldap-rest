@@ -142,6 +142,29 @@ describe('Keyed storage, in files', function () {
     expect(await store.get('bcl', 'unwritten')).to.equal('later');
   });
 
+  it('should not sweep a record written while it read the expired one', async () => {
+    await store.set('bcl', 'resweep', 'old', Date.now() - 1000);
+    const real = fs.readFile;
+    let writing: Promise<void> | undefined;
+    fs.readFile = (async (...args: Parameters<typeof real>) => {
+      const text = await real(...args);
+      if (!writing && String(text).includes(' bcl:resweep\n')) {
+        writing = store.set('bcl', 'resweep', 'new', inAnHour());
+        // Time for that write to land, if nothing holds it back
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+      return text;
+    }) as typeof real;
+    try {
+      await store.sweep();
+      expect(writing, 'the sweep read the record').to.not.equal(undefined);
+      await writing;
+    } finally {
+      fs.readFile = real;
+    }
+    expect(await store.get('bcl', 'resweep')).to.equal('new');
+  });
+
   it('should not let a colon in a namespace reach another consumer', async () => {
     // Joined on a colon, ('bcl', 'x:y') and ('bcl:x', 'y') would be the same
     // string and one record would answer for both — which is the promise

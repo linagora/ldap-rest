@@ -152,10 +152,10 @@ export default abstract class Store {
   /**
    * The value kept under this key, or null.
    *
-   * A record past its deadline is not one: it is dropped and answered as
-   * absent, whatever the sweeper has or has not done. Consumers rely on this
-   * — a Back-Channel Logout mark that outlives its session would keep out a
-   * person who has since logged in again.
+   * A record past its deadline is not one: it is answered as absent, whatever
+   * the sweeper has or has not done. Consumers rely on this — a Back-Channel
+   * Logout mark that outlives its session would keep out a person who has
+   * since logged in again.
    *
    * `null` means "nothing is kept under this key", not "could not read": a
    * backend that cannot answer rejects, so a security read fails closed
@@ -171,9 +171,8 @@ export default abstract class Store {
    * What `get` answers, with the deadline beside the value for a consumer
    * that needs to know when the record was meant to end — a retention that
    * is a fixed span makes the deadline tell when it was written. The same
-   * promises hold: a record past its deadline is dropped and answered as
-   * absent, and a backend that cannot answer rejects instead of answering
-   * null.
+   * promises hold: a record past its deadline is answered as absent, and a
+   * backend that cannot answer rejects instead of answering null.
    */
   async getRecord(
     namespace: string,
@@ -181,14 +180,9 @@ export default abstract class Store {
   ): Promise<StoredRecord | null> {
     const scoped = Store.scoped(namespace, key);
     const record = await this.load(scoped);
-    if (record === null) return null;
-    if (record.deadline <= Date.now()) {
-      // Fire and forget: the answer is already known, and failing to tidy up
-      // must not turn a correct "absent" into an error.
-      this.drop(scoped).catch(() => undefined);
-      return null;
-    }
-    return record;
+    // Left for the sweeper: dropping it here could take the record another
+    // request has just written in its place.
+    return record && record.deadline > Date.now() ? record : null;
   }
 
   /** Keep `value` under this key until `deadline`, an epoch in milliseconds. */

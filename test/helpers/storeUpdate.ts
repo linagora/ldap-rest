@@ -18,8 +18,14 @@ const larger =
 
 /**
  * @param stores the instances sharing the records; called once they are open
+ * @param expired keeps an expired record under a key of `bcl`, for a backend
+ *   whose own `set` keeps none
  */
-export function itUpdatesAtomically(stores: () => Store[]): void {
+export function itUpdatesAtomically(
+  stores: () => Store[],
+  expired = (key: string): Promise<unknown> =>
+    stores()[0].set('bcl', key, '900', Date.now() - 1000)
+): void {
   const inAnHour = (): number => Date.now() + 3600_000;
 
   it('should give an update the kept record, or null', async () => {
@@ -53,6 +59,24 @@ export function itUpdatesAtomically(stores: () => Store[]): void {
     await new Promise(resolve => setTimeout(resolve, 40));
     await store.update('bcl', 'merged-stale', larger(5, inAnHour()));
     expect(await store.get('bcl', 'merged-stale')).to.equal('5');
+  });
+
+  it('should not let the read of an expired record take the new one', async () => {
+    const all = stores();
+    const other = all[all.length - 1];
+    const keys = Array.from({ length: 50 }, (_, i) => `reborn-${i}`);
+    await Promise.all(keys.map(key => expired(key)));
+    await Promise.all(
+      keys.flatMap(key => [
+        other.getRecord('bcl', key),
+        all[0].update('bcl', key, larger(5, inAnHour())),
+        other.getRecord('bcl', key),
+      ])
+    );
+    // Whatever a read left running has had the time to end
+    await new Promise(resolve => setTimeout(resolve, 100));
+    const kept = await Promise.all(keys.map(key => all[0].get('bcl', key)));
+    expect(kept).to.deep.equal(keys.map(() => '5'));
   });
 
   it('should lose no update made at the same time', async () => {

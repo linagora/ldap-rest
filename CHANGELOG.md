@@ -20,7 +20,8 @@
 ### Security
 
 - `core/bcl`: an older logout token delivered after a newer one no longer
-  revives the sessions the newer one ended.
+  revives the sessions the newer one ended
+  ([upgrade note](docs/usage/upgrading.md#corebcl-needs-eval-on-a-restricted-valkey-user)).
 
 ## v2.15.6 (2027-01-01)
 

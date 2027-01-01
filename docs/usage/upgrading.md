@@ -20,6 +20,15 @@ the download grows by about 30%.
   `apt-get install`, and install npm packages in a stage of their own, from the
   `node:26-trixie-slim` image: a native module built on Alpine does not load.
 
+### `core/bcl` needs `EVAL` on a restricted Valkey user
+
+**Who is affected:** a deployment that loads `core/bcl` with
+`--storage-backend valkey`, when the Valkey or Redis user is restricted by ACL.
+
+Allow this user the `EVAL` command (`+eval`). Without it, a logout token naming
+a `sub` is not recorded and the provider is answered `400`
+([details](plugins/utilities/storage.md#valkey)).
+
 ## From 2.15.5
 
 ### `core/auth/llng` refuses some encoded slashes

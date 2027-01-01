@@ -121,7 +121,16 @@ describe('Keyed storage, in Valkey', function () {
     expect(await store.get('bcl', 'drift')).to.equal(null);
   });
 
-  itUpdatesAtomically(() => [store, other]);
+  itUpdatesAtomically(
+    () => [store, other],
+    key =>
+      admin.set(
+        `${prefix}bcl\u0000${key}`,
+        `${Date.now() - 1000} bcl:${key}\n900`,
+        'PX',
+        60_000
+      )
+  );
 
   it('should expire an updated key with the record', async () => {
     await store.update('bcl', 'updated', () => ({

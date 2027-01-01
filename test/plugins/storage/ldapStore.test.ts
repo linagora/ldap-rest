@@ -89,6 +89,8 @@ describe('Keyed storage, in the directory', function () {
   itUpdatesAtomically(() => [store, other]);
 
   it('should reclaim what expired and leave the rest', async () => {
+    // The expired records the tests above left: a read does not reclaim them
+    await store.sweep();
     await store.set('bcl', 'swept', 'gone', Date.now() - 1000);
     // `get` answers null for an expired record whether or not it was
     // reclaimed, so the assertion is on the branch: one fewer entry.

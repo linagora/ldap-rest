@@ -95,34 +95,35 @@ export default class FileStore extends Store {
     }
   }
 
-  /** The last operation queued on each key being written. */
+  /** The last operation queued on each file being written. */
   private queues = new Map<string, Promise<unknown>>();
 
   /**
-   * Run `work` once what was queued on this key is over, so an update reads
-   * and writes with no write in between. Within this process, which is what
-   * this backend is for: a directory is not shared between instances.
+   * Run `work` once what was queued on this file is over, so an update or the
+   * sweep reads and writes with no write in between. Within this process,
+   * which is what this backend is for: a directory is not shared between
+   * instances.
    */
-  private alone<T>(key: string, work: () => Promise<T>): Promise<T> {
-    const run = (this.queues.get(key) ?? Promise.resolve()).then(work);
+  private alone<T>(file: string, work: () => Promise<T>): Promise<T> {
+    const run = (this.queues.get(file) ?? Promise.resolve()).then(work);
     const over = run
       .catch(() => undefined)
       .then(() => {
-        if (this.queues.get(key) === over) this.queues.delete(key);
+        if (this.queues.get(file) === over) this.queues.delete(file);
       });
-    this.queues.set(key, over);
+    this.queues.set(file, over);
     return run;
   }
 
   protected save(key: string, record: StoredRecord): Promise<void> {
-    return this.alone(key, () => this.write(key, record));
+    return this.alone(this.path(key), () => this.write(key, record));
   }
 
   protected tryUpdate(
     key: string,
     next: (current: StoredRecord | null) => StoredRecord | null
   ): Promise<boolean> {
-    return this.alone(key, async () => {
+    return this.alone(this.path(key), async () => {
       const record = next(await this.load(key));
       if (record) await this.write(key, record);
       return true;
@@ -148,7 +149,7 @@ export default class FileStore extends Store {
   }
 
   protected drop(key: string): Promise<void> {
-    return this.alone(key, () => this.remove(key));
+    return this.alone(this.path(key), () => this.remove(key));
   }
 
   private async remove(key: string): Promise<void> {
@@ -188,18 +189,23 @@ export default class FileStore extends Store {
         }
         continue;
       }
-      let record: StoredRecord | null;
-      try {
-        record = FileStore.decode(await fs.readFile(file, 'utf8'));
-      } catch {
-        continue;
-      }
-      // A record nothing can be read from goes too: it cannot expire on its
-      // own and would sit there forever.
-      if (record !== null && record.deadline > now) continue;
-      await fs.unlink(file).catch(() => undefined);
-      gone++;
+      if (await this.alone(file, () => this.reclaim(file, now))) gone++;
     }
     return gone;
+  }
+
+  /** Remove the record in this file if it expired. Returns whether it did. */
+  private async reclaim(file: string, now: number): Promise<boolean> {
+    let record: StoredRecord | null;
+    try {
+      record = FileStore.decode(await fs.readFile(file, 'utf8'));
+    } catch {
+      return false;
+    }
+    // A record nothing can be read from goes too: it cannot expire on its
+    // own and would sit there forever.
+    if (record !== null && record.deadline > now) return false;
+    await fs.unlink(file).catch(() => undefined);
+    return true;
   }
 }

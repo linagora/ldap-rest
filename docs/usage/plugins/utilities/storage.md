@@ -29,7 +29,7 @@ which is invisible in a configuration.
 | Option                        | Environment                    | Default              | Description                                                                     |
 | ----------------------------- | ------------------------------ | -------------------- | ------------------------------------------------------------------------------- |
 | `--storage-backend`           | `DM_STORAGE_BACKEND`           | _(none)_             | `ldap`, `file`, `postgres` or `valkey`. Empty means the plugin refuses to start |
-| `--storage-sweep-interval`    | `DM_STORAGE_SWEEP_INTERVAL`    | `600`                | Seconds between two passes dropping expired records                             |
+| `--storage-sweep-interval`    | `DM_STORAGE_SWEEP_INTERVAL`    | `600`                | Seconds between two passes dropping expired records; `0` never drops them       |
 | `--storage-ldap-base`         | `DM_STORAGE_LDAP_BASE`         | _(none)_             | Branch the `ldap` backend writes to                                             |
 | `--storage-ldap-object-class` | `DM_STORAGE_LDAP_OBJECT_CLASS` | `applicationProcess` | Object class of the entries it writes                                           |
 | `--storage-file-directory`    | `DM_STORAGE_FILE_DIRECTORY`    | _(none)_             | Directory the `file` backend writes to                                          |
