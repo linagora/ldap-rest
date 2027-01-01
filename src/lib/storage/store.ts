@@ -35,11 +35,14 @@ export interface StoredRecord {
   deadline: number;
 }
 
+/** How many times a conditional write is tried. */
+const WRITE_TRIES = 50;
 /**
- * How many times an update starts over. Each failure is another write that
- * succeeded, so only as many writers of one key at once could exhaust it.
+ * The longest pause between two tries, in milliseconds. All the pauses of a
+ * write add up to 2.5 seconds at most, as an identity provider waits for the
+ * answer to its logout token.
  */
-const UPDATE_TRIES = 50;
+const LONGEST_PAUSE = 50;
 
 /**
  * A backend no retry can make work, such as a driver that is not installed:
@@ -220,11 +223,24 @@ export default abstract class Store {
         ? null
         : record;
     };
-    for (let tries = 0; tries < UPDATE_TRIES; tries++)
-      if (await this.tryUpdate(scoped, next)) return;
-    throw new Error(
-      `${this.name}: cannot update a record: another write got in first ${UPDATE_TRIES} times`
-    );
+    await this.untilDone(() => this.tryUpdate(scoped, next));
+  }
+
+  /**
+   * Repeat a conditional write until it goes through, `attempt` answering
+   * false when another write got in first. The pauses are random, so writers
+   * that met once do not meet again at each try.
+   */
+  protected async untilDone(attempt: () => Promise<boolean>): Promise<void> {
+    for (let tries = 1; ; tries++) {
+      if (await attempt()) return;
+      if (tries === WRITE_TRIES)
+        throw new Error(
+          `${this.name}: cannot write a record: another write got in first ${tries} times`
+        );
+      const pause = Math.random() * Math.min(LONGEST_PAUSE, 2 ** tries);
+      await new Promise(resolve => setTimeout(resolve, pause));
+    }
   }
 
   /** Forget this key. */
