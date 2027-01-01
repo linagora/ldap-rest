@@ -12,7 +12,11 @@ import {
   errorChain,
   isAuthzRefusal,
 } from '../../lib/errors.js';
-import { messageOf } from '../../lib/expressFormatedResponses.js';
+import {
+  getLogger,
+  messageOf,
+  serverErrorBody,
+} from '../../lib/expressFormatedResponses.js';
 // Moved to `lib`: nothing in it is SCIM's business, and an LDAP plugin needs
 // it too. Imported and re-exported, so this module stays the one SCIM reads
 // it from.
@@ -86,7 +90,8 @@ export function writeScimError(
  * status per operation instead of writing a response, applies exactly the
  * same translations — including the ones that matter: an authorization
  * refusal is a 403 saying `AUTHZ_REFUSED`, not a 500 quoting the branch it
- * judged.
+ * judged. A 5xx follows the REST rule too: its failure is logged, and named in
+ * the body only under `--debug`.
  */
 export function scimErrorFromException(
   err: unknown,
@@ -104,16 +109,22 @@ export function scimErrorFromException(
   });
 
   const message = messageOf(err);
+  const serverFault = (status: number): ScimErrorResponse => {
+    getLogger()?.error(message, err);
+    return body(status, serverErrorBody(err).message);
+  };
   // An authorization plugin's refusal is a `ForbiddenError` whatever a plugin
   // wrapped it in, and its message names the model and the branch it judged.
   if (isAuthzRefusal(err)) return body(403, AUTHZ_REFUSED);
   if (err instanceof ScimError) {
+    if (err.statusCode >= 500) return serverFault(err.statusCode);
     return body(err.statusCode, message, err.scimType);
   }
   // A hook wraps what it caught with `cause`; the status and the directory's
   // refusal are read through the chain, as the REST answers do.
   const http = errorChain(err).find(e => e instanceof HttpError);
   if (http) {
+    if (http.statusCode >= 500) return serverFault(http.statusCode);
     // `ldapActions` answers a schema refusal with a 400 of its own
     const scimType =
       http.statusCode === 400 && isSchemaRefusal(extractLdapCode(http))
@@ -136,6 +147,7 @@ export function scimErrorFromException(
       'invalidValue'
     );
   }
+  if (fallbackStatus >= 500) return serverFault(fallbackStatus);
   return body(fallbackStatus, message || 'Internal error');
 }
 

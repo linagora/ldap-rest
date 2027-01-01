@@ -26,16 +26,21 @@ import {
 import type { AttributesList, AttributeValue } from '../../lib/ldapActions.js';
 import {
   badRequest,
+  messageOf,
   payloadTooLarge,
   serverError,
+  serverErrorBody,
 } from '../../lib/expressFormatedResponses.js';
 import {
   AUTHZ_REFUSED,
+  BadRequestError,
   HttpError,
   errorBody,
   isAuthzRefusal,
+  statusCodeOf,
   type Refusal,
 } from '../../lib/errors.js';
+import { extractLdapCode } from '../../lib/ldapCodes.js';
 import { EntityValidator } from '../../lib/entitySchema/validator.js';
 import { loadSchemaFile } from '../../lib/schemaFile.js';
 import { escapeDnValue, validateDnValue } from '../../lib/utils.js';
@@ -621,6 +626,14 @@ export default class LdapBulkImport extends DmPlugin {
           }
         } catch (error) {
           result.failed++;
+          // As for a single write, the failure of a 5xx is for the logs
+          const serverFault =
+            !isAuthzRefusal(error) && statusCodeOf(error) >= 500;
+          if (serverFault)
+            this.logger.error(
+              `Bulk import line ${line}: ${messageOf(error)}`,
+              error
+            );
           result.errors.push({
             line,
             identifier: record[resource.mainAttribute],
@@ -631,7 +644,9 @@ export default class LdapBulkImport extends DmPlugin {
             ...(isAuthzRefusal(error)
               ? errorBody(error, AUTHZ_REFUSED)
               : {
-                  error: (error as Error).message,
+                  error: serverFault
+                    ? serverErrorBody(error).message
+                    : (error as Error).message,
                   ...(error instanceof HttpError ? error.refusal : undefined),
                 }),
           });
@@ -666,7 +681,7 @@ export default class LdapBulkImport extends DmPlugin {
     if (!status) return;
     for (const name of Object.keys(entry)) {
       if (name.split(';')[0].toLowerCase() !== status.toLowerCase()) continue;
-      throw new Error(
+      throw new BadRequestError(
         `Attribute "${name}" sets the state of a new account only: an existing account's state changes through /status`
       );
     }
@@ -763,12 +778,12 @@ export default class LdapBulkImport extends DmPlugin {
     for (const [attr, value] of Object.entries(csvLine)) {
       if (value && value.trim() !== '') {
         if (!CSV_COLUMN_NAME.test(attr)) {
-          throw new Error(`Invalid column name: ${attr}`);
+          throw new BadRequestError(`Invalid column name: ${attr}`);
         }
         validator.assertDeclared([attr]);
         const base = attr.split(';')[0].toLowerCase();
         if (fixed.has(base)) {
-          throw new Error(
+          throw new BadRequestError(
             `Attribute "${attr}" is fixed and cannot be imported`
           );
         }
@@ -796,13 +811,18 @@ export default class LdapBulkImport extends DmPlugin {
     const mainAttr = resource.mainAttribute;
     const rawMainValue = entry[mainAttr];
     if (!rawMainValue) {
-      throw new Error(`Missing main attribute: ${mainAttr}`);
+      throw new BadRequestError(`Missing main attribute: ${mainAttr}`);
     }
     // Handle array values by taking the first element
     const mainValue = Array.isArray(rawMainValue)
       ? String(rawMainValue[0])
       : String(rawMainValue);
-    validateDnValue(mainValue, mainAttr);
+    try {
+      validateDnValue(mainValue, mainAttr);
+    } catch (error) {
+      // The row's own value is at fault
+      throw new BadRequestError(messageOf(error));
+    }
     const dn = `${mainAttr}=${escapeDnValue(mainValue)},${resource.base}`;
 
     return { dn, entry, orgDn };
@@ -830,7 +850,7 @@ export default class LdapBulkImport extends DmPlugin {
       // A generated value is the server's or a plugin's to fill: the schema
       // demands it of the entry, not of the row.
       if (def.required === true && def.generated !== true && !entry[attr]) {
-        throw new Error(`Missing required attribute: ${attr}`);
+        throw new BadRequestError(`Missing required attribute: ${attr}`);
       }
     }
   }
@@ -886,13 +906,21 @@ export default class LdapBulkImport extends DmPlugin {
    */
   private async fetchOrganization(dn: string): Promise<AttributesList> {
     // As the server: the path a row is given is its organization's; the row's write is judged as the caller
-    const result = await this.server.ldap.system.search(
-      { paged: false, scope: 'base' },
-      dn
-    );
+    let result;
+    try {
+      result = await this.server.ldap.system.search(
+        { paged: false, scope: 'base' },
+        dn
+      );
+    } catch (error) {
+      // noSuchObject, invalidDNSyntax: the row names no organization
+      const code = extractLdapCode(error);
+      if (code !== 32 && code !== 34) throw error;
+      throw new BadRequestError(`Organization not found: ${dn}`);
+    }
 
     if ((result as SearchResult).searchEntries.length === 0) {
-      throw new Error(`Organization not found: ${dn}`);
+      throw new BadRequestError(`Organization not found: ${dn}`);
     }
 
     return (result as SearchResult).searchEntries[0];

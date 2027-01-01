@@ -17,6 +17,11 @@
   `nodejs_eventloop_utilization_summary` and
   `nodejs_eventloop_utilization_histogram` are added.
 
+### Security
+
+- `core/scim`, `core/ldap/bulkImport`: a server fault is named in the answer
+  only under `--debug`, and logged.
+
 ## v2.15.6 (2027-01-01)
 
 ### Security
