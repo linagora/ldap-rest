@@ -24,6 +24,7 @@ import { AuthzRefusedError } from '../../lib/errors.js';
 import { schemaForHiding } from '../../lib/hiddenAttributes.js';
 import { filterAttributeKey } from '../../lib/ldapFilter.js';
 import type { SchemaIndex } from '../../lib/ldapSchema.js';
+import type { TrashReference } from '../../lib/trashSnapshot.js';
 import {
   escapeLdapFilter,
   isDnInBranch,
@@ -883,12 +884,17 @@ export default class AuthzLinid1 extends AuthzBase {
    * such account at all.
    */
   protected async administeredBranches(dn: string): Promise<string[]> {
-    const orgBase =
-      this.config.ldap_top_organization || this.config.ldap_base || '';
+    return this.organizationsNaming([dn]);
+  }
+
+  /** The organizations giving a role to one of these DNs. */
+  private async organizationsNaming(dns: string[]): Promise<string[]> {
+    const orgBase = this.organizationBase();
     if (!orgBase) return [];
     const attrs = this.roleHolderAttributes();
-    const escaped = escapeLdapFilter(dn);
-    const terms = attrs.map(attr => `(${attr}=${escaped})`);
+    const terms = dns
+      .map(dn => escapeLdapFilter(dn))
+      .flatMap(escaped => attrs.map(attr => `(${attr}=${escaped})`));
     const filter = terms.length === 1 ? terms[0] : `(|${terms.join('')})`;
     const result = (await this.server.ldap.system.search(
       {
@@ -900,6 +906,36 @@ export default class AuthzLinid1 extends AuthzBase {
       orgBase
     )) as SearchResult;
     return (result.searchEntries ?? []).map(entry => String(entry.dn));
+  }
+
+  /**
+   * The organizations giving the trashed entry a role, recorded or still
+   * naming one of its DNs.
+   */
+  protected async referencedBranches(
+    dn: string,
+    trashDn: string,
+    references: TrashReference[]
+  ): Promise<string[]> {
+    const orgBase = this.organizationBase();
+    if (!orgBase) return [];
+    const recorded = await this.holdersIn(
+      references.filter(({ dn: holder }) => isDnInBranch(holder, orgBase)),
+      this.roleHolderAttributes()
+    );
+    return [...recorded, ...(await this.organizationsNaming([dn, trashDn]))];
+  }
+
+  protected administrationBases(): string[] {
+    const orgBase = this.organizationBase();
+    return orgBase
+      ? [orgBase, ...this.globalBranches(), ...this.globalWriteBranches()]
+      : [];
+  }
+
+  /** The branch the organizations giving roles are looked for under */
+  private organizationBase(): string {
+    return this.config.ldap_top_organization || this.config.ldap_base || '';
   }
 
   /**

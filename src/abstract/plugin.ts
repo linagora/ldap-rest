@@ -37,6 +37,7 @@ import {
   schemaForHiding,
 } from '../lib/hiddenAttributes.js';
 import type { AttributesList, SearchResult } from '../lib/ldapActions.js';
+import type { TrashReference } from '../lib/trashSnapshot.js';
 import { escapeLdapFilter, substringSearchFilter } from '../lib/utils.js';
 
 const parsedOptionKeys = new Set(
@@ -166,6 +167,28 @@ export default abstract class DmPlugin {
    * @param attribute attribute holding it
    */
   computesReference?(holder: string, attribute: string): Promise<boolean>;
+
+  /**
+   * Judge the references a restore would give an entry back, for an
+   * authorization plugin that reads rights from them: an organization naming
+   * it an administrator, a group that rules name. Those recorded when it was
+   * trashed are given; the plugin looks for those the directory still holds,
+   * which may name either DN (`refint` follows the move, both ways).
+   *
+   * @param dn DN the entry had
+   * @param trashDn DN it has in the trash
+   * @param references the entries recorded as naming it, and in which
+   *   attribute; empty when nothing was recorded
+   * @param req the request restoring, purging or listing it
+   * @throws AuthzRefusedError when the caller may not write an account
+   *   holding these references
+   */
+  judgeReferences?(
+    dn: string,
+    trashDn: string,
+    references: TrashReference[],
+    req?: Request
+  ): Promise<void>;
 
   /**
    * Awaited by `registerPlugin` once the plugin's dependencies are
