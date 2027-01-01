@@ -41,6 +41,7 @@ import {
   type Refusal,
 } from '../../lib/errors.js';
 import { extractLdapCode } from '../../lib/ldapCodes.js';
+import { FaultLog } from '../../lib/faultLog.js';
 import { EntityValidator } from '../../lib/entitySchema/validator.js';
 import { loadSchemaFile } from '../../lib/schemaFile.js';
 import { escapeDnValue, validateDnValue } from '../../lib/utils.js';
@@ -567,6 +568,8 @@ export default class LdapBulkImport extends DmPlugin {
       result.total = records.length;
       const validator = this.validator(resource);
 
+      const faults = new FaultLog(this.logger, 'Bulk import');
+
       // Process each record
       for (let i = 0; i < records.length; i++) {
         const line = i + 2; // +2 because of header and 0-based index
@@ -633,10 +636,7 @@ export default class LdapBulkImport extends DmPlugin {
           const serverFault =
             !isAuthzRefusal(error) && statusCodeOf(error) >= 500;
           if (serverFault)
-            this.logger.error(
-              `Bulk import line ${line}: ${messageOf(error)}`,
-              error
-            );
+            faults.log(messageOf(error), error, `Bulk import line ${line}`);
           result.errors.push({
             line,
             identifier: record[resource.mainAttribute],
@@ -655,11 +655,13 @@ export default class LdapBulkImport extends DmPlugin {
           });
 
           if (!continueOnError) {
+            faults.end();
             throw error;
           }
         }
       }
 
+      faults.end();
       result.details.linesProcessed = records.length;
       result.details.duration = `${((Date.now() - startTime) / 1000).toFixed(1)}s`;
 

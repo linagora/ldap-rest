@@ -14,6 +14,7 @@ import type winston from 'winston';
 
 import type { DmRequest } from '../../lib/auth/base.js';
 import type HookBus from '../../lib/hookBus.js';
+import { FaultLog } from '../../lib/faultLog.js';
 
 import type { ScimUsers } from './users.js';
 import type { ScimOptions } from './scim.options.js';
@@ -81,14 +82,18 @@ export class ScimBulk {
     let errorCount = 0;
     const failOnErrors = body.failOnErrors ?? 0;
 
+    const faults = new FaultLog(this.logger, 'SCIM /Bulk');
+
     for (const op of body.Operations) {
       if (failOnErrors > 0 && errorCount >= failOnErrors) {
         break;
       }
-      const response = await this.executeOne(req, op, refs);
+      const response = await this.executeOne(req, op, refs, faults);
       responses.push(response);
       if (parseInt(response.status, 10) >= 400) errorCount++;
     }
+
+    faults.end();
 
     const bulkResp: BulkResponse = {
       schemas: [SCHEMA_BULK_RESPONSE],
@@ -101,7 +106,8 @@ export class ScimBulk {
   private async executeOne(
     req: DmRequest,
     op: BulkOperationRequest,
-    refs: Map<string, { id: string; type: 'User' | 'Group' }>
+    refs: Map<string, { id: string; type: 'User' | 'Group' }>,
+    faults: FaultLog
   ): Promise<BulkOperationResponse> {
     const shaped = !!op && typeof op === 'object' && !Array.isArray(op);
     const base: BulkOperationResponse = {
@@ -219,7 +225,9 @@ export class ScimBulk {
       // `ScimError` here meant a directory refusal came back as 500 with its
       // raw message, naming the branch DN behind it, which every other route
       // keeps from the client.
-      const body = scimErrorFromException(err);
+      const body = scimErrorFromException(err, 500, (message, error) =>
+        faults.log(message, error)
+      );
       base.status = body.status;
       base.response = body;
       return base;

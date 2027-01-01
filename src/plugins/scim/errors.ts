@@ -92,10 +92,17 @@ export function writeScimError(
  * refusal is a 403 saying `AUTHZ_REFUSED`, not a 500 quoting the branch it
  * judged. A 5xx follows the REST rule too: its failure is logged, and named in
  * the body only under `--debug`.
+ *
+ * @param err what failed
+ * @param fallbackStatus status of a failure that names none
+ * @param log where a 5xx is logged; `/Bulk` says a repeated one once
  */
 export function scimErrorFromException(
   err: unknown,
-  fallbackStatus = 500
+  fallbackStatus = 500,
+  log = (message: string, error: unknown): void => {
+    getLogger()?.error(message, error);
+  }
 ): ScimErrorResponse {
   const body = (
     status: number,
@@ -110,7 +117,7 @@ export function scimErrorFromException(
 
   const message = messageOf(err);
   const serverFault = (status: number): ScimErrorResponse => {
-    getLogger()?.error(message, err);
+    log(message, err);
     return body(status, serverErrorBody(err).message);
   };
   // An authorization plugin's refusal is a `ForbiddenError` whatever a plugin
