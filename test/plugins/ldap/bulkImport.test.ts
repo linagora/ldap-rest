@@ -749,6 +749,24 @@ describe('LDAP Bulk Import Plugin', function () {
       expect(res.body.errors[0].error).to.match(/Organization not found/);
     });
 
+    it('names a malformed organization DN as not found', async () => {
+      const res = await request
+        .post('/api/v1/ldap/bulk-import/testusers')
+        .attach(
+          'file',
+          Buffer.from(
+            'uid,cn,sn,givenName,mail,organizationDn\n' +
+              'bulkbad,Bulk Bad,B,Bulk,bulkbad@test.org,not-a-dn'
+          ),
+          'test.csv'
+        )
+        .field('dryRun', 'false');
+      expect(res.body).to.include({ failed: 1 });
+      expect(res.body.errors[0].error).to.equal(
+        'Organization not found: not-a-dn'
+      );
+    });
+
     it('should reject non-CSV files', async () => {
       const res = await request
         .post('/api/v1/ldap/bulk-import/testusers')
