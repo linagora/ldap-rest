@@ -14,6 +14,7 @@ import type {
 } from '../../lib/ldapActions.js';
 import type { DmRequest } from '../../lib/auth/base.js';
 import type HookBus from '../../lib/hookBus.js';
+import { PpolicyLockCheck } from '../../lib/ppolicyLock.js';
 import {
   escapeDnValue,
   escapeLdapFilter,
@@ -75,6 +76,8 @@ export interface ScimUsersOptions {
   logger: winston.Logger;
   baseResolver: BaseResolver;
   hookBus: HookBus;
+  /** `--ppolicy-default-dn`, to tell whether the directory enforces a lock */
+  defaultPolicy?: () => string | undefined;
 }
 
 /**
@@ -107,6 +110,7 @@ export class ScimUsers {
   private readonly scimPrefix: string;
   private readonly lockAttribute: string;
   private readonly lockValue: string;
+  private readonly lockCheck: PpolicyLockCheck;
 
   constructor(opts: ScimUsersOptions) {
     this.ldap = opts.ldap;
@@ -127,6 +131,12 @@ export class ScimUsers {
     );
     this.lockAttribute = lock.attribute;
     this.lockValue = lock.value;
+    this.lockCheck = new PpolicyLockCheck(
+      this.ldap,
+      this.logger,
+      lock.attribute,
+      () => opts.defaultPolicy?.()
+    );
 
     const override = this.options.scim_user_mapping;
     this.mapping = mergeMapping(
@@ -373,6 +383,9 @@ export class ScimUsers {
       throw err;
     }
 
+    if (attributeValue(attributes, this.lockAttribute) !== undefined)
+      await this.lockCheck.check(dn);
+
     const created = await this.getByDn(req, dn, rdn);
     this.hookBus.notify('scimusercreatedone', created, dn);
     return created;
@@ -467,15 +480,13 @@ export class ScimUsers {
     // body actually carries it. RFC 7644 section 3.5.1 would have omission
     // clear it; here that would defeat a lockout no SCIM client set, so
     // omission means "unchanged" and the deviation is documented.
+    const wasLocked = isLocked(currentEntry, {
+      lockAttribute: this.lockAttribute,
+      lockValue: this.lockValue,
+    });
     if (active === false) {
       changes.replace![this.lockAttribute] = this.lockValue;
-    } else if (
-      active === true &&
-      isLocked(currentEntry, {
-        lockAttribute: this.lockAttribute,
-        lockValue: this.lockValue,
-      })
-    ) {
+    } else if (active === true && wasLocked) {
       (changes.delete as string[]).push(this.lockAttribute);
     }
 
@@ -501,6 +512,7 @@ export class ScimUsers {
             `written. Retry the request.`
         );
       }
+      if (active === false && !wasLocked) await this.lockCheck.check(dn);
     }
 
     const updated = await this.get(req, id);
@@ -514,6 +526,7 @@ export class ScimUsers {
     patch: PatchRequest
   ): Promise<ScimUser> {
     const dn = await this.dnForId(id, req);
+    let locks = false;
     await writePatch(dn, async () => {
       const current = await this.currentEntry(req, dn, id); // ensure exists
       const changes = await patchToModifyRequest(patch, {
@@ -541,7 +554,9 @@ export class ScimUsers {
         }
         throw err;
       }
+      locks = attributeValue(changes.replace ?? {}, this.lockAttribute) != null;
     });
+    if (locks) await this.lockCheck.check(dn);
     const updated = await this.get(req, id);
     this.hookBus.notify('scimuserupdatedone', id, updated);
     return updated;

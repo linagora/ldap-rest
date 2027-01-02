@@ -508,6 +508,7 @@ export default class Scim extends DmPlugin {
       logger: this.logger,
       baseResolver: this.baseResolver,
       hookBus: this.hookBus,
+      defaultPolicy: () => this.config.ppolicy_default_dn,
     });
 
     this.groups = new ScimGroups({
