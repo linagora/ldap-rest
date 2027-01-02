@@ -20,6 +20,7 @@ import AuthBase, { type DmRequest } from '../../../src/lib/auth/base';
 import type { Role } from '../../../src/abstract/plugin';
 import AuthzLinid1 from '../../../src/plugins/auth/authzLinid1';
 import LdapFlatGeneric from '../../../src/plugins/ldap/flatGeneric';
+import LdapEnterpriseRules from '../../../src/plugins/ldap/enterpriseRules';
 import LdapGroups from '../../../src/plugins/ldap/groups';
 import OnLdapChange from '../../../src/plugins/ldap/onChange';
 import LdapRuleGroups from '../../../src/plugins/ldap/ruleGroups';
@@ -765,6 +766,57 @@ describe('LdapRuleGroups', function () {
       const other = new LdapRuleGroups(server);
       (other as unknown as { accounts: string }).accounts = 'nothing';
       expect(() => other.assertComposition()).to.throw(/nothing/);
+    });
+  });
+
+  // Last: the plugin stays registered
+  describe('renames with enterpriseRules', () => {
+    let rules: LdapEnterpriseRules;
+
+    before(async () => {
+      rules = new LdapEnterpriseRules(server);
+      await server.registerPlugin('ldapEnterpriseRules', rules);
+    });
+
+    it('answers 200 to the rename of a member of a rule group (#1021)', async () => {
+      await server.ldap.add(user('erin'), account('erin', sales));
+      await waitFor(sameMembers('rg-sales', ['alice', 'bob', 'erin']), {
+        what: 'erin to join',
+      });
+      const res = await request
+        .post('/api/v1/ldap/rgusers/erin/rename')
+        .set(as('rg.global'))
+        .send({ newId: 'erin2' });
+      expect(res.status, JSON.stringify(res.body)).to.equal(200);
+      expect(res.body).to.include({ success: true, referencesUpdated: 0 });
+      await waitFor(sameMembers('rg-sales', ['alice', 'bob', 'erin2']), {
+        what: 'erin2 to replace erin',
+      });
+      await server.ldap.delete(user('erin2'));
+      await waitFor(sameMembers('rg-sales', ['alice', 'bob']), {
+        what: 'erin2 to leave',
+      });
+    });
+
+    // On a DN no entry carries: the directory's `refint` has nothing to do
+    it('rewrites the members of a static group only (#1021)', async () => {
+      const [ghost, ghost2] = [user('ghost'), user('ghost2')];
+      expect((await createGroup('rg.global', 'rg-hand', top)).status).to.equal(
+        200
+      );
+      for (const cn of ['rg-hand', 'rg-sales'])
+        await server.ldap.system.modify(group(cn), { add: { member: ghost } });
+      const report = await rules.rewriteReferences(
+        await rules.findReferences(ghost),
+        ghost,
+        ghost2,
+        { user: 'rg.global' } as DmRequest
+      );
+      expect(report).to.deep.equal({ updated: 1, failed: [] });
+      expect(await membersOf('rg-hand')).to.deep.equal(['ghost2']);
+      await server.ldap.system.modify(group('rg-sales'), {
+        delete: { member: [ghost] },
+      });
     });
   });
 });

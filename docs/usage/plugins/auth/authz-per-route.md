@@ -66,6 +66,11 @@ Each entry has one of two forms:
     `.`, `+`, and `*`. Globs containing any other character (e.g. `;`, space,
     `?`) are rejected at startup with a warning and the rule is skipped.
 
+A trailing `/` is ignored, in the request path as in the rule: the server
+routes `/api/hello/` as `/api/hello`, so a rule on `/api/hello/**` opens
+neither `/api/hello` nor `/api/hello/`. Under `--static-path`, the index of a
+directory (`/static/`) needs a rule on the directory itself (`/static`).
+
 A user may have multiple entries; access is granted if **any** rule matches
 (logical OR).
 

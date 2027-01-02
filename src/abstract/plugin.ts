@@ -161,7 +161,8 @@ export default abstract class DmPlugin {
   /**
    * Whether this plugin computes a reference itself: the `member` of a rule
    * group. A trash restore does not put such a reference back from its
-   * snapshot; the plugin decides, from the directory as it now is.
+   * snapshot, and a caller's rename neither rewrites nor counts it; the
+   * plugin decides, from the directory as it now is.
    *
    * @param holder entry holding the reference
    * @param attribute attribute holding it

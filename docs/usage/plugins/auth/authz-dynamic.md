@@ -272,6 +272,10 @@ ACL, the client is cryptographically constrained to its own SCIM subtree.
 - **Scope escape**: the authz hooks check every LDAP operation's DN against
   the token's ACL. The active token is carried via `AsyncLocalStorage`, so it
   applies even to plugins that do not thread `req` down to `ldapActions`.
+- **Top organization**: `organizations/top` answers a token that may not read
+  the top organization with the first of its `bases`, in the order the token
+  spells them, that is an organization of the tree it may read, and `403` when
+  there is none.
 - **Binding credentials**: the DM bind user still has admin access — the
   plugin's isolation is logical (path prefix check), not LDAP-layer ACL. For
   a second layer of defence, configure OpenLDAP ACLs to match.

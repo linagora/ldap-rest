@@ -72,6 +72,7 @@ import {
   normalizeDn,
   rdnValue,
 } from '../../lib/utils.js';
+import { isComputedReference } from '../../lib/computedReferences.js';
 import type { ChangeContext } from '../../lib/changeContext.js';
 import { BadRequestError, ConflictError } from '../../lib/errors.js';
 import { extractLdapCode } from '../../lib/ldapCodes.js';
@@ -1792,7 +1793,17 @@ export default class LdapEnterpriseRules extends DmPlugin {
 
     // What still names the old DN, and how the directory spells it now.
     const remaining = new Map<string, DnReference>();
-    for (const reference of await this.findReferences(oldDn))
+    let stillStale = await this.findReferences(oldDn);
+    // A caller may not write what a plugin computes. Without one nobody is
+    // told of a failure: the write is kept, should the plugin not follow
+    if (req) {
+      const computed = await this.computedKeys([...references, ...stillStale]);
+      const written = (reference: DnReference): boolean =>
+        !computed.has(LdapEnterpriseRules.referenceKey(reference));
+      stillStale = stillStale.filter(written);
+      references = references.filter(written);
+    }
+    for (const reference of stillStale)
       remaining.set(LdapEnterpriseRules.referenceKey(reference), reference);
 
     // Everything found before the rename and no longer found now was
@@ -1833,6 +1844,31 @@ export default class LdapEnterpriseRules extends DmPlugin {
       updated,
       failed: [...failed].map(([attribute, count]) => ({ attribute, count })),
     };
+  }
+
+  /**
+   * The keys of the references a plugin computes itself: the members of a
+   * rule group, which the plugin brings to the new DN.
+   */
+  private async computedKeys(references: DnReference[]): Promise<Set<string>> {
+    const distinct = new Map(
+      references.map(reference => [
+        LdapEnterpriseRules.referenceKey(reference),
+        reference,
+      ])
+    );
+    const computed = new Set<string>();
+    await Promise.all(
+      [...distinct].map(([key, { dn, attribute }]) =>
+        this.server.ldap.queryLimit(async () => {
+          if (
+            await isComputedReference(this.server.loadedPlugins, dn, attribute)
+          )
+            computed.add(key);
+        })
+      )
+    );
+    return computed;
   }
 
   /**

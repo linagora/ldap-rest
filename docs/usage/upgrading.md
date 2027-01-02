@@ -4,6 +4,30 @@ What to check before deploying, newest first. Only releases that need a
 decision or a configuration change appear here; see the
 [CHANGELOG](../../CHANGELOG.md) for everything else.
 
+## From 2.16.0
+
+### `core/auth/authzPerRoute` ignores a trailing slash
+
+**Who is affected:** a deployment that loads `core/auth/authzPerRoute`, with
+callers that send a trailing slash.
+
+`/api/hello/` is now judged as `/api/hello`. The rule `GET:/api/hello/**` used
+to open it and no longer does: the caller gets `403`. Add a rule on
+`/api/hello` where that access is wanted. The same goes for the index of a
+directory under `--static-path`: `/static/` needs a rule on `/static`
+([details](plugins/auth/authz-per-route.md#rule-syntax)).
+
+### `core/auth/authzDynamic` may refuse `organizations/top`
+
+**Who is affected:** a deployment that loads `core/auth/authzDynamic`, with
+tokens that may not read the top organization.
+
+`GET /api/v1/ldap/organizations/top` answered them the top organization. It now
+answers the first of the token's `bases` that is an organization it may read,
+and `403` when there is none. Give `read` on an organization to the tokens that
+need this route
+([details](plugins/auth/authz-dynamic.md#security-considerations)).
+
 ## From 2.15.6
 
 ### The Docker image is based on Debian, without npm
