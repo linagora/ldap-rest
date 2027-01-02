@@ -128,6 +128,7 @@ await server.hookBus.settled();
 - **twakedeletionreplay**: notified with the DN, the entry and the context, one by one when a delete asks of an entry that is already a tombstone
 - **onLifecycleDue**: called with an account's coming disable or deletion (DN, kind, day, days left, reminder delay); each subscriber answers whether it took it, and a reminder taken by one and failed by none is not raised again
 - **onOrganizationMoved**: notified and waited for once `core/ldap/departmentSync` has followed an organization's move or rename, again on a retry, with the former DN, the new one and the change context; the writes of the follow carry `organizationMove` in their context, for a plugin to skip them and follow the move once here
+- **onReferencesRewritten**: notified and waited for once the rename route of a flat entity or a group has rewritten the references, all of them or not, with the former DN, the new one and the change context; the rename and the rewrites carry `renameCascade` in their context, for a plugin to skip them and follow the rename once here. Not raised by the retry of a `207`, nor when only the case of the name changes: their writes carry no mark
 - **onTransitHandOver**: notified once an entry is handed over in transit to an organization, or given another one there, with the entry, the organization, the note and the change context; ldap-rest sends nothing itself
 
 <!-- /hooks -->

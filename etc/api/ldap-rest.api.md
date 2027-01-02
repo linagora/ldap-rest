@@ -179,6 +179,7 @@ interface ChangeContext {
     actor?: string;
     bookkeeping?: boolean;
     organizationMove?: boolean;
+    renameCascade?: boolean;
     requestId?: string;
     source?: string;
 }
@@ -1109,6 +1110,7 @@ interface Hooks {
     onLdapQuotaChange?: (dn: string, mail: string, oldQuota: number, newQuota: number) => MaybePromise<void>;
     onLifecycleDue?: (due: LifecycleDue) => MaybePromise<boolean>;
     onOrganizationMoved?: (oldDn: string, newDn: string, context: ChangeContext) => MaybePromise<void>;
+    onReferencesRewritten?: (oldDn: string, newDn: string, context: ChangeContext) => MaybePromise<void>;
     onTransitHandOver?: (handOver: TransitHandOver) => MaybePromise<void>;
     // (undocumented)
     scimbulkdone?: VoidHook<[BulkResponse]>;

@@ -217,6 +217,48 @@ describe('Group rename, reference cascade', function () {
     expect(again.body.referencesUpdated).to.equal(0);
   });
 
+  it('changes only the case of a name, once, references kept (#1034)', async () => {
+    const respelled = INNER.toUpperCase();
+    let renames = 0;
+    const count = (): void => void renames++;
+    server.hookBus.subscribe('ldaprenamedone', count);
+    try {
+      // The second request is a retry of the first: it writes nothing
+      for (const wanted of [1, 1]) {
+        const res = await rename({ newId: respelled });
+        expect(res.status, JSON.stringify(res.body)).to.equal(200);
+        expect(res.body).to.deep.equal({
+          success: true,
+          dn: groupDn(respelled),
+          referencesUpdated: 0,
+        });
+        await server.hookBus.settled();
+        expect(renames).to.equal(wanted);
+        const { searchEntries } = (await server.ldap.search(
+          { paged: false, scope: 'base', attributes: ['cn', 'member'] },
+          groupDn(INNER)
+        )) as SearchResult;
+        expect(searchEntries[0]).to.deep.include({
+          dn: groupDn(respelled),
+          cn: respelled,
+          member: memberDn,
+        });
+      }
+    } finally {
+      server.hookBus.unsubscribe('ldaprenamedone', count);
+    }
+    // `refint` respells the references once it has answered
+    await new Promise(resolve => setTimeout(resolve, 300));
+    server.ldap.invalidateCache(groupBranch);
+    expect(await values(groupDn(OUTER), 'member')).to.have.members([
+      memberDn.toLowerCase(),
+      groupDn(INNER).toLowerCase(),
+    ]);
+    expect(await values(groupDn(OWNED), 'owner')).to.deep.equal([
+      groupDn(INNER).toLowerCase(),
+    ]);
+  });
+
   it('takes no retry for a group renamed under another parent', async () => {
     await server.ldap.rename(groupDn(INNER), groupDn(RENAMED));
     const res = await rename({

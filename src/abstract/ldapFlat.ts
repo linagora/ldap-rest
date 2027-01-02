@@ -1374,21 +1374,22 @@ export default abstract class LdapFlat extends DmPlugin {
       label: this.singularName,
       newName: newId,
       rules: this.requirePlugin<ReferenceRewriter>('ldapEnterpriseRules'),
-      exists: entry => this.entryExists(entry),
+      storedDn: entry => this.storedDn(entry),
       rename: () => this.renameEntry(dn, newDn, req),
+      hookBus: this.hookBus,
       req,
     });
     sendRenameOutcome(res, outcome);
   }
 
   /**
-   * Whether an entry exists, asked without narrowing by the caller's own
-   * permissions — as `apiGet` asks it.
+   * The DN of an entry as the directory spells it, asked without narrowing by
+   * the caller's own permissions — as `apiGet` asks it.
    *
    * @param dn entry to look for
-   * @returns true when the directory holds it
+   * @returns its DN, undefined when the directory does not hold it
    */
-  private async entryExists(dn: string): Promise<boolean> {
+  private async storedDn(dn: string): Promise<string | undefined> {
     try {
       // As the server: the question is whether the directory holds it, and
       // the caller's right to read it is settled by the authorization hooks
@@ -1397,11 +1398,11 @@ export default abstract class LdapFlat extends DmPlugin {
         { paged: false, scope: 'base', attributes: ['dn'] },
         dn
       )) as SearchResult;
-      return (result?.searchEntries?.length ?? 0) > 0;
+      return result?.searchEntries?.[0]?.dn;
       // eslint-disable-next-line @typescript-eslint/no-unused-vars
     } catch (err) {
       // A missing entry is reported as an error by the directory (code 32).
-      return false;
+      return undefined;
     }
   }
 

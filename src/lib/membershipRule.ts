@@ -420,7 +420,7 @@ export function ruleFilter(
 }
 
 /** The DNs a rule names, each one of them */
-function namedDns(rule: MembershipRule): string[] {
+export function namedDns(rule: MembershipRule): string[] {
   return [
     ...rule.conditions
       .filter(c => DN_FIELDS.includes(c.field))

@@ -33,6 +33,7 @@ import {
   FIELD_ROLES,
   invalidRule,
   matchesRule,
+  namedDns,
   parseRule,
   rebaseRule,
   RULE_FIELDS,
@@ -253,8 +254,9 @@ export default class LdapRuleGroups extends DmPlugin {
     },
 
     onLdapEntryChange: async (_dn, before, after, context) => {
-      // Followed once the whole move is, on onOrganizationMoved
-      if (context?.organizationMove) return;
+      // Followed once the whole move or rename is, on onOrganizationMoved or
+      // onReferencesRewritten
+      if (context?.organizationMove || context?.renameCascade) return;
       await this.followAccount(
         before as Entry | null,
         after as Entry | null
@@ -272,7 +274,9 @@ export default class LdapRuleGroups extends DmPlugin {
       );
     },
 
-    ldaprenamedone: async (oldDn, newDn) => {
+    ldaprenamedone: async (oldDn, newDn, context) => {
+      // Followed once the references are rewritten, on onReferencesRewritten
+      if (context?.renameCascade) return;
       await this.followRename(oldDn, newDn).catch(err =>
         this.logger.error(`${this.name}: rules not rebased:`, err)
       );
@@ -281,6 +285,15 @@ export default class LdapRuleGroups extends DmPlugin {
     onOrganizationMoved: async (oldDn, newDn) => {
       await this.followOrganization(oldDn, newDn).catch(err =>
         this.logger.error(`${this.name}: move not followed:`, err)
+      );
+    },
+
+    onReferencesRewritten: async (oldDn, newDn) => {
+      await this.followRename(oldDn, newDn, true).catch(err =>
+        this.logger.error(`${this.name}: rules not rebased:`, err)
+      );
+      await this.followRenamedAccount(oldDn, newDn).catch(err =>
+        this.logger.error(`${this.name}: membership not followed:`, err)
       );
     },
   };
@@ -998,6 +1011,10 @@ export default class LdapRuleGroups extends DmPlugin {
    * gets that one member added or removed. Only the rule groups are read,
    * and only those whose verdict changed are written; what this misses, the
    * periodic recompute catches.
+   *
+   * A rule is read again just before its group is written, and the account
+   * judged on it: a rename may have rewritten the rule since it was listed,
+   * and the copy would take out an account that follows the new name.
    */
   private async followAccount(
     before: Entry | null,
@@ -1011,20 +1028,53 @@ export default class LdapRuleGroups extends DmPlugin {
     if (!was && !is) return;
     const moved = Boolean(was && is && !sameDn(was.dn, is.dn));
     if (was && is && !moved && !this.relevant(was, is, context)) return;
-    for (const group of await this.ruleGroups(false)) {
+    const judge = (group: RuleGroup): { add: string[]; remove: string[] } => {
       const rule = this.storedRule(group, context);
-      if (!rule) continue;
+      if (!rule) return { add: [], remove: [] };
       const wasIn = was ? matchesRule(rule, was, context) : false;
       const isIn = is ? matchesRule(rule, is, context) : false;
-      if (!moved && wasIn === isIn) continue;
-      const add = isIn && is && (moved || !wasIn) ? [is.dn] : [];
-      const remove = wasIn && was && (moved || !isIn) ? [was.dn] : [];
-      await this.writeMembers(group.dn, add, remove).catch(err =>
+      return {
+        add: isIn && is && (moved || !wasIn) ? [is.dn] : [],
+        remove: wasIn && was && (moved || !isIn) ? [was.dn] : [],
+      };
+    };
+    for (const group of await this.ruleGroups(false)) {
+      let { add, remove } = judge(group);
+      if (add.length === 0 && remove.length === 0) continue;
+      try {
+        const raw = await this.freshRule(group.dn);
+        if (!raw) continue;
+        if (raw !== group.raw) ({ add, remove } = judge({ ...group, raw }));
+        await this.writeMembers(group.dn, add, remove);
+      } catch (err) {
         this.logger.warn(
           `${this.name}: ${group.dn} not updated for ${(is ?? was)!.dn}: ${String(err)}`
-        )
-      );
+        );
+      }
     }
+  }
+
+  /**
+   * An account renamed by its route: its new DN takes the place of the old
+   * one in the rule groups it is in. Called once the rules naming it follow
+   * it, so that one including or excluding it is read with its new DN.
+   */
+  private async followRenamedAccount(
+    oldDn: string,
+    newDn: string
+  ): Promise<void> {
+    const entity = this.entity();
+    const context = this.context();
+    if (!entity || !context || !inBranch(newDn, entity.base)) return;
+    const entry = await this.freshEntry(newDn, [
+      'objectClass',
+      ...Object.values(context.attributes),
+    ]);
+    if (entry)
+      await this.followAccount(
+        { ...entry, dn: oldDn },
+        { ...entry, dn: newDn }
+      );
   }
 
   /**
@@ -1060,15 +1110,23 @@ export default class LdapRuleGroups extends DmPlugin {
    * @returns its rule as stored, or undefined when it has none or is gone
    */
   private async freshRule(dn: string): Promise<string | undefined> {
+    const entry = await this.freshEntry(dn, [this.attribute]);
+    return entry ? valuesOf(entry, this.attribute)[0] : undefined;
+  }
+
+  /** An entry as it is now, past the cache; undefined when it is gone */
+  private async freshEntry(
+    dn: string,
+    attributes: string[]
+  ): Promise<Entry | undefined> {
     this.server.ldap.invalidateCache(dn);
     try {
-      // As the server: the rule is rewritten as the server
+      // As the server: what follows is written as the server
       const res = (await this.server.ldap.system.search(
-        { paged: false, scope: 'base', attributes: [this.attribute] },
+        { paged: false, scope: 'base', attributes },
         dn
       )) as SearchResult;
-      const entry = res.searchEntries[0];
-      return entry ? valuesOf(entry, this.attribute)[0] : undefined;
+      return res.searchEntries[0];
     } catch (err) {
       if (extractLdapCode(err) === 32) return undefined;
       throw err;
@@ -1082,8 +1140,18 @@ export default class LdapRuleGroups extends DmPlugin {
    * `core/ldap/departmentSync` follows is left to {@link followOrganization},
    * once the links of its accounts name it as it now is: recomputed now, its
    * groups would lose every account of the subtree until then.
+   *
+   * @param oldDn the entry's DN before
+   * @param newDn its DN now
+   * @param skipped whether the writes of the accounts naming the entry were
+   *   skipped (`renameCascade`): the groups whose rule named the new DN
+   *   already, one deleted earlier say, gain these accounts as well
    */
-  private async followRename(oldDn: string, newDn: string): Promise<void> {
+  private async followRename(
+    oldDn: string,
+    newDn: string,
+    skipped = false
+  ): Promise<void> {
     const trash = this.config.trash_base;
     if (trash && (inBranch(oldDn, trash) || inBranch(newDn, trash))) {
       if (inBranch(oldDn, trash) && !inBranch(newDn, trash))
@@ -1091,7 +1159,12 @@ export default class LdapRuleGroups extends DmPlugin {
       return;
     }
     if (this.followedByDepartmentSync(oldDn)) return;
-    await this.rebaseRules(oldDn, newDn, true);
+    await this.rebaseRules(oldDn, newDn, !skipped);
+    if (skipped)
+      await this.recomputeWhere(
+        rule => namedDns(rule).some(dn => inBranch(dn, newDn)),
+        `${oldDn} was renamed to ${newDn}`
+      );
   }
 
   /**
@@ -1106,25 +1179,38 @@ export default class LdapRuleGroups extends DmPlugin {
     newDn: string
   ): Promise<void> {
     await this.rebaseRules(oldDn, newDn, false);
-    const context = this.context();
-    if (!context) return;
     // In the subtree, or above it, where it was or where it is now
     const touched = (org: string): boolean =>
       inBranch(org, newDn) || inBranch(oldDn, org) || inBranch(newDn, org);
+    await this.recomputeWhere(
+      rule =>
+        rule.conditions.some(
+          c => c.field === 'organization' && touched(String(c.value))
+        ),
+      `${oldDn} moved to ${newDn}`
+    );
+  }
+
+  /**
+   * Recompute the rule groups whose rule is concerned, one after the other.
+   *
+   * @param concerned tells it of a rule
+   * @param after what happened, for the log of a group that fails
+   */
+  private async recomputeWhere(
+    concerned: (rule: MembershipRule) => boolean,
+    after: string
+  ): Promise<void> {
+    const context = this.context();
+    if (!context) return;
     for (const group of await this.ruleGroups(true)) {
       const rule = this.storedRule(group, context);
-      if (!rule) continue;
-      if (
-        !rule.conditions.some(
-          c => c.field === 'organization' && touched(String(c.value))
-        )
-      )
-        continue;
+      if (!rule || !concerned(rule)) continue;
       try {
         await this.recompute(group, rule);
       } catch (err) {
         this.logger.warn(
-          `${this.name}: ${group.dn} not recomputed after ${oldDn} moved to ${newDn}: ${String(err)}`
+          `${this.name}: ${group.dn} not recomputed after ${after}: ${String(err)}`
         );
       }
     }

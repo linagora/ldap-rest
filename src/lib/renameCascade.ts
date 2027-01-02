@@ -11,10 +11,15 @@ import type { Request, Response } from 'express';
 
 import type DmPlugin from '../abstract/plugin.js';
 
-import { changeContext, type ChangeContext } from './changeContext.js';
+import {
+  changeContext,
+  setRenameCascade,
+  type ChangeContext,
+} from './changeContext.js';
 import { ConflictError, NotFoundError } from './errors.js';
 import { multiStatus } from './expressFormatedResponses.js';
-import { normalizeDn } from './utils.js';
+import type HookBus from './hookBus.js';
+import { normalizeDn, rdnValue } from './utils.js';
 
 /** A reference to the renamed entry, as the rewriter finds it */
 export type Reference = unknown;
@@ -77,12 +82,15 @@ export interface RenameCascade {
   /** The rewriter, `null` when none is loaded */
   rules: ReferenceRewriter | null;
   /**
-   * Whether the directory holds a DN, read as the server: a read as the
-   * caller would hide, or refuse, an entry the rename was already judged on
+   * The DN of an entry as the directory spells it, undefined when it holds
+   * none. Read as the server: a read as the caller would hide, or refuse, an
+   * entry the rename was already judged on
    */
-  exists(dn: string): Promise<boolean>;
+  storedDn(dn: string): Promise<string | undefined>;
   /** The rename itself, already authorized */
   rename(): Promise<unknown>;
+  /** Where the end of the rewrite is announced */
+  hookBus: HookBus;
   req: Request;
 }
 
@@ -97,22 +105,26 @@ export async function renameWithReferences(
 ): Promise<RenameOutcome> {
   const { dn, newDn, label, rules, req } = cascade;
   const sameName = normalizeDn(dn) === normalizeDn(newDn);
-  const source = await cascade.exists(dn);
-  const target = sameName ? source : await cascade.exists(newDn);
+  const source = await cascade.storedDn(dn);
+  const target = sameName ? source : await cascade.storedDn(newDn);
   let references: Reference[] = [];
   let rights: RewriteRights = { as: 'caller', req };
 
   if (sameName) {
-    // Re-issuing a rename that already happened, onto the very DN the
-    // references were rewritten to: nothing to do, and a 200 makes a retry
-    // safe
     if (!source) throw new NotFoundError(`${label} not found`);
+    // Another spelling of the same DN, `boss` into `Boss`: the directory
+    // compares DNs without case, so no reference needs rewriting. Spelled so
+    // already, it is a rename that already happened: nothing to do, and a 200
+    // makes a retry safe
+    if (rdnValue(source) !== rdnValue(newDn)) await cascade.rename();
   } else if (source) {
     if (target)
       throw new ConflictError(`${label} "${cascade.newName}" already exists`);
     // Asked while the old DN is still live: afterwards nothing answers for
     // it
     references = (await rules?.findReferences(dn)) || [];
+    // Before the rename: its own write carries the mark too
+    setRenameCascade(req);
     // The commit point: a failure here leaves the directory untouched
     await cascade.rename();
     // The rename was authorized, and the entries naming it are often outside
@@ -122,17 +134,32 @@ export async function renameWithReferences(
     // The rename happened and the rewrite did not finish: the same request
     // is the repair. With the caller's rights: nothing proves that the entry
     // at the new DN is the one renamed, and the server's would hand an account
-    // of theirs the groups and roles still naming a deleted one
+    // of theirs the groups and roles still naming a deleted one. Not marked
+    // nor announced as a rename for the same reason: a plugin would hand it
+    // what it keeps under the old DN (the rules of `ruleGroups`), and follows
+    // each rewrite on its own instead
     references = (await rules?.findReferences(dn)) || [];
   } else {
     throw new NotFoundError(`${label} not found`);
   }
 
-  const report =
-    rules && references.length > 0
-      ? await rules.rewriteReferences(references, dn, newDn, rights)
-      : { updated: 0, failed: [] };
-  return { dn: newDn, updated: report.updated, failed: report.failed };
+  try {
+    const report =
+      rules && references.length > 0
+        ? await rules.rewriteReferences(references, dn, newDn, rights)
+        : { updated: 0, failed: [] };
+    return { dn: newDn, updated: report.updated, failed: report.failed };
+  } finally {
+    // Whatever became of the rewrite: the entry has its new name, and no
+    // retry announces it
+    if (source && !sameName)
+      await cascade.hookBus.notifyAndWait(
+        'onReferencesRewritten',
+        dn,
+        newDn,
+        changeContext(req)
+      );
+  }
 }
 
 /**

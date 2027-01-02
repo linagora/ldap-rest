@@ -338,6 +338,17 @@ describe('James and groups', () => {
       await deleteTeamMailbox(dn, 'tm-renamed', 'mlalice');
     });
 
+    it('keeps the mailbox of a group renamed in case only (#1034)', async () => {
+      const dn = await addGroup('tm-case', 'teamMailbox');
+      await reached(created('tm-case'));
+      calls.length = 0;
+      await groups.renameGroup(dn, dn.replace('tm-case', 'TM-Case'));
+      await settle();
+
+      expect(groupCalls()).to.deep.equal([]);
+      await deleteTeamMailbox(dn, 'tm-case', 'mlalice');
+    });
+
     it('leaves a group out of the quota, forward and delegation hooks', async () => {
       const dn = await addGroup('tm-hooks', 'teamMailbox');
       await reached(created('tm-hooks'));

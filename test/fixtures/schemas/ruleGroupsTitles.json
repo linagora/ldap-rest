@@ -1,0 +1,19 @@
+{
+  "strict": false,
+  "entity": {
+    "name": "rgTitle",
+    "mainAttribute": "cn",
+    "objectClass": ["top", "twakePosition"],
+    "singularName": "rgtitle",
+    "pluralName": "rgtitles",
+    "base": "ou=rgtitles,__ldap_base__"
+  },
+  "attributes": {
+    "objectClass": {
+      "type": "array",
+      "required": true,
+      "default": ["top", "twakePosition"]
+    },
+    "cn": { "type": "string", "required": true, "role": "identifier" }
+  }
+}

@@ -137,9 +137,15 @@ linked to that organization (see
   Each rule is read again just before it is rewritten, so two moves at once
   (an organization and one below it) each keep the other's rewrite.
   The answer of an account's rename does not count its rule groups in
-  `referencesUpdated` nor `referencesFailed`: they follow on their own,
-  except a group whose stored rule is invalid, left as it is with a warning in
-  the log.
+  `referencesUpdated` nor `referencesFailed`; a group whose stored rule is
+  invalid is left as it is, with a warning in the log.
+- **Renamed through its route** (`/rename` of a flat entity or a group): the
+  rewrites of the references are not followed one by one. Once they are all
+  made, the rules and their groups follow, before the rename answers, and a
+  group keeps its members meanwhile. After a `207`, an account left on the
+  old name is out of these groups; the retry that rewrites it brings it back.
+  A server stopped before the end leaves the rules on the old name, which no
+  retry repairs: save these rules again.
 - **An organization moved** with `core/ldap/departmentSync` loaded: the
   account writes of the move are not followed one by one. Once every link
   names the subtree as it now is, the rules are rewritten and each rule group
