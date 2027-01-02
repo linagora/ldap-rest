@@ -226,8 +226,8 @@ The address of the mailbox and of its members is read from `--mail-attribute`
 option such as `member;lang-en` included.
 
 The writes to one group reach James one after the other. A deleted
-user stays in the team mailboxes it belonged to: once its entry is gone, its
-address cannot be read.
+user leaves the group, and stays a member of the mailbox in James: once its
+entry is gone, its address cannot be read.
 
 ## API Endpoints Used
 

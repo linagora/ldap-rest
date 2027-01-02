@@ -300,7 +300,8 @@ export interface SchemaAttribute {
    * For a `pointer`, or a list of them: what deleting the entry it points at
    * does to the reference. `restrict` refuses the deletion while any entry
    * still references it; `remove` takes the deleted DN out of the attribute;
-   * `ignore` (the default) leaves the reference dangling.
+   * `ignore` leaves the reference dangling. The default is `remove` for an
+   * attribute carrying the `members` role, `ignore` for any other.
    */
   referentialIntegrity?: 'restrict' | 'remove' | 'ignore';
   /**
