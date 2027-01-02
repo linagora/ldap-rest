@@ -642,8 +642,7 @@ export default class LdapDepartmentSync extends DmPlugin {
           [],
           this.replaceDnTail(dn, newDn, oldDn),
           dn,
-          undefined,
-          context
+          { as: 'server', context, withComputed: true }
         );
         updated += report.updated;
         tally.updated += report.updated;

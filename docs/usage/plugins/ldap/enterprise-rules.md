@@ -187,7 +187,9 @@ pointer's `branch` tells the plugin which deletions concern it:
 
 Whatever `referentialIntegrity` says, the flat `rename` route and an
 organization's move ([details](organizations.md#move-organization)) point
-every reference found this way at the new DN.
+every reference found this way at the new DN, with the server's rights too. Only
+the retry of a rename writes with its caller's
+([details](flat-generic.md#rename-entry)).
 
 `deleteGuard: "nonEmpty"` refuses to delete a group that still has members.
 The placeholder member some directories keep to satisfy `groupOfNames`
