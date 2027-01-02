@@ -9725,7 +9725,7 @@
             }
           },
           "409": {
-            "description": "The identifier is already taken.",
+            "description": "The identifier is already taken, or a loaded schema names the\nentry's DN as a state or a default (see \"Renaming a DN a schema\nnames\" in the flat-generic documentation).\n",
             "content": {
               "application/json": {
                 "schema": {

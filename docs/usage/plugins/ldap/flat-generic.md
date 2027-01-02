@@ -553,7 +553,8 @@ references other entries hold to the old DN at the new one: group members and
 owners, and every pointer a loaded schema declares towards this branch. This
 needs [core/ldap/enterpriseRules](enterprise-rules.md); without it the entry
 is renamed and nothing else changes. `newId` is a value, not a DN; it is held
-to the schema's rule and refused (`409`) when already taken.
+to the schema's rule and refused (`409`) when already taken, or when a loaded
+schema names the entry's DN ([below](#renaming-a-dn-a-schema-names)).
 
 - `200 { "success": true, "dn": "uid=bob,…", "referencesUpdated": 3 }` once
   every reference is rewritten.
@@ -565,6 +566,23 @@ to the schema's rule and refused (`409`) when already taken.
 
 A group is renamed the same way
 ([details](groups.md#rename-group)).
+
+#### Renaming a DN a schema names
+
+An entry whose DN a loaded schema names in `states` or as a `default` (an account
+state, say) is not renamed (`409`).
+
+- A default, or a state other than `enabled`: change the schema, restart, rename.
+- The `enabled` state: accounts still carrying the old DN after a restart are
+  refused by [core/auth/authzLinid1](../auth/authz-linid1.md). Either change the
+  schema, the entry and the accounts directly in the directory with the server
+  stopped, or send the rename through an instance running the new schema without
+  that plugin, closed to clients.
+
+A rename left half done (`207`) before this refusal gets the `409` too; the
+reverse rename, back to the name the schema knows, is allowed and repairs it
+(sent by an administrator whose account was not rewritten, or through an instance
+without `authzLinid1`).
 
 ### Delete Entry
 

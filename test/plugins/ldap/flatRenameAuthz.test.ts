@@ -43,6 +43,7 @@ describe('Flat entity rename, authorization', function () {
   let base: string;
   let userBranch: string;
   let orgDn: string;
+  let statusBranch: string;
   const READER = 'rename.reader';
   const WRITER = 'rename.writer';
   const ALICE = 'authz.alice';
@@ -59,6 +60,7 @@ describe('Flat entity rename, authorization', function () {
     base = process.env.DM_LDAP_BASE as string;
     userBranch = `ou=users,${base}`;
     orgDn = `ou=RenameAuthzOrg,${base}`;
+    statusBranch = `ou=twakeAccountStatus,ou=nomenclature,${base}`;
 
     previousConfig = process.env.DM_AUTHZ_PER_BRANCH_CONFIG;
     previousTtl = process.env.DM_AUTHZ_PER_BRANCH_CACHE_TTL;
@@ -66,8 +68,14 @@ describe('Flat entity rename, authorization', function () {
       default: { read: false, write: false, delete: false },
       users: {
         // May look, may not touch: the case the missing request hid.
-        [READER]: { [userBranch]: { read: true, write: false, delete: false } },
-        [WRITER]: { [userBranch]: { read: true, write: true, delete: true } },
+        [READER]: {
+          [userBranch]: { read: true, write: false, delete: false },
+          [statusBranch]: { read: true, write: false, delete: false },
+        },
+        [WRITER]: {
+          [userBranch]: { read: true, write: true, delete: true },
+          [statusBranch]: { read: true, write: true, delete: true },
+        },
       },
       groups: {},
     });
@@ -75,7 +83,10 @@ describe('Flat entity rename, authorization', function () {
 
     server = new DM();
     await server.ready;
-    server.config.ldap_flat_schema = ['./static/schemas/twake/users.json'];
+    server.config.ldap_flat_schema = [
+      './static/schemas/twake/users.json',
+      './static/schemas/twake/nomenclature/twakeAccountStatus.json',
+    ];
 
     await server.ldap
       .add(orgDn, {
@@ -160,6 +171,22 @@ describe('Flat entity rename, authorization', function () {
     expect(res.body.error).to.equal('Permission denied on this branch');
     expect(await exists(`uid=${ALICE},${userBranch}`)).to.equal(true);
     expect(await exists(`uid=${ALICE}2,${userBranch}`)).to.equal(false);
+  });
+
+  it('should not name the schema to a caller who may not rename', async () => {
+    const renameState = (user: string): supertest.Test =>
+      request
+        .post('/api/v1/ldap/accountStatuses/active/rename')
+        .set('X-Test-User', user)
+        .type('json')
+        .send({ newId: 'renamed' });
+
+    const refused = await renameState(READER);
+    expect(refused.status, JSON.stringify(refused.body)).to.equal(403);
+    expect(refused.body.error).to.equal('Permission denied on this branch');
+
+    const named = await renameState(WRITER);
+    expect(named.status, JSON.stringify(named.body)).to.equal(409);
   });
 
   it('should let a caller with write permission through', async () => {
