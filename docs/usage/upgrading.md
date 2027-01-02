@@ -42,12 +42,12 @@ them:
 
 - Leave out the placeholder (`--group-dummy-user`, `cn=fakeuser` by default):
   it has no entry, so the script lists it.
-- The directory refuses to remove the last member of a group (`65
-objectClassViolation`). Add the placeholder in the same change, or delete the
-  team mailbox if it is no longer used:
+- The directory refuses to remove the last member of a group
+  (`65 objectClassViolation`). Add the placeholder in the same change, or delete
+  the team mailbox if it is no longer used:
 
   ```ldif
-  dn: cn=support,ou=mailboxes,dc=example,dc=com
+  dn: cn=support,ou=teammailboxes,dc=example,dc=com
   changetype: modify
   add: member
   member: cn=fakeuser
@@ -56,8 +56,8 @@ objectClassViolation`). Add the placeholder in the same change, or delete the
   member: uid=gone,ou=users,dc=example,dc=com
   ```
 
-To keep the former behaviour, set `"referentialIntegrity":
-"ignore"` on the attribute.
+To keep the former behaviour, set `"referentialIntegrity": "ignore"` on the
+attribute.
 
 ## From 2.15.6
 
