@@ -28,6 +28,37 @@ and `403` when there is none. Give `read` on an organization to the tokens that
 need this route
 ([details](plugins/auth/authz-dynamic.md#security-considerations)).
 
+### Members of team mailboxes
+
+**Who is affected:** a deployment that loads `twake/teamMailboxes.json`, or a
+schema giving an attribute the `members` role outside `--ldap-group-base`, on a
+directory whose `refint` overlay does not cover that attribute.
+
+An account deleted from now on leaves these members
+([details](plugins/ldap/enterprise-rules.md#deletion-and-references)). Those
+deleted before are still listed: find them with
+[this script](#links-to-deleted-accounts), with `for attr in member`, and remove
+them:
+
+- Leave out the placeholder (`--group-dummy-user`, `cn=fakeuser` by default):
+  it has no entry, so the script lists it.
+- The directory refuses to remove the last member of a group
+  (`65 objectClassViolation`). Add the placeholder in the same change, or delete
+  the team mailbox if it is no longer used:
+
+  ```ldif
+  dn: cn=support,ou=teammailboxes,dc=example,dc=com
+  changetype: modify
+  add: member
+  member: cn=fakeuser
+  -
+  delete: member
+  member: uid=gone,ou=users,dc=example,dc=com
+  ```
+
+To keep the former behaviour, set `"referentialIntegrity": "ignore"` on the
+attribute.
+
 ## From 2.15.6
 
 ### The Docker image is based on Debian, without npm
