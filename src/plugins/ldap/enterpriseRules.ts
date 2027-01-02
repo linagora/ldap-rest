@@ -195,6 +195,44 @@ function allValues(entry: AttributesList | null, name: string): string[] {
 }
 
 /**
+ * The values of an attribute an entry keeps through a modify: those it
+ * neither replaces nor deletes. A value it adds does not take the place of
+ * the stored ones.
+ *
+ * @param current entry as stored
+ * @param name attribute name, in any case
+ * @param changes the modify
+ * @returns the values kept, under every spelling of the attribute
+ */
+function keptValues(
+  current: AttributesList,
+  name: string,
+  changes: ModifyRequest
+): string[] {
+  const deleted: [string, string[]][] = Array.isArray(changes.delete)
+    ? changes.delete.map(key => [key, []])
+    : Object.entries(changes.delete || {}).map(([key, value]) => [
+        key,
+        valueList(value),
+      ]);
+  // One description at a time: a change to `mail` leaves `mail;lang-en`
+  return Object.entries(current)
+    .filter(([key]) => spells(key, name))
+    .flatMap(([key, value]) => {
+      const same = (other: string): boolean =>
+        other.toLowerCase() === key.toLowerCase();
+      if (Object.keys(changes.replace || {}).some(same)) return [];
+      const gone = deleted.filter(([other]) => same(other));
+      // Naming no value, a delete removes the attribute
+      if (gone.some(([, values]) => values.length === 0)) return [];
+      const removed = gone.flatMap(([, values]) =>
+        values.map(v => v.toLowerCase())
+      );
+      return valueList(value).filter(v => !removed.includes(v.toLowerCase()));
+    });
+}
+
+/**
  * Respell, in place, the keys that name a schema attribute in another case
  * (`MAIL` for `mail`) the way the schema does, so that the rewrites reading
  * values by name — the path, the defaults, the sizes — find them. A key with
@@ -544,6 +582,15 @@ export default class LdapEnterpriseRules extends DmPlugin {
     }
   }
 
+  /**
+   * Whether an organization link names the transit branch itself: as for the
+   * authorization plugins, an organization below it is like any other
+   */
+  private isInTransit(link: string | undefined): boolean {
+    const transit = String(this.config.authz_transit_branch ?? '').trim();
+    return !!transit && !!link && normalizeDn(link) === normalizeDn(transit);
+  }
+
   hooks: Hooks = {
     ldapaddrequest: async ([dn, entry, req]) => {
       const entity = this.resolveEntity(dn);
@@ -591,19 +638,28 @@ export default class LdapEnterpriseRules extends DmPlugin {
       // the addresses already stored were never re-examined against the
       // organization now responsible for them — `/move` walked straight past
       // the domain rule this plugin exists to enforce. When the link changes,
-      // the stored mail-scoped values are checked as if they had been sent.
+      // the stored mail-scoped values the write keeps are checked as if they
+      // had been sent.
       // Whatever the spelling of the keys: `TWAKEDEPARTMENTLINK` moves the
-      // entry as surely
+      // entry as surely. Not on the way into transit: the claim checks them
+      // against the organization receiving the entry.
       const linkAttr = roleAttribute(entity.schema, 'organizationLink');
       const toCheck: AttributesList = { ...submitted };
       const sent = (name: string): boolean =>
         Object.keys(toCheck).some(key => spells(key, name));
-      if (linkAttr && sent(linkAttr) && current) {
+      if (
+        linkAttr &&
+        sent(linkAttr) &&
+        current &&
+        !this.isInTransit(allValues(submitted, linkAttr)[0])
+      ) {
         for (const [name, attr] of Object.entries(entity.schema.attributes)) {
           if (!attr.mailDomainScope) continue;
-          if (sent(name)) continue;
-          const stored = allValues(current, name);
-          if (stored.length) toCheck[name] = stored;
+          const kept = keptValues(current, name, changes);
+          if (kept.length)
+            toCheck[name] = [
+              ...new Set([...valueList(submitted[name]), ...kept]),
+            ];
         }
       }
 

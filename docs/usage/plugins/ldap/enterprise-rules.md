@@ -93,6 +93,11 @@ the tree. `directory` accepts any domain declared anywhere. When nobody
 declares a domain, no restriction applies; a domain entry whose name is `*`
 authorises every domain.
 
+Changing an entry's organization checks the addresses it already holds against
+the new one, except on the way into [transit](../auth/authz-linid1.md#transit-handing-an-entry-over):
+the claim checks them, against the organization receiving the entry. A claim
+may send a new address with the link, in one write.
+
 The host is taken after the **last** `@`, so a domain that merely ends with an
 authorised one (`evil-example.org` against `example.org`) is refused.
 `allowSubdomains` is what lets a distribution list live at
