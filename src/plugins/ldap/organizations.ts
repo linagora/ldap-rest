@@ -157,6 +157,7 @@ import {
   type OrganizationOptions,
 } from './ldap.options.js';
 import type LdapDepartmentSync from './departmentSync.js';
+import type LdapEnterpriseRules from './enterpriseRules.js';
 import type { FollowReport } from './departmentSync.js';
 
 export default class LdapOrganizations extends DmPlugin {
@@ -678,6 +679,16 @@ export default class LdapOrganizations extends DmPlugin {
      *         schema: { $ref: '#/components/schemas/Error' }
      *   '404':
      *     description: Source or target organization not found.
+     *     content:
+     *       application/json:
+     *         schema: { $ref: '#/components/schemas/Error' }
+     *   '409':
+     *     description: |
+     *       With `core/ldap/enterpriseRules`, an account or a group attached
+     *       to the organization, or below it, holds an address of a mail
+     *       domain it could not use after the move. Nothing is moved. The
+     *       body carries `code: mailDomain`, the `attribute` and `value`
+     *       refused, and the authorised `domains`.
      *     content:
      *       application/json:
      *         schema: { $ref: '#/components/schemas/Error' }
@@ -1649,8 +1660,14 @@ export default class LdapOrganizations extends DmPlugin {
       );
     }
 
-    // Perform the LDAP modifyDN operation, then follow it
     const sync = this.follower();
+    // Before the rename: refused after it, the link of an entry would stay on
+    // a DN that no longer exists
+    const rules = this.server.loadedPlugins['ldapEnterpriseRules'] as
+      LdapEnterpriseRules | undefined;
+    await rules?.checkOrganizationMove(dn, newDn);
+
+    // Perform the LDAP modifyDN operation, then follow it
     let report: FollowReport;
     try {
       report = await sync.moveAndFollow(

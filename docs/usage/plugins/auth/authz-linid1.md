@@ -313,6 +313,10 @@ an administrator who writes that branch.
   and nothing on the transit branch: an administrator only lets go of what
   they manage. Handing an account over to an organization one does not manage
   is two steps: put it in transit, then its new administrator claims it.
+- The [mail domain rule](../ldap/enterprise-rules.md#mail-domains) applies at
+  the claim, not when the entry is put in transit: an address the receiving
+  organization does not allow is refused (`409`), unless the claim sends a new
+  one with the link, in the same `PUT`.
 - Any other change to an entry in transit, not claiming it (attributes,
   password, status, deletion), is judged as before: on the transit branch
   for an entry attached to it, on its parent branch for one attached to
