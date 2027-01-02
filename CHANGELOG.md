@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+### Security
+
+- `core/auth/authzPerRoute`: a trailing slash no longer opens a route the rules
+  refuse
+  ([details](docs/usage/plugins/auth/authz-per-route.md#rule-syntax)).
+- `core/auth/authzDynamic`: `organizations/top` is held to the token's branches
+  ([details](docs/usage/plugins/auth/authz-dynamic.md#security-considerations)).
+
+### Fixed
+
+- `core/ldap/organizations`: creating an organization out of the organization
+  tree answers 400.
+
 ## v2.16.0 (2027-01-01)
 
 ### Security
