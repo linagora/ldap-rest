@@ -572,7 +572,8 @@ A group is renamed the same way
 An entry whose DN a loaded schema names in `states` or as a `default` (an account
 state, say) is not renamed (`409`).
 
-- A default, or a state other than `enabled`: change the schema, restart, rename.
+- A default, or a state other than `enabled`: make the schema name the new
+  DN, restart, rename.
 - The `enabled` state: accounts still carrying the old DN after a restart are
   refused by [core/auth/authzLinid1](../auth/authz-linid1.md). Either change the
   schema, the entry and the accounts directly in the directory with the server

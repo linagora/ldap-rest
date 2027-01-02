@@ -13,7 +13,8 @@ import supertest from 'supertest';
 import { DM } from '../../../src/bin';
 import LdapFlatGeneric from '../../../src/plugins/ldap/flatGeneric';
 import LdapEnterpriseRules from '../../../src/plugins/ldap/enterpriseRules';
-import { schemaNaming } from '../../../src/lib/entityBindings';
+import { declaredState } from '../../../src/config/schema';
+import { entityBindings, schemaNaming } from '../../../src/lib/entityBindings';
 import { skipIfMissingEnvVars, LDAP_ENV_VARS } from '../../helpers/env';
 
 describe('Flat entity rename, DN named by a schema', function () {
@@ -184,6 +185,13 @@ describe('Flat entity rename, DN named by a schema', function () {
     const request = await start(STATE);
     const res = await rename(request, STATE, STATE.toUpperCase());
     expect(res.status, JSON.stringify(res.body)).to.equal(200);
+    // The account still reads as the state the schema declares
+    const { twakeAccountStatus } = entityBindings(server).find(
+      ({ label }) => label === 'user'
+    )!.schema.attributes;
+    expect(declaredState(twakeAccountStatus, await statusOfAlice())).to.equal(
+      stateDn(STATE)
+    );
   });
 
   it('renames once the schema names the new DN', async () => {
