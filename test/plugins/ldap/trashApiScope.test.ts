@@ -34,6 +34,8 @@ import Storage from '../../../src/plugins/storage';
 import TrashPlugin from '../../../src/plugins/ldap/trash';
 import TrashApi from '../../../src/plugins/ldap/trashApi';
 import { trashDnFor, trashSlotId } from '../../../src/lib/trashSlot';
+import { decodeSnapshot, encodeSnapshot } from '../../../src/lib/trashSnapshot';
+import { normalizeDn } from '../../../src/lib/utils';
 import { skipIfMissingEnvVars } from '../../helpers/env';
 
 class TestAuthPlugin extends AuthBase {
@@ -483,8 +485,13 @@ describe('Trash API scope (by organization)', function () {
       `${outsiders},${process.env.DM_LDAP_GROUP_BASE}`;
     const created: string[] = [];
 
-    const account = async (uid: string, org: string): Promise<void> => {
+    const account = async (
+      uid: string,
+      org: string,
+      extra: AttributesList = {}
+    ): Promise<void> => {
       await server.ldap.add(dnOf(uid), {
+        ...extra,
         objectClass: ['top', 'twakeAccount', 'twakeWhitePages'],
         uid,
         cn: uid,
@@ -530,13 +537,14 @@ describe('Trash API scope (by organization)', function () {
       expect(list.status).to.equal(200);
       expect(ids(list)).to.not.include(idOf(uid));
     };
-    const restoreAs = async (uid: string, admin: string): Promise<void> => {
+    const restoreAs = async (uid: string, admin: string): Promise<unknown> => {
       const list = await request.get('/api/v1/trash').set(as(admin));
       expect(ids(list)).to.include(idOf(uid));
       const res = await request
         .post(`/api/v1/trash/${idOf(uid)}/restore`)
         .set(as(admin));
       expect(res.status, JSON.stringify(res.body)).to.equal(200);
+      return res.body;
     };
 
     before(async () => {
@@ -637,6 +645,181 @@ describe('Trash API scope (by organization)', function () {
       expect(await values(groupDn(), 'member')).to.not.include(dnOf(uid));
       await restoreAs(uid, ADMIN_SUB);
       expect(await values(groupDn(), 'member')).to.include(dnOf(uid));
+    });
+
+    it('of its own, on itself, comes back with it', async () => {
+      const uid = `${tag}.itself`;
+      await account(uid, orgA, { twakeDelegatedUsers: dnOf(uid) });
+      await trash(uid);
+      expect(await restoreAs(uid, ADMIN_A)).to.deep.equal({
+        restored: dnOf(uid),
+      });
+      expect(await values(dnOf(uid), 'twakeDelegatedUsers')).to.deep.equal([
+        dnOf(uid),
+      ]);
+    });
+
+    it('is looked up once for all the members of a group gone', async () => {
+      const members = [1, 2, 3].map(i => `${tag}.shared${i}`);
+      const gone = `cn=${tag}shared,${process.env.DM_LDAP_GROUP_BASE}`;
+      for (const uid of members) await account(uid, orgA);
+      await server.ldap.add(gone, {
+        objectClass: ['top', 'groupOfNames', 'twakeStaticGroup'],
+        cn: `${tag}shared`,
+        member: [...members.map(dnOf), dnOf(ADMIN_B)],
+        twakeDepartmentLink: orgB,
+        twakeDepartmentPath: tag,
+      });
+      for (const uid of members) await trash(uid);
+      await server.ldap.system.delete(gone);
+      const search = server.ldap.system.search;
+      const seen: string[] = [];
+      server.ldap.system.search = ((options, at) => {
+        if (at === gone) seen.push('dn');
+        if (String(options.filter).includes('entryUUID')) seen.push('id');
+        return search(options, at);
+      }) as typeof search;
+      try {
+        const list = await request.get('/api/v1/trash').set(as(ADMIN_A));
+        expect(ids(list)).to.include.members(members.map(idOf));
+      } finally {
+        server.ldap.system.search = search;
+      }
+      expect(seen).to.deep.equal(['dn', 'id']);
+    });
+
+    describe('on an organization that changed meanwhile', () => {
+      let parent: string;
+      beforeEach(() => {
+        parent = orgA;
+      });
+      const moving = (): string => `ou=${tag}Moving,${parent}`;
+      const organizations: string[] = [];
+
+      /** Trash an account of organization A, administering one below it */
+      const trashAdministrator = async (uid: string): Promise<void> => {
+        await account(uid, orgA);
+        await server.ldap.add(moving(), {
+          objectClass: ['top', 'organizationalUnit', 'twakeDepartment'],
+          ou: `${tag}Moving`,
+          twakeDepartmentPath: `${tag}OrgA / ${tag}Moving`,
+          twakeLocalAdminLink: [dnOf(uid), dnOf(ADMIN_ALL)],
+        });
+        organizations.push(moving());
+        await trash(uid, moving());
+      };
+      const moveTo = async (dn: string): Promise<void> => {
+        await server.ldap.system.move(moving(), dn);
+        organizations.push(dn);
+      };
+
+      afterEach(async () => {
+        for (const dn of organizations.splice(0))
+          await server.ldap.system.delete(dn).catch(() => undefined);
+      });
+
+      it('comes back under its new name', async () => {
+        const uid = `${tag}.orgrenamed`;
+        const renamed = `ou=${tag}Renamed,${orgA}`;
+        await trashAdministrator(uid);
+        await moveTo(renamed);
+        expect(await restoreAs(uid, ADMIN_A)).to.deep.equal({
+          restored: dnOf(uid),
+        });
+        expect(await values(renamed, 'twakeLocalAdminLink')).to.include(
+          dnOf(uid)
+        );
+      });
+
+      it('is judged where the organization is now', async () => {
+        const uid = `${tag}.orgmoved`;
+        const moved = `ou=${tag}Moving,${orgB}`;
+        await trashAdministrator(uid);
+        await moveTo(moved);
+        await expectHidden(uid, ADMIN_A);
+        expect(await values(moved, 'twakeLocalAdminLink')).to.not.include(
+          dnOf(uid)
+        );
+        expect(await restoreAs(uid, ADMIN_ALL)).to.deep.equal({
+          restored: dnOf(uid),
+        });
+        expect(await values(moved, 'twakeLocalAdminLink')).to.include(
+          dnOf(uid)
+        );
+      });
+
+      it('is judged on the DN recorded without an identifier', async () => {
+        const uid = `${tag}.orgunknown`;
+        parent = orgB;
+        await trashAdministrator(uid);
+        await moveTo(`ou=${tag}Renamed,${orgB}`);
+        const record = ['trash', normalizeDn(trashDnOf(uid))] as const;
+        const snapshot = decodeSnapshot(await storage.store.get(...record))!;
+        for (const reference of snapshot.references) delete reference.entryUUID;
+        await storage.store.set(
+          ...record,
+          encodeSnapshot(snapshot),
+          Date.now() + 60_000
+        );
+        // Neither restored, purged nor listed
+        await expectHidden(uid, ADMIN_A);
+        expect(await restoreAs(uid, ADMIN_ALL)).to.deep.equal({
+          restored: dnOf(uid),
+          missingReferences: [
+            { attribute: 'twakeLocalAdminLink', dn: moving() },
+          ],
+        });
+      });
+
+      it('refuses a restore while the organization cannot be looked up', async () => {
+        const uid = `${tag}.orgunread`;
+        await trashAdministrator(uid);
+        const search = server.ldap.system.search;
+        server.ldap.system.search = ((options, at) =>
+          at === moving()
+            ? Promise.reject(new Error('directory unavailable'))
+            : search(options, at)) as typeof search;
+        try {
+          const res = await request
+            .post(`/api/v1/trash/${idOf(uid)}/restore`)
+            .set(as(ADMIN_A));
+          expect(res.status, JSON.stringify(res.body)).to.equal(503);
+        } finally {
+          server.ldap.system.search = search;
+        }
+        await restoreAs(uid, ADMIN_A);
+      });
+
+      it('is named to who writes where the organization was', async () => {
+        const uid = `${tag}.orggone`;
+        await trashAdministrator(uid);
+        await server.ldap.system.delete(moving());
+        expect(await restoreAs(uid, ADMIN_A)).to.deep.equal({
+          restored: dnOf(uid),
+          missingReferences: [
+            { attribute: 'twakeLocalAdminLink', dn: moving() },
+          ],
+        });
+      });
+
+      it('is counted, unnamed, to who could not read its holder', async () => {
+        const uid = `${tag}.groupgone`;
+        const gone = `cn=${tag}gone,${process.env.DM_LDAP_GROUP_BASE}`;
+        await account(uid, orgA);
+        await server.ldap.add(gone, {
+          objectClass: ['top', 'groupOfNames', 'twakeStaticGroup'],
+          cn: `${tag}gone`,
+          member: [dnOf(uid), dnOf(ADMIN_B)],
+          twakeDepartmentLink: orgB,
+          twakeDepartmentPath: tag,
+        });
+        await trash(uid);
+        await server.ldap.system.delete(gone);
+        expect(await restoreAs(uid, ADMIN_A)).to.deep.equal({
+          restored: dnOf(uid),
+          otherMissingReferences: 1,
+        });
+      });
     });
   });
 

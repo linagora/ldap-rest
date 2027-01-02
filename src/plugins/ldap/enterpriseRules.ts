@@ -84,6 +84,7 @@ import { extractLdapCode } from '../../lib/ldapCodes.js';
 import { emailDomain } from '../../lib/mailDomains.js';
 import { currentOperation } from '../../lib/operation.js';
 import { currentRequest } from '../../lib/requestContext.js';
+import { ENTRY_ID_ATTRIBUTE } from '../../lib/trashSlot.js';
 
 /**
  * One attribute of one entity that may hold the DN of another entry, as the
@@ -125,6 +126,8 @@ export interface DnReference {
   values: string[];
   /** True when the schema declares a list rather than a single value */
   multiValued: boolean;
+  /** `entryUUID` of that entry, when the directory shows one */
+  entryUUID?: string;
 }
 
 /** What a reference rewrite did, and what it could not do. */
@@ -1838,7 +1841,7 @@ export default class LdapEnterpriseRules extends DmPlugin {
           paged: false,
           scope: 'sub',
           filter: `(${candidate.name}=${escapeLdapFilter(dn)})`,
-          attributes: ['dn', candidate.name],
+          attributes: ['dn', candidate.name, ENTRY_ID_ATTRIBUTE],
           includeTrash: true,
         },
         candidate.binding.base
@@ -1886,11 +1889,13 @@ export default class LdapEnterpriseRules extends DmPlugin {
             const key = `${asDn(holder)} ${candidate.name.toLowerCase()}`;
             if (seen.has(key)) continue;
             seen.add(key);
+            const [entryUUID] = entryValues(entry, ENTRY_ID_ATTRIBUTE);
             found.push({
               dn: holder,
               attribute: candidate.name,
               values: entryValues(entry, candidate.name),
               multiValued: candidate.multiValued,
+              ...(entryUUID ? { entryUUID } : {}),
             });
           }
         })

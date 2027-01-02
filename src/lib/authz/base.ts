@@ -1224,7 +1224,8 @@ export default abstract class AuthzBase extends DmPlugin {
    *
    * @param _dn the DN the entry had
    * @param _trashDn the DN it has in the trash
-   * @param _references the references recorded
+   * @param _references the references recorded, as
+   *   {@link DmPlugin.judgeReferences} gives them
    * @returns the branches they give it
    */
   protected referencedBranches(
@@ -1253,6 +1254,21 @@ export default abstract class AuthzBase extends DmPlugin {
       .map(({ dn }) => dn);
   }
 
+  /** The caller references are judged for, if any: who writes all is not. */
+  private async judgedByReferences(
+    req?: DmRequest
+  ): Promise<string | undefined> {
+    if (this.shouldSkipAuthorization(req)) return undefined;
+    const user = await this.resolveCaller(req!);
+    if (!user || (await this.writesEveryBranch(user))) return undefined;
+    return user;
+  }
+
+  /** See {@link DmPlugin.needsReferences} */
+  async needsReferences(req?: DmRequest): Promise<boolean> {
+    return (await this.judgedByReferences(req)) !== undefined;
+  }
+
   /**
    * See {@link DmPlugin.judgeReferences}: {@link guardAdministratorAccount},
    * on what the entry administers once restored.
@@ -1263,9 +1279,8 @@ export default abstract class AuthzBase extends DmPlugin {
     references: TrashReference[],
     req?: DmRequest
   ): Promise<void> {
-    if (this.shouldSkipAuthorization(req)) return;
-    const user = await this.resolveCaller(req!);
-    if (!user || (await this.writesEveryBranch(user))) return;
+    const user = await this.judgedByReferences(req);
+    if (user === undefined) return;
     await this.guardBranchesOf(
       user,
       dn,

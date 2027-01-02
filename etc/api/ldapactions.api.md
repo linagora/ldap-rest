@@ -882,6 +882,7 @@ abstract class DmPlugin {
     logger: winston.Logger;
     // (undocumented)
     abstract name: string;
+    needsReferences?(req?: Request_2): Promise<boolean>;
     protected neverReturned(): ReadonlySet<string>;
     opNumber(): number;
     static optionDefinitions: OptionSet;
@@ -1160,6 +1161,7 @@ interface Meta {
 export interface ModifyOptions {
     context?: ChangeContext;
     declaredClasses?: string[];
+    expected?: AttributesList;
     expectedCodes?: number[];
     permissive?: boolean;
 }
@@ -1473,6 +1475,7 @@ interface TransitHandOver {
 interface TrashReference {
     attribute: string;
     dn: string;
+    entryUUID?: string;
 }
 
 // @public (undocumented)

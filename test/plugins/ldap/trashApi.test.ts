@@ -17,6 +17,9 @@ import { AuthzRefusedError } from '../../../src/lib/errors';
 import { trashDnFor, trashSlotId } from '../../../src/lib/trashSlot';
 import {
   TRASH_SNAPSHOT_NAMESPACE,
+  type TrashReference,
+  decodeSnapshot,
+  encodeSnapshot,
   encodeTrashMetadata,
 } from '../../../src/lib/trashSnapshot';
 import { normalizeDn } from '../../../src/lib/utils';
@@ -312,6 +315,177 @@ describe('Trash API (list, restore, purge)', function () {
     } finally {
       await server.ldap.system.delete(flat).catch(() => undefined);
     }
+  });
+
+  describe('links whose holder changed while it was in the trash', () => {
+    const heldCn = `${groupCn}held`;
+    const heldDn = `cn=${heldCn},${groupBase}`;
+    const renamedDn = `cn=${heldCn}-renamed,${groupBase}`;
+    const other = `uid=john.doe,ou=users,${base}`;
+
+    beforeEach(function () {
+      if (!groupBase) this.skip();
+    });
+    afterEach(async () => {
+      for (const dn of [heldDn, renamedDn])
+        await server?.ldap.system.delete(dn).catch(() => undefined);
+    });
+
+    const createGroup = (member: string[]): Promise<boolean> =>
+      server.ldap.system.add(heldDn, {
+        objectClass: ['groupOfNames', 'top'],
+        cn: heldCn,
+        member,
+      });
+    const rename = (): Promise<boolean> =>
+      server.ldap.system.move(heldDn, renamedDn);
+    const membersOf = async (dn: string): Promise<string[]> => {
+      const found = (await server.ldap.system.search(
+        { paged: false, scope: 'base', attributes: ['member'] },
+        dn
+      )) as SearchResult;
+      return [found.searchEntries[0].member as string | string[]].flat();
+    };
+    /** Trash the account, a member of the group */
+    const trashMember = async (groupAge = 0): Promise<void> => {
+      await createUser();
+      await createGroup([userDn, other]);
+      await new Promise(resolve => setTimeout(resolve, groupAge));
+      await server.ldap.delete(userDn);
+      await server.hookBus.settled();
+    };
+    /** Write the snapshot anew, its reference changed */
+    const rewrite = async (
+      change: (reference: TrashReference) => TrashReference
+    ): Promise<void> => {
+      const record = [TRASH_SNAPSHOT_NAMESPACE, normalizeDn(trashDn)] as const;
+      const snapshot = decodeSnapshot(await storage.store.get(...record))!;
+      expect(snapshot.references).to.have.length(1);
+      snapshot.references = snapshot.references.map(change);
+      await storage.store.set(
+        ...record,
+        encodeSnapshot(snapshot),
+        Date.now() + 60_000
+      );
+    };
+    /** The snapshot as written without the identifier of the holders */
+    const forgetIds = (): Promise<void> =>
+      rewrite(({ dn, attribute }) => ({ dn, attribute }));
+    const restore = async (): Promise<unknown> => {
+      const res = await request.post(`/api/v1/trash/${trashId}/restore`);
+      expect(res.status, JSON.stringify(res.body)).to.equal(200);
+      return res.body;
+    };
+    const missing = {
+      restored: userDn,
+      missingReferences: [{ attribute: 'member', dn: heldDn }],
+    };
+
+    it('follow a renamed group', async () => {
+      await trashMember();
+      await rename();
+      expect(await restore()).to.deep.equal({ restored: userDn });
+      expect(await membersOf(renamedDn)).to.include(userDn);
+    });
+
+    it('follow the group, not its name', async () => {
+      await trashMember();
+      await rename();
+      await createGroup([other]);
+      expect(await restore()).to.deep.equal({ restored: userDn });
+      expect(await membersOf(heldDn)).to.deep.equal([other]);
+      expect(await membersOf(renamedDn)).to.include(userDn);
+    });
+
+    it('are reported when the group is gone', async () => {
+      await trashMember();
+      await server.ldap.system.delete(heldDn);
+      expect(await restore()).to.deep.equal(missing);
+    });
+
+    it('are reported when another group replaced it', async () => {
+      await trashMember();
+      await server.ldap.system.delete(heldDn);
+      await createGroup([other]);
+      expect(await restore()).to.deep.equal(missing);
+      expect(await membersOf(heldDn)).to.deep.equal([other]);
+    });
+
+    it('are reported when another group replaces it during the restore', async () => {
+      await trashMember();
+      const ldap = server.ldap;
+      const move = ldap.move;
+      ldap.move = async (...args) => {
+        ldap.move = move;
+        await rename();
+        await createGroup([other]);
+        return move.apply(ldap, args);
+      };
+      try {
+        expect(await restore()).to.deep.equal(missing);
+      } finally {
+        ldap.move = move;
+      }
+      expect(await membersOf(heldDn)).to.deep.equal([other]);
+      expect(await membersOf(renamedDn)).to.deep.equal([other]);
+    });
+
+    it('are put back by DN when recorded without an identifier', async () => {
+      // The directory dates to the second
+      await trashMember(1100);
+      await forgetIds();
+      expect(await restore()).to.deep.equal({ restored: userDn });
+      expect(await membersOf(heldDn)).to.include(userDn);
+    });
+
+    it('recorded without one, skip a group created after the delete', async () => {
+      await trashMember();
+      await forgetIds();
+      await server.ldap.system.delete(heldDn);
+      // At once: the same second as the delete tells nothing
+      await createGroup([other]);
+      // A later write to the trashed entry does not change when it was deleted
+      await new Promise(resolve => setTimeout(resolve, 1100));
+      await server.ldap.system.modify(trashDn, { replace: { sn: 'Later' } });
+      expect(await restore()).to.deep.equal(missing);
+      expect(await membersOf(heldDn)).to.deep.equal([other]);
+    });
+
+    it('recorded without one, leave alone a group in the trash', async () => {
+      await trashMember();
+      const trashed = `cn=${heldCn},${trashBase}`;
+      await server.ldap.system.move(heldDn, trashed);
+      try {
+        await rewrite(({ attribute }) => ({ attribute, dn: trashed }));
+        expect(await restore()).to.deep.equal({
+          restored: userDn,
+          missingReferences: [{ attribute: 'member', dn: trashed }],
+        });
+        expect(await membersOf(trashed)).to.deep.equal([other]);
+      } finally {
+        await server.ldap.system.delete(trashed);
+      }
+    });
+
+    it('do not prevent a restore when they cannot be looked up', async () => {
+      await trashMember();
+      const search = server.ldap.system.search;
+      server.ldap.system.search = ((options, at) =>
+        at === heldDn || String(options.filter).includes('entryUUID')
+          ? Promise.reject(new Error('directory unavailable'))
+          : search(options, at)) as typeof search;
+      try {
+        const res = await request.post(`/api/v1/trash/${trashId}/restore`);
+        expect(res.status, JSON.stringify(res.body)).to.equal(200);
+        // Counted: whether the caller may read the group is not known either
+        expect(res.body).to.deep.equal({
+          restored: userDn,
+          otherMissingReferences: 1,
+        });
+      } finally {
+        server.ldap.system.search = search;
+      }
+    });
   });
 
   describe('a slot another delete took since it was judged', () => {

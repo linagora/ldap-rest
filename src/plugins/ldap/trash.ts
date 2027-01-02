@@ -384,9 +384,10 @@ class TrashPlugin extends DmPlugin {
     );
     if (!rules) return this.referencesFallback(dn);
     const found = await rules.findReferences(dn);
-    return found.map(reference => ({
-      dn: reference.dn,
-      attribute: reference.attribute,
+    return found.map(({ dn: holder, attribute, entryUUID }) => ({
+      dn: holder,
+      attribute,
+      ...(entryUUID ? { entryUUID } : {}),
     }));
   }
 
@@ -425,7 +426,7 @@ class TrashPlugin extends DmPlugin {
             paged: false,
             scope: 'sub',
             filter: `(${attribute}=${escaped})`,
-            attributes: ['dn'],
+            attributes: ['dn', ENTRY_ID_ATTRIBUTE],
           },
           base
         )) as SearchResult;
@@ -433,7 +434,14 @@ class TrashPlugin extends DmPlugin {
           const key = `${normalizeDn(String(entry.dn))}\u0000${attribute.toLowerCase()}`;
           if (seen.has(key)) continue;
           seen.add(key);
-          references.push({ dn: String(entry.dn), attribute });
+          const entryUUID = String(
+            [entry[ENTRY_ID_ATTRIBUTE] ?? []].flat()[0] ?? ''
+          );
+          references.push({
+            dn: String(entry.dn),
+            attribute,
+            ...(entryUUID ? { entryUUID } : {}),
+          });
         }
       } catch (error) {
         this.logger.debug(

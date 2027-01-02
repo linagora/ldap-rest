@@ -99,8 +99,10 @@ the entry's schema:
   come back naming nothing. Restore the target first, or give the link a
   value that exists.
 
-A link to a renamed entry cannot be followed after the fact: it is dropped
-or refused as one to a deleted entry.
+These are the links the trashed entry itself holds. One to an entry renamed
+meanwhile cannot be followed after the fact: it is dropped or refused as one
+to a deleted entry. The links other entries held to the trashed one do follow
+a rename: see [Restoring the links](#listing-restoring-and-purging).
 
 A search reading one entry (`scope: base`) or the trash itself (its base in
 the trash) always sees it. Code searching across the base asks for the trash
@@ -191,8 +193,12 @@ Its other links are not judged: a restore gives back the membership of a group
 the caller does not administer. A caller who may not manage an entry is
 answered as for an entry that is not there.
 
-A role on an organization renamed or deleted since is judged on the
-organization's old DN: an administrator above it must restore the account.
+A role on an organization renamed or moved since is judged where the
+organization is now, and given back there. One on an organization deleted since
+is not given back, so it is not judged. A record without `entryUUID` (see
+**Restoring the links**) does not tell a deleted organization from a renamed
+one: when the organization is not found by its DN, the role is judged on that
+DN all the same.
 
 When these links cannot be read, recorded (with the storage plugin loaded) or
 in the directory, a restore or a purge is refused with `503` and the listing
@@ -230,9 +236,44 @@ delegations, administrator roles, managers — otherwise a narrower built-in
 set. Restore puts them all back, skipping any already present and those a
 plugin computes: the members of a
 [rule group](rule-groups.md#members-kept-by-the-server) follow its rule, which
-the restored entry joins as it now is. Restore also takes the trash's line
-back out of `description`. Without `core/storage` loaded an entry is still
-trashed and restored, but those cannot be recovered;
+the restored entry joins as it now is.
+
+A group or an organization renamed or moved meanwhile gets its link back under
+its new DN: the trash records its `entryUUID`, and the link goes to the entry
+that held it, whichever entry has its former DN. An equality index on
+`entryUUID` keeps that lookup fast. A link whose holder was deleted, or is
+itself in the trash, is lost. The answer then says which links are not back:
+
+```json
+{
+  "restored": "uid=john,ou=users,dc=example,dc=com",
+  "missingReferences": [
+    { "attribute": "member", "dn": "cn=team,ou=groups,dc=example,dc=com" }
+  ],
+  "otherMissingReferences": 1
+}
+```
+
+`missingReferences` names, by the DN recorded, those the caller may know of:
+they may read the entry at that DN, or write there. `otherMissingReferences`
+counts the others. Each is absent when it has nothing to say. The members of a
+rule group are not reported, as its rule gives them; a rule group deleted
+meanwhile is, like any other.
+
+When the directory cannot be searched for these entries, the restore is
+refused with `503` if the caller is to be judged on them. For a caller who
+writes the whole tree, or without an authorization plugin reading rights from
+links, the entry is restored and those links are reported as not back.
+
+A record without `entryUUID`, written by version 2.16.0 or earlier or on a
+directory that shows none, is followed by DN: a holder renamed since is lost,
+and an entry created at that DN after the deletion, or in the same second, is
+skipped. When either date cannot be read, the link is put back. An older entry renamed onto that DN
+cannot be told from the one recorded, and receives the link.
+
+Restore also takes the trash's line back out of `description`. Without
+`core/storage` loaded an entry is still trashed and restored, but its links
+cannot be recovered;
 `GET /api/v1/config` reports this as `features.trash.membershipRestore`.
 
 **Which deletes are trashed.** `GET /api/v1/config` also reports

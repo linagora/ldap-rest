@@ -4617,6 +4617,31 @@
                   "properties": {
                     "restored": {
                       "type": "string"
+                    },
+                    "missingReferences": {
+                      "description": "The recorded links that could not be put back, on entries the caller may read or write; absent when there is none.",
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "attribute",
+                          "dn"
+                        ],
+                        "properties": {
+                          "attribute": {
+                            "description": "The attribute that named the entry, e.g. member.",
+                            "type": "string"
+                          },
+                          "dn": {
+                            "description": "The entry that held the link, as it was then named.",
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "otherMissingReferences": {
+                      "description": "How many more links could not be put back, on entries the caller cannot be shown to have access to; absent when there is none.",
+                      "type": "number"
                     }
                   }
                 }

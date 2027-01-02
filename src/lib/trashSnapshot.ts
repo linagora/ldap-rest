@@ -37,6 +37,11 @@ export interface TrashReference {
   dn: string;
   /** The attribute naming the trashed DN (member, owner, local admin…). */
   attribute: string;
+  /**
+   * The `entryUUID` of that entry, which it keeps when renamed or moved.
+   * Absent from a directory that shows none, and from older snapshots.
+   */
+  entryUUID?: string;
 }
 
 export interface TrashSnapshot {

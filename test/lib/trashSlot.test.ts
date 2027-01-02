@@ -5,6 +5,7 @@ import {
   trashDnFor,
   trashDnOfId,
   trashedAtOf,
+  deletedAtOf,
   trashOriginOf,
   trashSlotId,
 } from '../../src/lib/trashSlot';
@@ -94,6 +95,30 @@ describe('trashSlot', () => {
           trash
         )
       ).to.equal(dn);
+    });
+
+    it('dates the delete by the earlier of its line and its last write', () => {
+      const early = '2026-01-01T00:00:00.000Z';
+      const late = '2026-02-01T00:00:00.000Z';
+      const at = (
+        description: string[],
+        modifyTimestamp?: string
+      ): string | undefined =>
+        deletedAtOf(
+          { description, ...(modifyTimestamp ? { modifyTimestamp } : {}) },
+          slot,
+          trash
+        )?.toISOString();
+      const dated = (origin: string, date: string): string =>
+        encodeTrashMetadata(origin, new Date(date));
+      expect(at([dated(dn, early)], '20260201000000Z')).to.equal(early);
+      expect(at([dated(dn, late)], '20260101000000Z')).to.equal(early);
+      expect(at([dated(elsewhere, early)], '20260201000000Z')).to.equal(late);
+      expect(at([`Deleted on someday from ${dn}`], '20260201000000Z')).to.equal(
+        late
+      );
+      expect(at([dated(dn, early)])).to.equal(early);
+      expect(at([])).to.equal(undefined);
     });
 
     it('holds an entry filed flat to its RDN, and refuses two origins', () => {

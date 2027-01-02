@@ -19,7 +19,7 @@
  *
  * @group Plugins
  */
-import { Type } from '@sinclair/typebox';
+import { Type, type Static } from '@sinclair/typebox';
 import type { Express, Request } from 'express';
 
 import DmPlugin, {
@@ -39,9 +39,12 @@ import { isAuthzRefusal } from '../../lib/errors.js';
 import { extractLdapCode } from '../../lib/ldapCodes.js';
 import type Store from '../../lib/storage/store.js';
 import {
+  CREATED_AT_ATTRIBUTE,
   ENTRY_ID_ATTRIBUTE,
   HAS_CHILDREN_ATTRIBUTE,
   TRASHED_AT_ATTRIBUTE,
+  createdAtOf,
+  deletedAtOf,
   trashDnOfId,
   trashedAtOf,
   trashOriginOf,
@@ -59,6 +62,7 @@ import {
   entryKind,
   escapeLdapFilter,
   getRdn,
+  isDnInBranch,
   normalizeDn,
   organizationLink,
   parseDn,
@@ -161,12 +165,62 @@ export const TrashError = Type.Object({
   value: Type.Optional(Type.String({ description: 'The value at fault.' })),
 });
 
-export const TrashRestored = Type.Object({ restored: Type.String() });
+export const TrashRestored = Type.Object({
+  restored: Type.String(),
+  missingReferences: Type.Optional(
+    Type.Array(
+      Type.Object({
+        attribute: Type.String({
+          description: 'The attribute that named the entry, e.g. member.',
+        }),
+        dn: Type.String({
+          description: 'The entry that held the link, as it was then named.',
+        }),
+      }),
+      {
+        description:
+          'The recorded links that could not be put back, on entries the ' +
+          'caller may read or write; absent when there is none.',
+      }
+    )
+  ),
+  otherMissingReferences: Type.Optional(
+    Type.Number({
+      description:
+        'How many more links could not be put back, on entries the caller ' +
+        'cannot be shown to have access to; absent when there is none.',
+    })
+  ),
+});
 export const TrashPurged = Type.Object({ purged: Type.String() });
 
 const DEFAULT_LIMIT = 200;
 /** How many entries that cannot be judged are remembered as said */
 const WARNED_MAX = 1000;
+
+/** A recorded reference whose holder was found: `dn` is its DN now. */
+interface FoundReference extends TrashReference {
+  recorded: TrashReference;
+  /** The holder as read, for the write to expect it, when it was. */
+  holder?: AttributesList;
+}
+
+/** The recorded references, as they stand now. */
+interface ResolvedReferences {
+  found: FoundReference[];
+  /** Those whose holder was not found, as recorded. */
+  lost: TrashReference[];
+}
+
+/** What one request looked up: a listing meets the same holders again. */
+class Lookup {
+  /** The plugins judging references for its caller. */
+  judges?: DmPlugin[];
+  /** The entry at a DN, or null when there is none. */
+  readonly byDn = new Map<string, AttributesList | null>();
+  /** The live entry with an `entryUUID`, in lower case, or null. */
+  readonly byId = new Map<string, AttributesList | null>();
+}
 
 export default class TrashApi extends DmPlugin {
   name = 'trashApi';
@@ -431,10 +485,13 @@ export default class TrashApi extends DmPlugin {
    * What the trash recorded about the entry at `trashDn`, when the caller may
    * manage it: it may be written where it was deleted from, and so may an
    * account holding the links a restore gives back, to it and to the entries
-   * below it. The snapshot is read once, here: the one judged is the one
-   * applied.
+   * below it. The snapshot is read and its links followed once, here: those
+   * judged are those applied.
    *
    * @param stored the entry as read, operational attributes included
+   * @param lookup what the request looked up so far
+   * @param restoring whether the links are to be put back: otherwise they are
+   *   followed only to be judged
    * @returns undefined when the caller may not manage it, to answer as for
    *   an entry that is not there
    * @throws ServiceUnavailableError when the snapshot or the links cannot be
@@ -444,8 +501,12 @@ export default class TrashApi extends DmPlugin {
     trashDn: string,
     originalDn: string,
     stored: AttributesList,
-    req: Request
-  ): Promise<{ snapshot?: TrashSnapshot } | undefined> {
+    req: Request,
+    lookup: Lookup,
+    restoring = false
+  ): Promise<
+    { snapshot?: TrashSnapshot; references: ResolvedReferences } | undefined
+  > {
     if (!(await this.mayWrite(originalDn, stored, req))) return undefined;
     const snapshot = await this.snapshotOf(trashDn);
     const judge = async (
@@ -453,16 +514,27 @@ export default class TrashApi extends DmPlugin {
       at: string,
       references: TrashReference[]
     ): Promise<void> => {
-      for (const plugin of Object.values(this.server.loadedPlugins))
+      for (const plugin of lookup.judges ?? [])
         await plugin.judgeReferences?.(dn, at, references, req);
     };
     try {
-      await judge(originalDn, trashDn, snapshot?.references ?? []);
+      lookup.judges ??= await this.judgesFor(req);
+      const judged = lookup.judges.length > 0;
+      const references = await this.resolveReferences(
+        (judged || restoring) && snapshot ? snapshot.references : [],
+        originalDn,
+        deletedAtOf(stored, trashDn, this.trashBase),
+        lookup,
+        !judged
+      );
+      // Without an identifier, a holder renamed cannot be told from one gone
+      const unknown = references.lost.filter(({ entryUUID }) => !entryUUID);
+      await judge(originalDn, trashDn, [...references.found, ...unknown]);
       if (this.firstOf(stored, HAS_CHILDREN_ATTRIBUTE) !== 'FALSE')
         for (const below of await this.entriesBelow(trashDn, originalDn))
           await judge(below.dn, below.trashDn, []);
       this.warned.delete(normalizeDn(trashDn));
-      return { snapshot };
+      return { snapshot, references };
     } catch (error) {
       if (isAuthzRefusal(error)) return undefined;
       this.warnOnce(
@@ -472,6 +544,160 @@ export default class TrashApi extends DmPlugin {
       throw new ServiceUnavailableError(
         'could not read the links a restore would give this entry back'
       );
+    }
+  }
+
+  /** The plugins whose judgement of references may refuse this caller. */
+  private async judgesFor(req: Request): Promise<DmPlugin[]> {
+    const judges: DmPlugin[] = [];
+    for (const plugin of Object.values(this.server.loadedPlugins))
+      if (
+        plugin.judgeReferences &&
+        ((await plugin.needsReferences?.(req)) ?? true)
+      )
+        judges.push(plugin);
+    return judges;
+  }
+
+  /**
+   * Find the entries that held the recorded references, as they stand now: by
+   * `entryUUID` wherever they were renamed or moved to, the trash left out.
+   * One recorded without it is found at its DN, unless the entry there was
+   * created after the delete, or in the same second: the directory dates to
+   * the second, and a link lost is reported where one given to another entry
+   * is not. The entry itself, and those below it, come back
+   * with the restore.
+   *
+   * @param deletedAt when the entry was deleted, if known
+   * @param tolerant whether a holder that cannot be looked up is lost: only
+   *   when nothing judges the references
+   * @throws when the directory cannot tell, unless `tolerant`
+   */
+  private async resolveReferences(
+    references: TrashReference[],
+    originalDn: string,
+    deletedAt: Date | undefined,
+    lookup: Lookup,
+    tolerant: boolean
+  ): Promise<ResolvedReferences> {
+    const resolved: ResolvedReferences = { found: [], lost: [] };
+    const attempt = async (reading: Promise<void>): Promise<void> => {
+      try {
+        await reading;
+      } catch (error) {
+        if (!tolerant) throw error;
+        this.logger.warn(
+          `Trash: could not look up what held a link to ${originalDn}: ${String(error)}`
+        );
+      }
+    };
+    const deletedSecond =
+      deletedAt && new Date(Math.floor(deletedAt.getTime() / 1000) * 1000);
+    const returning = ({ dn }: TrashReference): boolean =>
+      isDnInBranch(dn, originalDn);
+    const inPlace = ({
+      dn,
+      entryUUID,
+    }: TrashReference): AttributesList | undefined => {
+      const holder = lookup.byDn.get(dn);
+      if (!holder || isDnInBranch(String(holder.dn), this.trashBase))
+        return undefined;
+      if (entryUUID)
+        return this.idOf(holder) === entryUUID.toLowerCase()
+          ? holder
+          : undefined;
+      const createdAt = createdAtOf(holder);
+      return createdAt && deletedSecond && createdAt >= deletedSecond
+        ? undefined
+        : holder;
+    };
+
+    const others = references.filter(reference => !returning(reference));
+    await Promise.all(
+      [...new Set(others.map(({ dn }) => dn))].map(dn =>
+        attempt(this.server.ldap.queryLimit(() => this.readHolder(dn, lookup)))
+      )
+    );
+    await attempt(
+      this.searchHolders(
+        others
+          .filter(reference => !inPlace(reference))
+          .flatMap(({ entryUUID }) => entryUUID?.toLowerCase() ?? []),
+        lookup
+      )
+    );
+    for (const recorded of references) {
+      const { dn, attribute, entryUUID } = recorded;
+      if (returning(recorded)) {
+        resolved.found.push({
+          dn,
+          attribute,
+          recorded,
+          ...(entryUUID ? { holder: { [ENTRY_ID_ATTRIBUTE]: entryUUID } } : {}),
+        });
+        continue;
+      }
+      const holder =
+        inPlace(recorded) ??
+        (entryUUID && lookup.byId.get(entryUUID.toLowerCase()));
+      if (holder)
+        resolved.found.push({
+          dn: String(holder.dn),
+          attribute,
+          recorded,
+          holder,
+        });
+      else resolved.lost.push(recorded);
+    }
+    return resolved;
+  }
+
+  /** The `entryUUID` of an entry, in lower case, or undefined. */
+  private idOf(entry: AttributesList): string | undefined {
+    return this.firstOf(entry, ENTRY_ID_ATTRIBUTE)?.toLowerCase();
+  }
+
+  /** Read the entry at a recorded DN, unless the request did. */
+  private async readHolder(dn: string, { byDn }: Lookup): Promise<void> {
+    if (byDn.has(dn)) return;
+    try {
+      // As the server: what is found is judged before anything is written
+      const result = (await this.server.ldap.system.search(
+        {
+          paged: false,
+          scope: 'base',
+          attributes: [ENTRY_ID_ATTRIBUTE, CREATED_AT_ATTRIBUTE],
+        },
+        dn
+      )) as SearchResult;
+      byDn.set(dn, result.searchEntries?.[0] ?? null);
+    } catch (error) {
+      if (extractLdapCode(error) !== 32) throw error;
+      byDn.set(dn, null);
+    }
+  }
+
+  /** Search the live entries with these ids, but those the request did. */
+  private async searchHolders(ids: string[], { byId }: Lookup): Promise<void> {
+    const wanted = [...new Set(ids)].filter(id => !byId.has(id));
+    if (wanted.length === 0) return;
+    const terms = wanted
+      .map(id => `(${ENTRY_ID_ATTRIBUTE}=${escapeLdapFilter(id)})`)
+      .join('');
+    // As the server: what is found is judged before anything is written
+    const result = (await this.server.ldap.system.search(
+      {
+        paged: false,
+        scope: 'sub',
+        filter: `(|${terms})`,
+        attributes: [ENTRY_ID_ATTRIBUTE],
+      },
+      this.server.ldap.base
+    )) as SearchResult;
+    for (const id of wanted) byId.set(id, null);
+    for (const entry of result.searchEntries) {
+      const id = this.idOf(entry);
+      if (id) byId.set(id, entry);
     }
   }
 
@@ -510,20 +736,29 @@ export default class TrashApi extends DmPlugin {
    */
   private async judged(
     req: Request,
-    id: string
+    id: string,
+    restoring = false
   ): Promise<{
     trashDn: string;
     originalDn: string;
     entry: AttributesList;
     stored: AttributesList;
     snapshot?: TrashSnapshot;
+    references: ResolvedReferences;
   }> {
     const trashDn = this.trashDnOf(id);
     const read = await this.readTrashEntry(trashDn);
     const originalDn = read && this.originalDnOf(read.entry, trashDn);
     const managed =
       originalDn &&
-      (await this.manageable(trashDn, originalDn, read.stored, req));
+      (await this.manageable(
+        trashDn,
+        originalDn,
+        read.stored,
+        req,
+        new Lookup(),
+        restoring
+      ));
     if (!managed) throw new NotFoundError(`No trashed entry ${id}`);
     return { trashDn, originalDn, ...read, ...managed };
   }
@@ -579,7 +814,13 @@ export default class TrashApi extends DmPlugin {
       const read = await this.readTrashEntry(trashDn);
       const originalDn = read && this.originalDnOf(read.entry, trashDn);
       if (!read || !originalDn) return undefined;
-      return (await this.manageable(trashDn, originalDn, read.stored, req))
+      return (await this.manageable(
+        trashDn,
+        originalDn,
+        read.stored,
+        req,
+        new Lookup()
+      ))
         ? id
         : undefined;
     } catch (error) {
@@ -628,6 +869,7 @@ export default class TrashApi extends DmPlugin {
     }
     const wanted = organization ? normalizeDn(organization) : undefined;
     const entries: TrashSnapshotView[] = [];
+    const lookup = new Lookup();
     let truncated = false;
     for (const entry of result.searchEntries ?? []) {
       const trashDn = String(entry.dn);
@@ -639,7 +881,13 @@ export default class TrashApi extends DmPlugin {
         if (!originalDn) continue;
         const org = this.organizationOf(entry);
         if (wanted && (!org || normalizeDn(org) !== wanted)) continue;
-        const managed = await this.manageable(trashDn, originalDn, entry, req);
+        const managed = await this.manageable(
+          trashDn,
+          originalDn,
+          entry,
+          req,
+          lookup
+        );
         if (!managed) continue;
         // deletedBy is the only field the entry does not carry; the rest is
         // read from the entry, so the listing is the same with or without
@@ -688,11 +936,9 @@ export default class TrashApi extends DmPlugin {
     req: Request,
     id: string,
     organization: string | undefined
-  ): Promise<{ restored: string }> {
-    const { trashDn, originalDn, entry, stored, snapshot } = await this.judged(
-      req,
-      id
-    );
+  ): Promise<Static<typeof TrashRestored>> {
+    const { trashDn, originalDn, entry, stored, references } =
+      await this.judged(req, id, true);
 
     const linkAttr = this.config.ldap_organization_link_attribute;
     // Attaching the entry to another organization is only allowed before the
@@ -744,7 +990,11 @@ export default class TrashApi extends DmPlugin {
 
       await this.dropMissingTargets(originalDn, missing, context);
 
-      if (snapshot) await this.reapplyReferences(snapshot, originalDn, context);
+      const lost = await this.reapplyReferences(
+        references,
+        originalDn,
+        context
+      );
 
       const store = this.snapshotStore();
       if (store)
@@ -753,7 +1003,10 @@ export default class TrashApi extends DmPlugin {
           .catch(() => undefined);
 
       this.logger.info(`Trash: restored ${originalDn}`);
-      return { restored: originalDn };
+      return {
+        restored: originalDn,
+        ...(await this.missingReferences(lost, req)),
+      };
     } finally {
       releaseUnique();
     }
@@ -1005,29 +1258,31 @@ export default class TrashApi extends DmPlugin {
   }
 
   /**
-   * Put back the links the snapshot recorded, skipping any already present
-   * and those a plugin computes (`DmPlugin.computesReference`).
+   * Put back the links judged, skipping any already present and those a
+   * plugin computes (`DmPlugin.computesReference`).
+   *
+   * @returns those that are not back, as recorded
    */
   private async reapplyReferences(
-    snapshot: TrashSnapshot,
+    { found, lost }: ResolvedReferences,
     value: string,
     context: ChangeContext
-  ): Promise<void> {
-    for (const reference of snapshot.references) {
+  ): Promise<TrashReference[]> {
+    const missing = [...lost];
+    for (const { dn, attribute } of lost)
+      this.logger.warn(
+        `Trash: could not restore ${attribute} on ${dn}: the entry that held it was not found`
+      );
+    for (const { dn, attribute, recorded, holder } of found) {
       try {
-        if (
-          await isComputedReference(
-            this.server.loadedPlugins,
-            reference.dn,
-            reference.attribute
-          )
-        )
+        if (await isComputedReference(this.server.loadedPlugins, dn, attribute))
           continue;
+        // Only the entry judged: another may have taken its DN since
         await this.server.ldap.system.modify(
-          reference.dn,
-          { add: { [reference.attribute]: value } },
+          dn,
+          { add: { [attribute]: value } },
           undefined,
-          { context }
+          { context, expected: holder }
         );
       } catch (error) {
         // 20 attributeOrValueExists: the link is already there, which is the
@@ -1035,10 +1290,41 @@ export default class TrashApi extends DmPlugin {
         // missing group should not undo an otherwise good restore.
         if (extractLdapCode(error) === 20) continue;
         this.logger.warn(
-          `Trash: could not restore ${reference.attribute} on ${reference.dn}: ${String(error)}`
+          `Trash: could not restore ${attribute} on ${dn}: ${String(error)}`
         );
+        missing.push(recorded);
       }
     }
+    return missing;
+  }
+
+  /**
+   * What a restore answers of the links that are not back: named when the
+   * caller may read the entry at that DN or write there, counted otherwise,
+   * since a name would tell of an entry they never saw.
+   */
+  private async missingReferences(
+    lost: TrashReference[],
+    req: Request
+  ): Promise<Omit<Static<typeof TrashRestored>, 'restored'>> {
+    const named: { attribute: string; dn: string }[] = [];
+    for (const { attribute, dn } of lost) {
+      try {
+        if (
+          (await this.server.ldap.readableBy(dn, req)) ||
+          (await this.mayWrite(dn, {}, req))
+        )
+          named.push({ attribute, dn });
+      } catch (error) {
+        // The entry is back: counted rather than failing its restore
+        this.logger.debug(`Trash: could not judge ${dn}: ${String(error)}`);
+      }
+    }
+    const others = lost.length - named.length;
+    return {
+      ...(named.length ? { missingReferences: named } : {}),
+      ...(others ? { otherMissingReferences: others } : {}),
+    };
   }
 
   private async purge(req: Request, id: string): Promise<{ purged: string }> {
