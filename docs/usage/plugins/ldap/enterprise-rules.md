@@ -192,7 +192,8 @@ pointer's `branch` tells the plugin which deletions concern it:
   same DN; the writes are attributed to the deletion's author. Use it on
   optional attributes only. Each deletion searches every attribute marked
   `remove`: give them an equality index.
-- `ignore`, the default, leaves the reference dangling.
+- `ignore`, the default except for the `members` role, leaves the reference
+  dangling.
 
 Whatever `referentialIntegrity` says, the flat `rename` route and an
 organization's move ([details](organizations.md#move-organization)) point
@@ -208,7 +209,14 @@ Both default to off: a deployment turns them on where it wants them. The
 shipped Twake schemas mark `remove` on the links to accounts: the managers
 and local administrators of an organization, the delegates of a mailbox,
 the owners of a group or a shared mailbox, the owner and manager of a
-device. Members leave their groups through the groups plugin.
+device.
+
+An attribute carrying the `members` role defaults to `remove`: a deleted
+account leaves the team mailboxes as it leaves the groups, which the groups
+plugin takes care of under `--ldap-group-base`. The last member is replaced by
+the placeholder (`--group-dummy-user`), to leave out when the members are next
+set; without one, it stays, and an error is logged. James is not told
+([details](../integrations/james-mailboxes.md#following-the-group)).
 
 ## Errors
 

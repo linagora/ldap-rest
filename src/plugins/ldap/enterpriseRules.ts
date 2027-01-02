@@ -412,6 +412,20 @@ import {
 } from './ldap.options.js';
 import type TrashApi from './trashApi.js';
 
+/**
+ * What the deletion of the entry an attribute names does to the reference.
+ * A deleted entry leaves what it was a member of, unless the schema says
+ * otherwise: the next one created with its DN would be a member in its place.
+ */
+function onTargetDeleted(
+  attr: SchemaAttribute
+): SchemaAttribute['referentialIntegrity'] {
+  return (
+    attr.referentialIntegrity ??
+    (hasRole(attr, 'members') ? 'remove' : undefined)
+  );
+}
+
 export default class LdapEnterpriseRules extends DmPlugin {
   static optionDefinitions = enterpriseRulesOptions;
 
@@ -813,11 +827,7 @@ export default class LdapEnterpriseRules extends DmPlugin {
       );
       if (!name) continue;
       const attr = entity.schema.attributes[name];
-      // A deleted entry leaves the groups it was a member of whatever the
-      // schema says: the groups plugin takes it out of every one
-      const integrity =
-        attr.referentialIntegrity ??
-        (hasRole(attr, 'members') ? 'remove' : undefined);
+      const integrity = onTargetDeleted(attr);
       if (integrity !== 'restrict' && integrity !== 'remove') continue;
       const pointer = attr.type === 'pointer' || attr.items?.type === 'pointer';
       const byRole = hasRole(attr, 'members') || hasRole(attr, 'owners');
@@ -1659,7 +1669,7 @@ export default class LdapEnterpriseRules extends DmPlugin {
    */
   private async guardReferences(dn: string): Promise<void> {
     for (const candidate of this.referringAttributes(dn)) {
-      // `ignore` (the default) says a reference may be left dangling by a
+      // `ignore` says a reference may be left dangling by a
       // deletion. It says nothing about a rename, which is why the rewrite
       // below does not filter on it.
       if (!candidate.pointer) continue;
@@ -1682,7 +1692,8 @@ export default class LdapEnterpriseRules extends DmPlugin {
 
   /**
    * Take a deleted DN out of every `referentialIntegrity: remove` pointer
-   * still naming it.
+   * still naming it, and out of the members of every entity. The `member` of
+   * those under `--ldap-group-base` is left to `core/ldap/groups`.
    *
    * Written with the server's own rights, not the caller's: the deletion was
    * authorized, and the entries naming it are often outside what the caller
@@ -1700,8 +1711,18 @@ export default class LdapEnterpriseRules extends DmPlugin {
   ): Promise<void> {
     const gone = asDn(dn);
     const seen = new Set<string>();
+    const groupBase = (
+      this.server.loadedPlugins['ldapGroups'] as { base?: string } | undefined
+    )?.base;
     for (const candidate of this.referringAttributes(dn)) {
-      if (candidate.attr.referentialIntegrity !== 'remove') continue;
+      if (onTargetDeleted(candidate.attr) !== 'remove') continue;
+      if (
+        !candidate.attr.referentialIntegrity &&
+        candidate.name.toLowerCase() === 'member' &&
+        groupBase &&
+        isDnInBranch(candidate.binding.base, groupBase)
+      )
+        continue;
       let referrers: Record<string, unknown>[];
       try {
         referrers = await this.searchReferrers(candidate, dn);
@@ -1722,14 +1743,26 @@ export default class LdapEnterpriseRules extends DmPlugin {
           value => asDn(value) === gone
         );
         if (obsolete.length === 0) continue;
-        try {
+        const write = (add?: ModifyRequest['add']): Promise<boolean> =>
           // As the server: a reference to a deleted entry goes, whoever may write its holder
-          await this.server.ldap.system.modify(
+          this.server.ldap.system.modify(
             holder,
-            { delete: { [candidate.name]: obsolete } },
+            { ...(add ? { add } : {}), delete: { [candidate.name]: obsolete } },
             undefined,
             { context }
           );
+        try {
+          await write().catch((err: unknown) => {
+            // 65 objectClassViolation: the last member of a `groupOfNames`,
+            // which the placeholder replaces, as in a group
+            if (
+              extractLdapCode(err) !== 65 ||
+              !hasRole(candidate.attr, 'members') ||
+              !this.dummyMember
+            )
+              throw err;
+            return write({ [candidate.name]: this.dummyMember });
+          });
         } catch (err) {
           // 16 noSuchAttribute: `refint` removed it first.
           if (extractLdapCode(err) === 16) continue;
