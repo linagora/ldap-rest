@@ -16,7 +16,8 @@ const LOCK_ATTRIBUTE = 'pwdaccountlockedtime';
 
 /** Warns of the locks the directory does not enforce. */
 export class PpolicyLockCheck {
-  private warnedUnknown = false;
+  /** The directories already warned about, whichever plugin wrote the lock. */
+  private static readonly warnedUnknown = new WeakSet<ldapActions>();
 
   /**
    * @param ldap the directory
@@ -50,17 +51,18 @@ export class PpolicyLockCheck {
       if (lockout) {
         if (lockout.value?.toUpperCase() !== 'TRUE')
           this.logger.warn(
-            `${locked} ignores: its password policy ${policy} does not set ` +
-              `pwdLockout to TRUE. The account can still sign in`
+            `${locked} enforces only under a password policy that sets ` +
+              `pwdLockout to TRUE: ${policy} does not, or this server may ` +
+              `not read it there. The account can probably still sign in`
           );
         return;
       }
       if (assigned) {
         // slapd applies no policy then, the default one neither
         this.logger.warn(
-          `${locked} ignores when its password policy ${assigned} does not ` +
-            `exist, and this server finds none there. The account can ` +
-            `probably still sign in`
+          `${locked} ignores when its password policy does not exist: ` +
+            `${assigned} is missing, or this server may not read it. If it ` +
+            `is missing, the account can still sign in`
         );
         return;
       }
@@ -71,12 +73,15 @@ export class PpolicyLockCheck {
       );
       return;
     }
-    if (this.warnedUnknown) return;
-    this.warnedUnknown = true;
+    // The only policy of the directory is no answer: slapd applies it to this
+    // account only when olcPPolicyDefault names it, which cannot be read here
+    if (PpolicyLockCheck.warnedUnknown.has(this.ldap)) return;
+    PpolicyLockCheck.warnedUnknown.add(this.ldap);
     this.logger.warn(
       `${locked} enforces only under a password policy that sets pwdLockout ` +
-        `to TRUE: none is known for this account (pwdPolicySubentry, ` +
-        `--ppolicy-default-dn). Check that a locked account cannot sign in. ` +
+        `to TRUE: this server does not know which one applies (no ` +
+        `pwdPolicySubentry, and no policy read at --ppolicy-default-dn). ` +
+        `Check that a locked account cannot sign in. ` +
         `This warning is not repeated`
     );
   }

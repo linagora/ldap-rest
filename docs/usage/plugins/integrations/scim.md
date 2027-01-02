@@ -180,10 +180,13 @@ the accounts without `pwdPolicySubentry`; give its DN to this server too, with
 `--ppolicy-default-dn`. `pwdMaxFailure: 0` keeps failed binds from locking
 accounts.
 
-After each deactivation the server reads the account's policy, and logs a
-warning naming the account when the lock has no effect. For accounts whose
-policy it does not know, it warns once. The bind user must be able to read
-`pwdPolicySubentry` ([details](../ldap/password-policy.md#which-policy-applies)).
+When it locks an account, the server reads the account's policy, and logs a
+warning naming the account when the lock has no effect. The bind user must be
+able to read `pwdPolicySubentry` on the accounts
+([details](../ldap/password-policy.md#which-policy-applies)) and `pwdLockout`
+on the policies: one it may not read is reported as missing. For accounts
+without `pwdPolicySubentry`, when `--ppolicy-default-dn` names no policy, it
+warns once: it cannot read which one slapd applies by default.
 
 On a directory without the overlay:
 
@@ -207,11 +210,13 @@ neither can be told apart from a deliberate local schema:
 - a value `pwdAccountLockedTime` cannot hold, `TRUE` for instance: it holds a
   GeneralizedTime
 
-**None of this can tell whether your directory honours the value you chose.**
-The checks are on the shape of the configuration. `active` is read back from
-the value this plugin wrote, so a value the directory stores and ignores still
-reads as `false`. Verify once, by hand, that a deactivation
-actually prevents a bind.
+**With another attribute than `pwdAccountLockedTime`, nothing tells whether
+your directory honours the value you chose.** The checks are on the shape of
+the configuration. `active` is read back from the value this plugin wrote, so a
+value the directory stores and ignores still reads as `false`. Verify once, by
+hand, that a deactivation actually prevents a bind. Do so with
+`pwdAccountLockedTime` too when the server warns that it does not know the
+policy.
 
 `active` is not a mapping entry and must not be added to a mapping file: it is
 handled by these two flags on every path — create, PUT, PATCH and the

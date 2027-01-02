@@ -480,15 +480,13 @@ export class ScimUsers {
     // body actually carries it. RFC 7644 section 3.5.1 would have omission
     // clear it; here that would defeat a lockout no SCIM client set, so
     // omission means "unchanged" and the deviation is documented.
+    const wasLocked = isLocked(currentEntry, {
+      lockAttribute: this.lockAttribute,
+      lockValue: this.lockValue,
+    });
     if (active === false) {
       changes.replace![this.lockAttribute] = this.lockValue;
-    } else if (
-      active === true &&
-      isLocked(currentEntry, {
-        lockAttribute: this.lockAttribute,
-        lockValue: this.lockValue,
-      })
-    ) {
+    } else if (active === true && wasLocked) {
       (changes.delete as string[]).push(this.lockAttribute);
     }
 
@@ -514,7 +512,7 @@ export class ScimUsers {
             `written. Retry the request.`
         );
       }
-      if (active === false) await this.lockCheck.check(dn);
+      if (active === false && !wasLocked) await this.lockCheck.check(dn);
     }
 
     const updated = await this.get(req, id);

@@ -111,7 +111,7 @@ describe('SCIM active and the password policy', function () {
     expect(res.body.active).to.equal(active);
   };
   const ignored = (policy: string): RegExp =>
-    new RegExp(`${userDn}.*ignores.*${policyDn(policy)}`);
+    new RegExp(`${userDn}.*pwdLockout to TRUE: ${policyDn(policy)}`);
 
   it('says nothing when the policy enforces the lock', async () => {
     await follow('On');
@@ -145,6 +145,13 @@ describe('SCIM active and the password policy', function () {
       .send(user);
     expect(put.status, JSON.stringify(put.body)).to.equal(200);
     expect(warnings).to.have.lengthOf(1);
+    // Already locked: a client that sends its users at each sync is told once
+    await request
+      .put(`/scim/v2/Users/${uid}`)
+      .set('Content-Type', 'application/scim+json')
+      .send(user)
+      .expect(200);
+    expect(warnings).to.have.lengthOf(1);
     await server.ldap.delete(userDn);
 
     server.config.ppolicy_default_dn = policyDn('Off');
@@ -170,6 +177,13 @@ describe('SCIM active and the password policy', function () {
     await patch(false);
     await patch(true);
     await patch(false);
+    // As another plugin writing the same lock
+    await new PpolicyLockCheck(
+      server.ldap,
+      server.logger,
+      'pwdAccountLockedTime',
+      () => undefined
+    ).check(userDn);
     expect(warnings).to.have.lengthOf(1);
     expect(warnings[0]).to.include('--ppolicy-default-dn');
   });
