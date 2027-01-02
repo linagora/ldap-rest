@@ -370,7 +370,11 @@ interface LdapUserEntry {
  *       example: false
  *     isLocked:
  *       type: boolean
- *       description: True when the account is currently locked.
+ *       description: |
+ *         True when the account is locked now, as far as the policies this
+ *         server reads tell. `lockedAt` may name a lock while this is
+ *         `false`: one that has run out, or one slapd ignores because the
+ *         policy does not set `pwdLockout` to `TRUE`.
  *       example: false
  *     lockedAt:
  *       type: string
@@ -1254,9 +1258,10 @@ export default class PasswordPolicy extends DmPlugin {
    * next successful bind. The administrator's marker never runs out.
    * Under a policy whose `pwdLockout` is not TRUE, slapd ignores the
    * attribute, the marker included. That is told only from the policy
-   * `assigned` names, or from the default one when it names none: with no
-   * policy read (no `dn`), or a fallback from `assigned`, which slapd may
-   * still enforce, the lock is taken to hold.
+   * `assigned` names, or from `--ppolicy-default-dn` when it names none:
+   * with no policy read, a default one guessed from `--ppolicy-base`, or a
+   * fallback from `assigned`, slapd may enforce another policy, and the
+   * lock is taken to hold.
    */
   private isLockedNow(
     lockedTime: string | undefined,
@@ -1265,10 +1270,12 @@ export default class PasswordPolicy extends DmPlugin {
     assigned: string | undefined
   ): boolean {
     if (!lockedTime) return false;
+    const enforced = assigned || this.settings.ppolicy_default_dn;
     if (
       policy.dn &&
       !policy.pwdLockout &&
-      (!assigned || normalizeDn(assigned) === normalizeDn(policy.dn))
+      enforced &&
+      normalizeDn(enforced) === normalizeDn(policy.dn)
     )
       return false;
     if (lockedTime === PERMANENT_LOCK || !policy.pwdLockoutDuration)

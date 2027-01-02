@@ -10395,7 +10395,7 @@
           },
           "isLocked": {
             "type": "boolean",
-            "description": "True when the account is currently locked.",
+            "description": "True when the account is locked now, as far as the policies this\nserver reads tell. `lockedAt` may name a lock while this is\n`false`: one that has run out, or one slapd ignores because the\npolicy does not set `pwdLockout` to `TRUE`.\n",
             "example": false
           },
           "lockedAt": {

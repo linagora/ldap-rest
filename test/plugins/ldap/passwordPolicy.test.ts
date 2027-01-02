@@ -1290,7 +1290,7 @@ describe('PasswordPolicy: the status it computes', () => {
   // The status of an entry the directory hands over, without a server: the
   // times it is built from are all this reads
   const plugin = Object.create(PasswordPolicy.prototype) as unknown as {
-    settings: { ppolicy_warn_days: number };
+    settings: { ppolicy_warn_days: number; ppolicy_default_dn: string };
     calculateStatus(
       dn: string,
       entry: Record<string, unknown>,
@@ -1298,7 +1298,7 @@ describe('PasswordPolicy: the status it computes', () => {
     ): Record<string, unknown>;
   };
   Object.defineProperty(plugin, 'settings', {
-    value: { ppolicy_warn_days: 7 },
+    value: { ppolicy_warn_days: 7, ppolicy_default_dn: 'cn=p,dc=x' },
   });
 
   it('expires a password from the instant its time names', () => {
@@ -1339,6 +1339,8 @@ describe('PasswordPolicy: the status it computes', () => {
           .isLocked;
       expect(isLocked({ dn: 'cn=p,dc=x', pwdLockout: false })).to.equal(false);
       expect(isLocked({ dn: 'cn=p,dc=x', pwdLockout: true })).to.equal(true);
+      // Not the configured default, so a guess at the one slapd applies
+      expect(isLocked({ dn: 'cn=q,dc=x', pwdLockout: false })).to.equal(true);
       // No policy read: nothing says the directory ignores the lock
       expect(isLocked({})).to.equal(true);
     }

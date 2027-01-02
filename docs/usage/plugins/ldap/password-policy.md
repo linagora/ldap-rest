@@ -47,9 +47,14 @@ configuration (`olcPPolicyDefault`), which this server cannot read: give it
 with `--ppolicy-default-dn`. Without it, the plugin takes the only policy
 under `--ppolicy-base`; when there are several, it takes none and logs a
 warning, and accounts without `pwdPolicySubentry` are reported without
-expiry. `isLocked` depends on it too: a default policy without `pwdLockout`
-set here, but not the one slapd applies, reports as unlocked the accounts
-slapd locks.
+expiry.
+
+slapd locks an account only under a policy that sets `pwdLockout` to `TRUE`.
+Under one that does not, `isLocked` is `false` and the account is not in
+`locked-accounts`, whatever its `pwdAccountLockedTime`. A default policy counts
+here only when `--ppolicy-default-dn` names it: it must be the one slapd
+applies. With a default policy found under `--ppolicy-base`, the lock is
+reported until the `pwdLockoutDuration` of that policy has passed.
 
 The bind user must be able to read `pwdPolicySubentry`: hidden by an ACL, it
 reads as absent and every account is judged by the default policy (see
