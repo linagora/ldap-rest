@@ -33,6 +33,7 @@ import DmPlugin, {
 } from '../../abstract/plugin.js';
 import type { DM } from '../../bin/index.js';
 import type { AttributesList, SearchResult } from '../../lib/ldapActions.js';
+import { isComputedReference } from '../../lib/computedReferences.js';
 import { changeContext, type ChangeContext } from '../../lib/changeContext.js';
 import { isAuthzRefusal } from '../../lib/errors.js';
 import { extractLdapCode } from '../../lib/ldapCodes.js';
@@ -1012,18 +1013,16 @@ export default class TrashApi extends DmPlugin {
     value: string,
     context: ChangeContext
   ): Promise<void> {
-    const plugins = Object.values(this.server.loadedPlugins);
     for (const reference of snapshot.references) {
       try {
-        let computed = false;
-        for (const plugin of plugins)
-          if (
-            await plugin.computesReference?.(reference.dn, reference.attribute)
-          ) {
-            computed = true;
-            break;
-          }
-        if (computed) continue;
+        if (
+          await isComputedReference(
+            this.server.loadedPlugins,
+            reference.dn,
+            reference.attribute
+          )
+        )
+          continue;
         await this.server.ldap.system.modify(
           reference.dn,
           { add: { [reference.attribute]: value } },

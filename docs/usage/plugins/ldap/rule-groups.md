@@ -136,6 +136,8 @@ linked to that organization (see
   or an entry below it, is rewritten to the new DN and its group recomputed.
   Each rule is read again just before it is rewritten, so two moves at once
   (an organization and one below it) each keep the other's rewrite.
+  The answer of an account's rename does not count its rule groups in
+  `referencesUpdated` nor `referencesFailed`: they follow on their own.
 - **An organization moved** with `core/ldap/departmentSync` loaded: the
   account writes of the move are not followed one by one. Once every link
   names the subtree as it now is, the rules are rewritten and each rule group

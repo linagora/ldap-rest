@@ -14,6 +14,8 @@
 
 - `core/ldap/organizations`: creating an organization out of the organization
   tree answers 400.
+- `core/ldap/ruleGroups`: renaming a member of a rule group no longer answers
+  207 (#1021).
 
 ## v2.16.0 (2027-01-01)
 
