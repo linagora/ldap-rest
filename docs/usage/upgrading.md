@@ -386,8 +386,7 @@ attribute and the value: restore the target first. See
 The answer carries `dn` and `referencesUpdated` beside `success`, and is a
 `207` with `"success": false` when some reference to the group could not be
 rewritten: the group is renamed, and sending the same request again finishes
-the rewrite, as far as its caller may write the entries left. The body takes
-`newId`; `newCn` is still accepted. See
+the rewrite. The body takes `newId`; `newCn` is still accepted. See
 [groups](plugins/ldap/groups.md#rename-group).
 
 ### An organization moves only with `ldap/departmentSync`
@@ -2599,9 +2598,7 @@ the log, at `error`, with the attribute and both DNs.
 
 **Re-issue the identical request to finish it.** A rename whose source is
 already gone and whose target is already there runs the rewrite alone. That
-is also what to do if the server dies between the two writes. The rename
-rewrites with the server's rights, the retry with its caller's: an
-administrator of the whole directory may have to send it.
+is also what to do if the server dies between the two writes.
 
 ### `unique` is not widened on a rename
 
