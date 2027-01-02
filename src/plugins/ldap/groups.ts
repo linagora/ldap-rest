@@ -888,8 +888,8 @@ export default class LdapGroups extends DmPlugin {
         // the new DN that must be a group then.
         const renamed =
           normalizeDn(getParentDn(dn)) === normalizeDn(getParentDn(newDn)) &&
-          !(await this.groupExists(dn)) &&
-          (await this.groupExists(newDn));
+          !(await this.storedGroupDn(dn)) &&
+          !!(await this.storedGroupDn(newDn));
         await this.judgedGroup(renamed ? newDn : dn, () => Promise.resolve());
         const outcome = await renameWithReferences({
           dn,
@@ -897,8 +897,9 @@ export default class LdapGroups extends DmPlugin {
           label: 'group',
           newName,
           rules: this.requirePlugin<ReferenceRewriter>('ldapEnterpriseRules'),
-          exists: entry => this.groupExists(entry),
+          storedDn: entry => this.storedGroupDn(entry),
           rename: () => this.renameGroup(cn, newName, req),
+          hookBus: this.hookBus,
           req,
         });
         sendRenameOutcome(res, outcome);
@@ -907,19 +908,20 @@ export default class LdapGroups extends DmPlugin {
   }
 
   /**
-   * Whether the directory holds `dn`, read as the server: the rename was
-   * judged first, and a read as the caller would be judged by itself
+   * The DN of an entry as the directory spells it, undefined when it holds
+   * none. Read as the server: the rename was judged first, and a read as the
+   * caller would be judged by itself
    */
-  private async groupExists(dn: string): Promise<boolean> {
+  private async storedGroupDn(dn: string): Promise<string | undefined> {
     try {
       // As the server: the rename was judged first, this only shapes the answer
       const result = (await this.ldap.system.search(
         { paged: false, scope: 'base', attributes: ['1.1'] },
         dn
       )) as SearchResult;
-      return result.searchEntries.length > 0;
+      return result.searchEntries[0]?.dn;
     } catch {
-      return false;
+      return undefined;
     }
   }
 

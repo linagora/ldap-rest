@@ -30,9 +30,17 @@ export interface ChangeContext {
    * `onOrganizationMoved`.
    */
   organizationMove?: boolean;
+  /**
+   * A write of a rename that rewrites its references (`lib/renameCascade`):
+   * the rename itself, or a reference to the renamed entry. A plugin deriving
+   * something from each write skips it, and follows the rename once, on
+   * `onReferencesRewritten`.
+   */
+  renameCascade?: boolean;
 }
 
 const sources = new WeakMap<Request, string>();
+const renameCascades = new WeakSet<Request>();
 const requestIds = new WeakMap<Request, string>();
 
 /**
@@ -43,6 +51,16 @@ const requestIds = new WeakMap<Request, string>();
  */
 export function setChangeSource(req: Request, source: string): void {
   sources.set(req, source);
+}
+
+/**
+ * Mark the writes a request makes from now on as those of one rename and its
+ * references, see {@link ChangeContext.renameCascade}.
+ *
+ * @param req the request
+ */
+export function setRenameCascade(req: Request): void {
+  renameCascades.add(req);
 }
 
 /**
@@ -78,5 +96,6 @@ export function changeContext(req?: Request): ChangeContext {
     actor: userName ?? user,
     requestId: requestId(req),
     source: sources.get(req) ?? 'rest',
+    ...(renameCascades.has(req) ? { renameCascade: true } : {}),
   };
 }

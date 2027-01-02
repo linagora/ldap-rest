@@ -571,6 +571,8 @@ with an external provider, whoever holds the new one gets these memberships.
   writes with its caller's rights, as nothing tells that this entry is the one
   renamed: what they may not write stays in `referencesFailed`, and an
   administrator of the whole directory has to send it.
+- Changing only the case of the identifier (`boss` into `Boss`) renames the
+  entry and rewrites no reference: DNs are compared without case.
 
 A group is renamed the same way
 ([details](groups.md#rename-group)).

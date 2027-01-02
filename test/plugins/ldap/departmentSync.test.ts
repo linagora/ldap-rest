@@ -152,6 +152,52 @@ describe('LDAP Department Sync Plugin', function () {
       expect(userPath).to.equal('SyncTestOrgMoved');
     });
 
+    it('keeps the links when only the case of the name changes (#1034)', async () => {
+      const linkAttr =
+        DM_LDAP_ORGANIZATION_LINK_ATTRIBUTE || 'twakeDepartmentLink';
+      const pathAttr =
+        DM_LDAP_ORGANIZATION_PATH_ATTRIBUTE || 'twakeDepartmentPath';
+      const respelled = `ou=SYNCTESTORG,${DM_LDAP_TOP_ORGANIZATION}`;
+      for (const [dn, ou] of [
+        [testOrgDn, 'SyncTestOrg'],
+        [testSubOrg1Dn, 'SubOrg1'],
+      ])
+        await server.ldap.add(dn, {
+          objectClass: ['organizationalUnit', 'twakeDepartment', 'top'],
+          ou,
+          [pathAttr]: ou,
+        });
+      for (const [dn, uid, org] of [
+        [testUserDn, 'synctestuser', testOrgDn],
+        [testUser2Dn, 'synctestuser2', testSubOrg1Dn],
+      ])
+        await server.ldap.add(dn, {
+          objectClass: ['twakeAccount', 'twakeWhitePages', 'top'],
+          uid,
+          cn: uid,
+          sn: 'User',
+          [linkAttr]: org,
+          [pathAttr]: 'SyncTestOrg',
+        });
+
+      await server.ldap.rename(testOrgDn, respelled);
+      await plugin.hooks.ldaprenamedone?.(testOrgDn, respelled);
+
+      for (const [dn, link, path] of [
+        [testUserDn, respelled, 'SYNCTESTORG'],
+        [testUser2Dn, `ou=SubOrg1,${respelled}`, 'SYNCTESTORG / SubOrg1'],
+      ]) {
+        const { searchEntries } = (await server.ldap.search(
+          { paged: false, scope: 'base', attributes: [linkAttr, pathAttr] },
+          dn
+        )) as SearchResult;
+        expect(searchEntries[0]).to.include({
+          [linkAttr]: link,
+          [pathAttr]: path,
+        });
+      }
+    });
+
     it('updates the resources linked to an organization whose DN holds parentheses', async () => {
       const linkAttr =
         DM_LDAP_ORGANIZATION_LINK_ATTRIBUTE || 'twakeDepartmentLink';

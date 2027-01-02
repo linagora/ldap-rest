@@ -246,6 +246,48 @@ describe('Flat entity rename', function () {
     expect(await read(`uid=${ALICE},${userBranch}`)).to.not.equal(null);
   });
 
+  it('should change only the case of a name, once, references kept (#1034)', async () => {
+    const position = (cn: string): string => `cn=${cn},ou=positions,${base}`;
+    const respelled = POSITION.toUpperCase();
+    await server.ldap.delete(position(POSITION)).catch(() => undefined);
+    await server.ldap.add(position(POSITION), {
+      objectClass: ['top', 'twakePosition'],
+      cn: POSITION,
+    });
+    const alice = `uid=${ALICE},${userBranch}`;
+    await server.ldap.modify(alice, {
+      replace: { title: position(POSITION) },
+    });
+    let renames = 0;
+    const count = (): void => void renames++;
+    server.hookBus.subscribe('ldaprenamedone', count);
+    try {
+      // The second request is a retry of the first: it writes nothing
+      for (const wanted of [1, 1]) {
+        const res = await request
+          .post(`/api/v1/ldap/positions/${encodeURIComponent(POSITION)}/rename`)
+          .type('json')
+          .send({ newId: respelled });
+        expect(res.status, JSON.stringify(res.body)).to.equal(200);
+        expect(res.body).to.deep.equal({
+          success: true,
+          dn: position(respelled),
+          referencesUpdated: 0,
+        });
+        await server.hookBus.settled();
+        expect(renames).to.equal(wanted);
+        const stored = await read(position(POSITION));
+        expect(stored?.dn).to.equal(position(respelled));
+        expect(stored?.cn).to.equal(respelled);
+      }
+    } finally {
+      server.hookBus.unsubscribe('ldaprenamedone', count);
+    }
+    expect(String((await read(alice))?.title).toLowerCase()).to.equal(
+      position(POSITION).toLowerCase()
+    );
+  });
+
   it('should answer 404 for an entry that is not there', async () => {
     const res = await rename('rn.nobody', { newId: 'rn.nobodyelse' });
     expect(res.status, JSON.stringify(res.body)).to.equal(404);

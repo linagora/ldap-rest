@@ -405,6 +405,21 @@ export interface Hooks {
     newDn: string,
     context: ChangeContext
   ) => MaybePromise<void>;
+
+  /**
+   * A flat entity or a group renamed by its route, and the references to it
+   * rewritten, all of them or not. The rename and the rewrites carry
+   * `renameCascade` in their context: a plugin deriving something from the
+   * entries' pointers skips those and follows the rename once here. Waited
+   * for: the rename answers once its subscribers return. Not fired by the
+   * retry finishing a partial rewrite, nor when only the case of the name
+   * changes: their writes carry no mark.
+   */
+  onReferencesRewritten?: (
+    oldDn: string,
+    newDn: string,
+    context: ChangeContext
+  ) => MaybePromise<void>;
 }
 
 /**
