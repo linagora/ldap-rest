@@ -6,6 +6,19 @@ decision or a configuration change appear here; see the
 
 ## From 2.16.0
 
+### Links to mail domains that no longer exist
+
+**Who is affected:** a deployment that loads `core/ldap/enterpriseRules`, with
+an organization linking a domain entry that is gone or has no domain name, or
+accounts linked to an organization that is gone.
+
+Such a link used to lift the
+[mail domain rule](plugins/ldap/enterprise-rules.md#mail-domains) below it. When
+no other domain is linked there or above, every address is now refused (`409`),
+and so is the move of an organization holding mail entries. Find the links to
+missing entries with [this script](#links-to-deleted-accounts), with
+`for attr in twakeDomainLink twakeDepartmentLink`, and repair them.
+
 ### `core/auth/authzPerRoute` ignores a trailing slash
 
 **Who is affected:** a deployment that loads `core/auth/authzPerRoute`, with

@@ -412,6 +412,22 @@ import {
 } from './ldap.options.js';
 import type TrashApi from './trashApi.js';
 
+/** The mail domains an entry may use. */
+interface AllowedDomains {
+  names: string[];
+  /**
+   * Links followed to nothing: a domain entry gone or without a name, or the
+   * entry's own organization gone
+   */
+  unresolved: string[];
+}
+
+/** The mail domains an organization links itself. */
+interface DeclaredDomains extends AllowedDomains {
+  /** There is no such organization */
+  missing: boolean;
+}
+
 /**
  * What the deletion of the entry an attribute names does to the reference.
  * A deleted entry leaves what it was a member of, unless the schema says
@@ -1276,7 +1292,7 @@ export default class LdapEnterpriseRules extends DmPlugin {
   ): Promise<void> {
     const domains =
       attr.mailDomainScope === 'directory'
-        ? await this.directoryDomains()
+        ? { names: await this.directoryDomains(), unresolved: [] }
         : await this.organizationDomains(entity, submitted, current);
     this.assertMailDomains(name, attr, values, domains);
   }
@@ -1287,16 +1303,26 @@ export default class LdapEnterpriseRules extends DmPlugin {
    * @param name the mail attribute
    * @param attr its schema definition
    * @param values its addresses
-   * @param domains authorised domains; an empty list authorises everything
+   * @param allowed authorised domains; none authorises everything, unless a
+   *   link to one leads nowhere: what it restricted to is not known
    * @throws ConflictError when an address is outside them
    */
   private assertMailDomains(
     name: string,
     attr: SchemaAttribute,
     values: string[],
-    domains: string[]
+    allowed: AllowedDomains
   ): void {
-    if (domains.length === 0) return;
+    const { names: domains, unresolved } = allowed;
+    if (domains.length === 0) {
+      if (unresolved.length === 0 || values.length === 0) return;
+      throw new ConflictError(
+        `The mail domain of "${values[0]}" cannot be checked: ` +
+          'its organization does not exist, or links only to mail domains ' +
+          'that do not exist or have no name',
+        { code: 'mailDomain', attribute: name, value: values[0], domains }
+      );
+    }
 
     for (const value of values) {
       if (!mailInDomains(value, domains, attr.allowSubdomains)) {
@@ -1325,11 +1351,11 @@ export default class LdapEnterpriseRules extends DmPlugin {
     if (!this.topOrganization) return;
     const followed = getParentDn(this.topOrganization);
     const referring = this.referringAttributes(oldDn);
-    const known = new Map<string, string[]>();
+    const known = new Map<string, DeclaredDomains>();
     // By link; null for an organization that is gone already, whose links are
     // not rewritten
-    const allowed = new Map<string, string[] | null>();
-    let directory: string[] | undefined;
+    const allowed = new Map<string, AllowedDomains | null>();
+    let directory: AllowedDomains | undefined;
     for (const binding of entityBindings(this.server)) {
       const linkAttr = roleAttribute(binding.schema, 'organizationLink');
       // The `directory` scope too: the write giving the new link checks it
@@ -1365,7 +1391,10 @@ export default class LdapEnterpriseRules extends DmPlugin {
           if (values.length === 0) continue;
           const authorised =
             attr.mailDomainScope === 'directory'
-              ? (directory ??= await this.directoryDomains())
+              ? (directory ??= {
+                  names: await this.directoryDomains(),
+                  unresolved: [],
+                })
               : domains;
           try {
             this.assertMailDomains(name, attr, values, authorised);
@@ -1432,20 +1461,21 @@ export default class LdapEnterpriseRules extends DmPlugin {
    * @param entity entity the entry belongs to
    * @param submitted attributes as submitted
    * @param current entry as stored, when the link is not being changed
-   * @returns the authorised domain names
+   * @returns the authorised domains
    */
   private async organizationDomains(
     entity: EntityBinding,
     submitted: AttributesList,
     current: AttributesList | null
-  ): Promise<string[]> {
+  ): Promise<AllowedDomains> {
+    const none: AllowedDomains = { names: [], unresolved: [] };
     const linkAttr = roleAttribute(entity.schema, 'organizationLink');
-    if (!linkAttr) return [];
+    if (!linkAttr) return none;
     const link =
       allValues(submitted, linkAttr)[0] ||
       allValues(current, linkAttr)[0] ||
       undefined;
-    if (!link) return [];
+    if (!link) return none;
     return this.domainsFrom(link);
   }
 
@@ -1460,29 +1490,27 @@ export default class LdapEnterpriseRules extends DmPlugin {
    *   filled here, for a caller asking about several organizations
    * @param move a move not made yet: the walk goes on from `oldDn` to the
    *   parent of `newDn`
-   * @returns the authorised domain names
+   * @returns the authorised domains
    */
   private async domainsFrom(
     link: string,
-    known = new Map<string, string[]>(),
+    known = new Map<string, DeclaredDomains>(),
     move?: { oldDn: string; newDn: string }
-  ): Promise<string[]> {
+  ): Promise<AllowedDomains> {
     const orgSchema = entityBindings(this.server).find(
       b => b.label === 'organization'
     )?.schema;
     const domainLinkAttr =
       roleAttribute(orgSchema, 'domainLink') ||
       this.enterpriseSettings.enterprise_domain_link_attribute;
-    if (!domainLinkAttr) return [];
-
     const domains: string[] = [];
+    const unresolved: string[] = [];
+    if (!domainLinkAttr) return { names: domains, unresolved };
+
     const seen = new Set<string>();
     let cursor: string | undefined = link;
-    const stop = (
-      this.topOrganization ||
-      this.config.ldap_base ||
-      ''
-    ).toLowerCase();
+    const base = this.config.ldap_base;
+    const stop = normalizeDn(this.topOrganization || base || '');
 
     const domainNameAttr = this.domainNameAttribute();
     while (cursor && !seen.has(cursor.toLowerCase())) {
@@ -1497,19 +1525,25 @@ export default class LdapEnterpriseRules extends DmPlugin {
         );
         known.set(key, own);
       }
-      domains.push(...own);
-      if (cursor.toLowerCase() === stop) break;
-      const parent = getParentDn(
+      domains.push(...own.names);
+      unresolved.push(...own.unresolved);
+      // The ancestors of a missing one may still allow domains
+      if (own.missing && cursor === link) unresolved.push(link);
+      // A link outside the tree never meets its root. Above the directory's
+      // own base, a read may be answered with a referral
+      if (key === stop || (base && key === normalizeDn(base))) break;
+      const parent: string = getParentDn(
         move && key === normalizeDn(move.oldDn) ? move.newDn : cursor
       );
       cursor = parent === cursor ? undefined : parent;
     }
     // A domain linked at several levels is one domain: the refusal listed it
     // once per level (#350)
-    return domains.filter(
+    const names = domains.filter(
       (domain, i) =>
         domains.findIndex(d => d.toLowerCase() === domain.toLowerCase()) === i
     );
+    return { names, unresolved };
   }
 
   /**
@@ -1518,27 +1552,31 @@ export default class LdapEnterpriseRules extends DmPlugin {
    * @param orgDn the organization
    * @param domainLinkAttr its attribute naming domain entries
    * @param domainNameAttr the attribute naming the domain in those
-   * @returns the domain names
+   * @returns the domains, and the links that lead to none
    */
   private async declaredDomains(
     orgDn: string,
     domainLinkAttr: string,
     domainNameAttr: string
-  ): Promise<string[]> {
-    const domains: string[] = [];
+  ): Promise<DeclaredDomains> {
     const org = await this.readEntry(orgDn);
-    for (const domainDn of valueList(org?.[domainLinkAttr])) {
+    const declared: DeclaredDomains = {
+      names: [],
+      unresolved: [],
+      missing: !org,
+    };
+    for (const domainDn of allValues(org, domainLinkAttr)) {
       const domain = await this.readEntry(domainDn);
-      const names = valueList(domain?.[domainNameAttr]);
-      // A link to a domain that yields no name lifts the restriction for
-      // the whole subtree: say so rather than accept every address quietly.
-      if (names.length === 0)
+      const names = allValues(domain, domainNameAttr);
+      if (names.length === 0) {
+        declared.unresolved.push(domainDn);
         this.logger.warn(
-          `Organization ${orgDn} links to domain ${domainDn}, which has no "${domainNameAttr}": no mail domain restriction comes from it`
+          `Organization ${orgDn} links to domain ${domainDn}, which does not exist or has no "${domainNameAttr}": it allows no mail address`
         );
-      domains.push(...names);
+      }
+      declared.names.push(...names);
     }
-    return domains;
+    return declared;
   }
 
   /**
@@ -1576,7 +1614,7 @@ export default class LdapEnterpriseRules extends DmPlugin {
     )) as SearchResult;
     const domains: string[] = [];
     for (const entry of result.searchEntries || [])
-      domains.push(...valueList(entry[domainNameAttr]));
+      domains.push(...allValues(entry as AttributesList, domainNameAttr));
     return domains;
   }
 
@@ -2222,6 +2260,8 @@ export default class LdapEnterpriseRules extends DmPlugin {
    *
    * @param dn entry to read
    * @returns the entry, or null when it does not exist
+   * @throws whatever else the directory answers: taken for a missing entry, a
+   *   failed read would lift the rule asking, a mail domain restriction say
    */
   private async readEntry(dn: string): Promise<AttributesList | null> {
     try {
@@ -2231,9 +2271,11 @@ export default class LdapEnterpriseRules extends DmPlugin {
         dn
       )) as SearchResult;
       return result?.searchEntries?.[0] || null;
-      // eslint-disable-next-line @typescript-eslint/no-unused-vars
     } catch (err) {
-      return null;
+      // 32 noSuchObject, 34 invalidDNSyntax: no entry has that name
+      const code = extractLdapCode(err);
+      if (code === 32 || code === 34) return null;
+      throw err;
     }
   }
 }

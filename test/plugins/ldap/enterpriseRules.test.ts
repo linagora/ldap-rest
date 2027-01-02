@@ -788,6 +788,132 @@ describe('Enterprise rules', () => {
         }
       });
 
+      describe('that cannot be told', () => {
+        const create = () =>
+          request.post('/api/v1/ldap/users').type('json').send({
+            cn: 'Rules Domain',
+            sn: 'Domain',
+            mail: 'rules.domain@elsewhere.example',
+            twakeDepartmentLink: otherOrgDn,
+            employeeNumber: 'ENT0054',
+            givenName: 'Test',
+            displayName: 'Test Person',
+          });
+        const gone = () => `dc=gone,ou=domains,ou=nomenclature,${base}`;
+        /** Past the server, which refuses a link to nothing */
+        const relink = async (operation: 'add' | 'delete'): Promise<void> => {
+          const client = new Client({ url: process.env.DM_LDAP_URL as string });
+          await client.bind(
+            process.env.DM_LDAP_DN as string,
+            process.env.DM_LDAP_PWD as string
+          );
+          await client.modify(
+            otherOrgDn,
+            new Change({
+              operation,
+              modification: new Attribute({
+                type: 'twakeDomainLink',
+                values: [gone()],
+              }),
+            })
+          );
+          await client.unbind();
+          server.ldap.invalidateCache(otherOrgDn);
+        };
+
+        it('should refuse every address when the domain linked is gone', async () => {
+          await relink('add');
+          try {
+            const res = await create();
+            expect(res.status, JSON.stringify(res.body)).to.equal(409);
+            expect(res.body).to.deep.include({
+              code: 'mailDomain',
+              value: 'rules.domain@elsewhere.example',
+              domains: [],
+            });
+          } finally {
+            await relink('delete');
+          }
+          expect((await create()).status).to.equal(201);
+        });
+
+        it('should refuse every address when the organization is gone', async () => {
+          expect((await create()).status).to.equal(201);
+          const self = `uid=rules.domain,ou=users,${base}`;
+          const client = new Client({ url: process.env.DM_LDAP_URL as string });
+          await client.bind(
+            process.env.DM_LDAP_DN as string,
+            process.env.DM_LDAP_PWD as string
+          );
+          await client.modify(
+            self,
+            new Change({
+              operation: 'replace',
+              modification: new Attribute({
+                type: 'twakeDepartmentLink',
+                values: [`ou=RulesGone,ou=organization,${base}`],
+              }),
+            })
+          );
+          await client.unbind();
+          server.ldap.invalidateCache(self);
+          const res = await request
+            .put('/api/v1/ldap/users/rules.domain')
+            .type('json')
+            .send({ replace: { mail: 'rules.domain@another.example' } });
+          expect(res.status, JSON.stringify(res.body)).to.equal(409);
+          expect(res.body.code).to.equal('mailDomain');
+        });
+
+        it('should refuse the write when a read fails', async () => {
+          const search = server.ldap.search;
+          for (const failing of [
+            otherOrgDn,
+            `dc=example,ou=domains,ou=nomenclature,${base}`,
+          ]) {
+            let failed = 0;
+            server.ldap.search = async function (...args) {
+              // The rule's own read: a base search of the whole entry
+              if (args[1] === failing && !args[0].attributes) {
+                failed++;
+                throw Object.assign(new Error('busy'), { code: 51 });
+              }
+              return search.apply(this, args);
+            };
+            try {
+              const res = await request
+                .post('/api/v1/ldap/users')
+                .type('json')
+                .send({
+                  cn: 'Rules Domain',
+                  sn: 'Domain',
+                  mail: 'rules.domain@elsewhere.example',
+                  twakeDepartmentLink:
+                    failing === otherOrgDn ? otherOrgDn : subOrgDn,
+                  employeeNumber: 'ENT0055',
+                  givenName: 'Test',
+                  displayName: 'Test Person',
+                });
+              expect(failed, failing).to.be.greaterThan(0);
+              expect(res.status, JSON.stringify(res.body)).to.be.within(
+                500,
+                503
+              );
+            } finally {
+              // The method of the class again
+              delete (server.ldap as { search?: unknown }).search;
+            }
+          }
+          const left = await server.ldap
+            .search(
+              { paged: false, scope: 'base' },
+              `uid=rules.domain,ou=users,${base}`
+            )
+            .catch(() => undefined);
+          expect(left).to.equal(undefined);
+        });
+      });
+
       it('should accept any address when no ancestor declares a domain', async () => {
         const res = await request.post('/api/v1/ldap/users').type('json').send({
           cn: 'Rules Domain',
