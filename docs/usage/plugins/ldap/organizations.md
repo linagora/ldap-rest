@@ -330,8 +330,11 @@ POST /api/v1/ldap/organizations/:dn/move
   `code: "mailDomain"`), and nothing is moved, when an entry attached to the
   organization or below it holds an address of a
   [mail domain](enterprise-rules.md#mail-domains) it could not use after the
-  move, one it holds outside its domains already included; the server log
-  names the entry. A retry finishing a move does not check it again
+  move; the server log names the entry. A retry finishing a move does not
+  check it again, and the entries in the trash are not checked.
+  An address that was already outside its organization's domains refuses the
+  move too: fix the address first, or move the organization through an
+  instance without `core/ldap/enterpriseRules`
 - Cannot move an organization into itself or its own descendants (circular reference prevention)
 - Cannot move to the same parent (no-op)
 - Cannot move the top organization or the transit branch

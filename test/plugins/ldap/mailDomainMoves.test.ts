@@ -8,6 +8,7 @@
  * World > Cork (doma.test), World > Free, and World > Transit (domt.test).
  */
 import { expect } from 'chai';
+import { Client } from 'ldapts';
 import supertest from 'supertest';
 import type { Response } from 'express';
 
@@ -452,6 +453,25 @@ describe('Mail domains when an entry changes organization', function () {
         rule.mailDomainScope = scope;
         rules.directoryDomains = original;
       }
+    });
+
+    it('refuses it for an address held with an option only', async () => {
+      const { mail: address, ...entry } = account(ACCOUNT, elba, mail);
+      // Written past the server, which accepts no such option
+      const client = new Client({ url: process.env.DM_LDAP_URL as string });
+      await client.bind(
+        process.env.DM_LDAP_DN as string,
+        process.env.DM_LDAP_PWD as string
+      );
+      await client.add(userDn(ACCOUNT), {
+        ...(entry as Record<string, string | string[]>),
+        'mail;lang-fr': address as string,
+      });
+      await client.unbind();
+      written.push(userDn(ACCOUNT));
+      const res = await moveElba(bern);
+      expectRefused(res, 'mail', mail, ['domb.test']);
+      await expectNothingMoved();
     });
 
     it('names the entry refusing it in the server log', async () => {

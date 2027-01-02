@@ -99,8 +99,8 @@ the claim checks them, against the organization receiving the entry. A claim
 may send a new address with the link, in one write.
 
 [Moving an organization](organizations.md#move-organization) checks every entry
-attached to it or below it the same way, and is refused whole (`409`) before
-anything is renamed.
+attached to it or below it the same way, those in the trash left out, and is
+refused whole (`409`) before anything is renamed.
 
 The host is taken after the **last** `@`, so a domain that merely ends with an
 authorised one (`evil-example.org` against `example.org`) is refused.

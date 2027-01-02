@@ -1424,8 +1424,9 @@ export default class LdapEnterpriseRules extends DmPlugin {
 
   /**
    * The entries of an entity holding a mail address and attached to an
-   * organization or below it. The descendants are told here, the directory
-   * having no substring rule for DNs.
+   * organization or below it. The descendants are told here: a DN attribute
+   * has no substring rule, and a filter on its end would match nothing. A
+   * mail attribute is found with its options too (`mail;lang-fr`).
    *
    * @param binding the entity
    * @param linkAttr its attribute naming the organization
