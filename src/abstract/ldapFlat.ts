@@ -37,6 +37,7 @@ import {
   isDummyMemberDn,
   assertedRdnValue,
   namesByDn,
+  normalizeDn,
   substringSearchFilter,
   validateDnValue,
 } from '../lib/utils.js';
@@ -63,6 +64,7 @@ import {
 } from '../lib/errors.js';
 import { extractLdapCode } from '../lib/ldapCodes.js';
 import { listLimited, listedIds } from '../lib/limitedList.js';
+import { schemaNaming } from '../lib/entityBindings.js';
 import type { FlatHookBus } from '../lib/hookBus.js';
 import { loadSchemaFile } from '../lib/schemaFile.js';
 import {
@@ -1172,7 +1174,10 @@ export default abstract class LdapFlat extends DmPlugin {
      *       application/json:
      *         schema: { $ref: '#/components/schemas/Error' }
      *   '409':
-     *     description: The identifier is already taken.
+     *     description: |
+     *       The identifier is already taken, or a loaded schema names the
+     *       entry's DN as a state or a default (see "Renaming a DN a schema
+     *       names" in the flat-generic documentation).
      *     content:
      *       application/json:
      *         schema: { $ref: '#/components/schemas/Error' }
@@ -1350,6 +1355,17 @@ export default abstract class LdapFlat extends DmPlugin {
     // Before looking for either entry: whether they are there is not for a
     // caller who may not rename here
     await this.ldap.authorize('ldaprenamerequest', [dn, newDn, req]);
+
+    // The schema would keep naming the old DN: accounts rewritten to a new
+    // state are no longer the enabled ones, the caller's own included
+    const naming =
+      normalizeDn(dn) !== normalizeDn(newDn) && schemaNaming(this.server, dn);
+    if (naming)
+      throw new ConflictError(
+        `${dn} is named by "${naming.attribute}" of the ${naming.label} schema; ` +
+          'see "Renaming a DN a schema names" in the flat-generic documentation'
+      );
+
     const outcome = await renameWithReferences({
       dn,
       newDn,

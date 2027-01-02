@@ -75,21 +75,14 @@ import {
 import { isComputedReference } from '../../lib/computedReferences.js';
 import type { ChangeContext } from '../../lib/changeContext.js';
 import { BadRequestError, ConflictError } from '../../lib/errors.js';
+import {
+  entityBindings,
+  type EntityBinding,
+} from '../../lib/entityBindings.js';
 import { extractLdapCode } from '../../lib/ldapCodes.js';
 import { emailDomain } from '../../lib/mailDomains.js';
 import { currentOperation } from '../../lib/operation.js';
 import { currentRequest } from '../../lib/requestContext.js';
-
-/** One entity the rules apply to: its branch and the schema describing it. */
-interface EntityBinding {
-  /** Branch the entries live in */
-  base: string;
-  /** True when entries sit anywhere under `base`, not only directly under it */
-  subtree: boolean;
-  schema: Schema;
-  /** Name shown in error messages */
-  label: string;
-}
 
 /**
  * One attribute of one entity that may hold the DN of another entry, as the
@@ -434,56 +427,6 @@ export default class LdapEnterpriseRules extends DmPlugin {
   }
 
   /**
-   * Entities the rules apply to, rebuilt on each call.
-   *
-   * The organization and group plugins may be registered after this one, so a
-   * snapshot taken in the constructor would miss them; the list is cheap to
-   * rebuild since it only collects references.
-   *
-   * @returns one binding per entity whose schema is loaded
-   */
-  private bindings(): EntityBinding[] {
-    const out: EntityBinding[] = [];
-
-    const flat = this.server.loadedPlugins['ldapFlatGeneric'] as
-      | {
-          instances?: { base: string; schema?: Schema; singularName: string }[];
-        }
-      | undefined;
-    for (const instance of flat?.instances || []) {
-      if (instance.schema)
-        out.push({
-          base: instance.base,
-          subtree: false,
-          schema: instance.schema,
-          label: instance.singularName,
-        });
-    }
-
-    const groups = this.server.loadedPlugins['ldapGroups'] as
-      { base?: string; schema?: Schema } | undefined;
-    if (groups?.base && groups.schema)
-      out.push({
-        base: groups.base,
-        subtree: true,
-        schema: groups.schema,
-        label: 'group',
-      });
-
-    const organizations = this.server.loadedPlugins['ldapOrganizations'] as
-      { schema?: Schema } | undefined;
-    if (organizations?.schema && this.topOrganization)
-      out.push({
-        base: this.topOrganization,
-        subtree: true,
-        schema: organizations.schema,
-        label: 'organization',
-      });
-
-    return out;
-  }
-
-  /**
    * Find the entity a DN belongs to: the binding with the longest matching
    * base, so a group branch nested inside the user branch still wins over it.
    *
@@ -497,7 +440,7 @@ export default class LdapEnterpriseRules extends DmPlugin {
     const target = normalizeDn(dn);
     let best: EntityBinding | undefined;
     let bestDepth = -1;
-    for (const binding of this.bindings()) {
+    for (const binding of entityBindings(this.server)) {
       const base = normalizeDn(binding.base);
       if (target === base) continue;
       if (!isDnInBranch(dn, binding.base)) continue;
@@ -526,7 +469,7 @@ export default class LdapEnterpriseRules extends DmPlugin {
    */
   private guardMailOutsideEntity(dn: string, values: AttributesList): void {
     const watched = new Set<string>();
-    for (const binding of this.bindings()) {
+    for (const binding of entityBindings(this.server)) {
       for (const [name, attr] of Object.entries(binding.schema.attributes)) {
         if (
           attr.mailDomainScope ||
@@ -803,7 +746,7 @@ export default class LdapEnterpriseRules extends DmPlugin {
     };
     const entity = this.resolveEntity(dn);
     if (!entity) return found;
-    const managed = this.bindings().map(b => b.base);
+    const managed = entityBindings(this.server).map(b => b.base);
     for (const [key, value] of Object.entries(values)) {
       const name = Object.keys(entity.schema.attributes).find(n =>
         spells(key, n)
@@ -1301,7 +1244,7 @@ export default class LdapEnterpriseRules extends DmPlugin {
       undefined;
     if (!link) return [];
 
-    const orgSchema = this.bindings().find(
+    const orgSchema = entityBindings(this.server).find(
       b => b.label === 'organization'
     )?.schema;
     const domainLinkAttr =
@@ -1356,7 +1299,7 @@ export default class LdapEnterpriseRules extends DmPlugin {
    * @returns the attribute name
    */
   private domainNameAttribute(): string {
-    for (const binding of this.bindings()) {
+    for (const binding of entityBindings(this.server)) {
       const name = roleAttribute(binding.schema, 'domainName');
       if (name) return name;
     }
@@ -1422,7 +1365,7 @@ export default class LdapEnterpriseRules extends DmPlugin {
    * @returns the path, or undefined when the organization carries none
    */
   private async organizationPath(orgDn: string): Promise<string | undefined> {
-    const orgSchema = this.bindings().find(
+    const orgSchema = entityBindings(this.server).find(
       b => b.label === 'organization'
     )?.schema;
     const pathAttr =
@@ -1574,7 +1517,7 @@ export default class LdapEnterpriseRules extends DmPlugin {
   private referringAttributes(dn: string): ReferringAttribute[] {
     const parent = getParentDn(dn);
     const out: ReferringAttribute[] = [];
-    for (const binding of this.bindings()) {
+    for (const binding of entityBindings(this.server)) {
       for (const [name, attr] of Object.entries(binding.schema.attributes)) {
         const pointer = attr.type === 'pointer' ? attr : attr.items;
         const byRole = hasRole(attr, 'members') || hasRole(attr, 'owners');
