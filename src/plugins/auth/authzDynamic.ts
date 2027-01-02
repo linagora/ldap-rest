@@ -43,6 +43,7 @@ import { runTogether } from '../../lib/authz/composition.js';
 import {
   AuthzRefusedError,
   ForbiddenError,
+  isAuthzRefusal,
   NotFoundError,
   UnauthorizedError,
 } from '../../lib/errors.js';
@@ -52,6 +53,7 @@ import type {
   ModifyRequest,
   SearchResult,
 } from '../../lib/ldapActions.js';
+import { extractLdapCode } from '../../lib/ldapCodes.js';
 import type { Hooks } from '../../hooks.js';
 import {
   forbidden,
@@ -65,6 +67,7 @@ import {
   isDnInBranch,
   parseDirectoryDate,
 } from '../../lib/utils.js';
+import { hasOrganizationClass } from '../ldap/ldap.options.js';
 
 import { dynamicOptions } from './auth.options.js';
 import { sshaHash, verifyLdapPassword } from './authzDynamicHash.js';
@@ -1127,7 +1130,65 @@ export default class AuthzDynamic extends AuthBase {
       this.requireBranchPermission(token, getParentDn(newDn), 'write');
       return [oldDn, newDn, req];
     },
+
+    // `organizations/top` is read as the server: what it answers is judged
+    // here. A token that may not read it gets the first organization of the
+    // tree it may read, and is refused when it has none.
+    getOrganisationTop: async ([req, top]: [
+      DmRequest | undefined,
+      AttributesList,
+    ]): Promise<[DmRequest | undefined, AttributesList]> => {
+      const token = this.activeToken(req);
+      if (!token) return [req, top];
+      const topDn = asString(top.dn) ?? '';
+      if (this.allows(token, topDn, 'read')) return [req, top];
+      for (const acl of token.bases) {
+        if (!acl.read) continue;
+        const entry = await this.organizationAt(acl.dn, req);
+        if (entry) return [req, entry];
+      }
+      throw this.refusal(token, topDn, 'read');
+    },
   };
+
+  /**
+   * The organization a token's branch names, when it is one of the tree.
+   *
+   * @param dn the branch, as the token's configuration spells it
+   * @param req the request, its token judging the read
+   * @returns the entry, or `undefined` when the branch is no organization
+   */
+  private async organizationAt(
+    dn: string,
+    req?: DmRequest
+  ): Promise<AttributesList | undefined> {
+    try {
+      const tree = this.config.ldap_top_organization;
+      if (!tree || !isDnInBranch(dn, tree)) return undefined;
+    } catch {
+      return undefined; // a DN the parser refuses names no branch
+    }
+    try {
+      const { searchEntries } = (await this.server.ldap.search(
+        { paged: false, scope: 'base' },
+        dn,
+        req
+      )) as SearchResult;
+      const entry = searchEntries[0];
+      return hasOrganizationClass(entry?.objectClass, {
+        ldap_organization_class: this.config.ldap_organization_class ?? [],
+      })
+        ? entry
+        : undefined;
+    } catch (err) {
+      // Nothing there, no DN for the directory, or refused by another
+      // authorization plugin: the next branch may do
+      if (isAuthzRefusal(err)) return undefined;
+      const code = extractLdapCode(err);
+      if (code === 32 || code === 34) return undefined;
+      throw err;
+    }
+  }
 
   /**
    * The token of the request an operation is made for: the one it names,
@@ -1152,6 +1213,33 @@ export default class AuthzDynamic extends AuthBase {
     branchOrDn: string,
     permission: 'read' | 'write' | 'delete'
   ): void {
+    if (!this.allows(token, branchOrDn, permission))
+      throw this.refusal(token, branchOrDn, permission);
+  }
+
+  /** Log a refusal, and the error that answers it. */
+  private refusal(
+    token: TokenEntry,
+    branchOrDn: string,
+    permission: 'read' | 'write' | 'delete'
+  ): AuthzRefusedError {
+    this.logger.debug(
+      `authzDynamic: token "${token.tenant}" denied ${permission} on ${branchOrDn}`
+    );
+    // Its class lets the error serializer recognise the refusal even after
+    // intermediate plugins (e.g. ldapGroups) wrap the error, which would
+    // otherwise drop `statusCode` and surface as a 500.
+    return new AuthzRefusedError(
+      `Token does not have ${permission} permission on this branch`
+    );
+  }
+
+  /** Whether an ACL entry of the token grants `permission` on `branchOrDn`. */
+  private allows(
+    token: TokenEntry,
+    branchOrDn: string,
+    permission: 'read' | 'write' | 'delete'
+  ): boolean {
     for (const acl of token.bases) {
       let inside: boolean;
       try {
@@ -1162,17 +1250,9 @@ export default class AuthzDynamic extends AuthBase {
         continue;
       }
       if (!inside) continue;
-      if (acl[permission]) return;
+      if (acl[permission]) return true;
     }
-    this.logger.debug(
-      `authzDynamic: token "${token.tenant}" denied ${permission} on ${branchOrDn}`
-    );
-    // Its class lets the error serializer recognise the refusal even after
-    // intermediate plugins (e.g. ldapGroups) wrap the error, which would
-    // otherwise drop `statusCode` and surface as a 500.
-    throw new AuthzRefusedError(
-      `Token does not have ${permission} permission on this branch`
-    );
+    return false;
   }
 
   /** Expose current cache (primarily for the configApi auto-discovery). */

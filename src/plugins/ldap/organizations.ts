@@ -234,6 +234,11 @@ export default class LdapOrganizations extends DmPlugin {
      *           ou: organizations
      *           description: Root organization
      *           objectClass: [top, organizationalUnit]
+     *   '403':
+     *     description: The caller may read no organization of the tree.
+     *     content:
+     *       application/json:
+     *         schema: { $ref: '#/components/schemas/Error' }
      *   '404':
      *     description: Top organization not found.
      *     content:
@@ -483,7 +488,7 @@ export default class LdapOrganizations extends DmPlugin {
      * description: |
      *   Creates a new organizational unit. The `ou` field becomes the RDN.
      *   `parentDn` controls where in the tree the node is placed; it defaults
-     *   to the configured top organization.
+     *   to the configured top organization, and has to be it or below it.
      * requestBody:
      *   required: true
      *   content:
@@ -496,7 +501,7 @@ export default class LdapOrganizations extends DmPlugin {
      *       application/json:
      *         example: { success: true }
      *   '400':
-     *     description: Validation error (missing `ou`, invalid DN value, …).
+     *     description: Validation error (missing `ou`, invalid DN value, `parentDn` out of the tree, …).
      *     content:
      *       application/json:
      *         schema: { $ref: '#/components/schemas/Error' }
@@ -707,6 +712,8 @@ export default class LdapOrganizations extends DmPlugin {
     // description says. Only the flat entities enforced it.
     assertClientMaySet(this.schema, Object.keys(body), 'ou');
     validateDnValue(body.ou, 'ou');
+    if (body.parentDn && typeof body.parentDn !== 'string')
+      throw new BadRequestError('parentDn must be a string');
     const parentDn = body.parentDn || this.settings.ldap_top_organization;
     const dn = `ou=${escapeDnValue(body.ou)},${parentDn}`;
     // The classes are the server's, from --ldap-organization-class, as for
@@ -1469,6 +1476,12 @@ export default class LdapOrganizations extends DmPlugin {
     // Before the checks reading the directory: a pointer leading nowhere is
     // not for a caller who may not create here
     await this.server.ldap.authorize('ldapaddrequest', [dn, entry, req]);
+    // Out of the tree, no other route could change, move or delete it
+    const top = this.settings.ldap_top_organization;
+    if (top && !isDnInBranch(getParentDn(dn), top))
+      throw new BadRequestError(
+        'An organization cannot be created out of the organization tree'
+      );
     entry = await this.validator().validateNew(entry);
     // Hooks will validate the organization link and path
     return await this.server.ldap.add(dn, entry, req);

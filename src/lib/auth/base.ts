@@ -34,7 +34,7 @@ export type DmRequest = Request & {
 };
 
 /**
- * Drop the trailing slashes of a path prefix.
+ * Drop the trailing slashes of a path or of a path prefix: `/` becomes ``.
  *
  * Written as a scan rather than a `/\/+$/` replacement: that pattern
  * backtracks quadratically on a long run of slashes, which CodeQL flags as
@@ -45,7 +45,7 @@ export type DmRequest = Request & {
  * @param path prefix to clean
  * @returns the prefix without its trailing slashes
  */
-function stripTrailingSlashes(path: string): string {
+export function stripTrailingSlashes(path: string): string {
   let end = path.length;
   while (end > 0 && path[end - 1] === '/') end--;
   return path.slice(0, end);
