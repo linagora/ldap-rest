@@ -137,7 +137,9 @@ linked to that organization (see
   Each rule is read again just before it is rewritten, so two moves at once
   (an organization and one below it) each keep the other's rewrite.
   The answer of an account's rename does not count its rule groups in
-  `referencesUpdated` nor `referencesFailed`: they follow on their own.
+  `referencesUpdated` nor `referencesFailed`: they follow on their own,
+  except a group whose stored rule is invalid, left as it is with a warning in
+  the log.
 - **An organization moved** with `core/ldap/departmentSync` loaded: the
   account writes of the move are not followed one by one. Once every link
   names the subtree as it now is, the rules are rewritten and each rule group
