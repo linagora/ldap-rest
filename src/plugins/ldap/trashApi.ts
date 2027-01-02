@@ -562,7 +562,9 @@ export default class TrashApi extends DmPlugin {
    * Find the entries that held the recorded references, as they stand now: by
    * `entryUUID` wherever they were renamed or moved to, the trash left out.
    * One recorded without it is found at its DN, unless the entry there was
-   * created after the delete. The entry itself, and those below it, come back
+   * created after the delete, or in the same second: the directory dates to
+   * the second, and a link lost is reported where one given to another entry
+   * is not. The entry itself, and those below it, come back
    * with the restore.
    *
    * @param deletedAt when the entry was deleted, if known
@@ -588,6 +590,8 @@ export default class TrashApi extends DmPlugin {
         );
       }
     };
+    const deletedSecond =
+      deletedAt && new Date(Math.floor(deletedAt.getTime() / 1000) * 1000);
     const returning = ({ dn }: TrashReference): boolean =>
       isDnInBranch(dn, originalDn);
     const inPlace = ({
@@ -602,7 +606,7 @@ export default class TrashApi extends DmPlugin {
           ? holder
           : undefined;
       const createdAt = createdAtOf(holder);
-      return createdAt && deletedAt && createdAt > deletedAt
+      return createdAt && deletedSecond && createdAt >= deletedSecond
         ? undefined
         : holder;
     };

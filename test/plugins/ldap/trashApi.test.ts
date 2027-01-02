@@ -347,9 +347,10 @@ describe('Trash API (list, restore, purge)', function () {
       return [found.searchEntries[0].member as string | string[]].flat();
     };
     /** Trash the account, a member of the group */
-    const trashMember = async (): Promise<void> => {
+    const trashMember = async (groupAge = 0): Promise<void> => {
       await createUser();
       await createGroup([userDn, other]);
+      await new Promise(resolve => setTimeout(resolve, groupAge));
       await server.ldap.delete(userDn);
       await server.hookBus.settled();
     };
@@ -430,7 +431,8 @@ describe('Trash API (list, restore, purge)', function () {
     });
 
     it('are put back by DN when recorded without an identifier', async () => {
-      await trashMember();
+      // The directory dates to the second
+      await trashMember(1100);
       await forgetIds();
       expect(await restore()).to.deep.equal({ restored: userDn });
       expect(await membersOf(heldDn)).to.include(userDn);
@@ -440,8 +442,7 @@ describe('Trash API (list, restore, purge)', function () {
       await trashMember();
       await forgetIds();
       await server.ldap.system.delete(heldDn);
-      // The directory dates to the second
-      await new Promise(resolve => setTimeout(resolve, 1100));
+      // At once: the same second as the delete tells nothing
       await createGroup([other]);
       // A later write to the trashed entry does not change when it was deleted
       await new Promise(resolve => setTimeout(resolve, 1100));

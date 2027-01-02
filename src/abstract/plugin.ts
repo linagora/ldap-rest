@@ -195,6 +195,12 @@ export default abstract class DmPlugin {
    * Whether {@link judgeReferences} may refuse the caller of a request
    * anything. `false` spares looking up the references, and the plugin is not
    * asked; without this method it always is.
+   *
+   * A plugin overriding an inherited {@link judgeReferences} overrides this
+   * one too: the inherited answer knows nothing of its stricter judgement,
+   * and would skip it. One extending the authorization base class overrides
+   * `referencedBranches` instead: both ask whether the caller is judged the
+   * same way.
    */
   needsReferences?(req?: Request): Promise<boolean>;
 

@@ -267,8 +267,8 @@ links, the entry is restored and those links are reported as not back.
 
 A record without `entryUUID`, written by version 2.16.0 or earlier or on a
 directory that shows none, is followed by DN: a holder renamed since is lost,
-and an entry created at that DN after the deletion is skipped. When either date
-cannot be read, the link is put back. An older entry renamed onto that DN
+and an entry created at that DN after the deletion, or in the same second, is
+skipped. When either date cannot be read, the link is put back. An older entry renamed onto that DN
 cannot be told from the one recorded, and receives the link.
 
 Restore also takes the trash's line back out of `description`. Without
