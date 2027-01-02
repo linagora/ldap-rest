@@ -170,7 +170,22 @@ The default targets the ppolicy overlay:
 directory without it — plain OpenLDAP, 389-ds, AD — the directory refuses the
 write against its schema, and the plugin answers `400 invalidValue` naming
 the attribute and the flags to change, on `/Bulk` as on the single-resource
-routes. Point the two flags elsewhere:
+routes. Point the two flags elsewhere (below).
+
+**The lock holds only under a password policy that sets `pwdLockout` to
+`TRUE`.** Under another policy, none, or one that does not exist, slapd stores the value
+and ignores it: SCIM answers `200` with `"active": false`, and the account still signs in. Set
+it in every policy, and name a default one in slapd (`olcPPolicyDefault`) for
+the accounts without `pwdPolicySubentry`; give its DN to this server too, with
+`--ppolicy-default-dn`. `pwdMaxFailure: 0` keeps failed binds from locking
+accounts.
+
+After each deactivation the server reads the account's policy, and logs a
+warning naming the account when the lock has no effect. For accounts whose
+policy it does not know, it warns once. The bind user must be able to read
+`pwdPolicySubentry` ([details](../ldap/password-policy.md#which-policy-applies)).
+
+On a directory without the overlay:
 
 ```bash
 --scim-user-lock-attribute nsAccountLock

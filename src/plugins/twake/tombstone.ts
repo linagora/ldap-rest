@@ -30,6 +30,7 @@ import { prefixCoversPath } from '../../lib/auth/base.js';
 import { changeContext } from '../../lib/changeContext.js';
 import type { AttributesList, SearchResult } from '../../lib/ldapActions.js';
 import { extractLdapCode } from '../../lib/ldapCodes.js';
+import { PpolicyLockCheck } from '../../lib/ppolicyLock.js';
 import {
   escapeLdapFilter,
   isDnInBranch,
@@ -69,6 +70,7 @@ export default class TwakeTombstone extends DmPlugin {
   roles: Role[] = ['consistency', 'api'] as const;
 
   private readonly attrs: LifecycleAttributes;
+  private readonly lockCheck: PpolicyLockCheck;
   /** The attributes only a delete writes, lowercased. */
   private readonly marks: string[];
   private readonly patterns: RegExp[];
@@ -91,6 +93,12 @@ export default class TwakeTombstone extends DmPlugin {
     super(server);
     const settings = twakeTombstoneOptionsOf(server.config);
     this.attrs = lifecycleAttributes(server.config);
+    this.lockCheck = new PpolicyLockCheck(
+      server.ldap,
+      this.logger,
+      this.attrs.lock,
+      () => this.config.ppolicy_default_dn
+    );
     if (!this.attrs.deleted)
       throw new Error(
         `${this.name}: --twake-lifecycle-deleted-attribute is required`
@@ -553,6 +561,7 @@ export default class TwakeTombstone extends DmPlugin {
       )
     );
     this.logger.info({ plugin: this.name, event: 'tombstone', dn, reason });
+    await this.lockCheck.check(dn);
   }
 
   private async groupsOf(dn: string): Promise<string[]> {

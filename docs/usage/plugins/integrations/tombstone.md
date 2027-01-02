@@ -116,6 +116,9 @@ The tombstone attributes are the lifecycle ones, shared with
   [lifecycle events](lifecycle-events.md) reads it. A lock attribute other
   than `pwdAccountLockedTime` needs its value (`TRUE` for `nsAccountLock` on
   389-ds), or the server does not start: `000001010000Z` means nothing there.
+  `pwdAccountLockedTime` locks only under a password policy that sets
+  `pwdLockout` to `TRUE`: otherwise the tombstone still signs in, and the
+  server logs a warning ([details](scim.md#deactivating-an-account-active)).
 - `--twake-lifecycle-reason-attribute`: empty means the reason is not
   recorded.
 - `--twake-tombstone-dn`: regular expressions, matched case-insensitively. A

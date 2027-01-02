@@ -1041,6 +1041,33 @@ describe('Twake tombstone with a GeneralizedTime deletion date', function () {
     );
   });
 
+  it('warns when the password policy does not enforce the lock', async () => {
+    const policy = `cn=tsg-policy,${process.env.DM_LDAP_BASE}`;
+    const { logger } = dm;
+    const warn = logger.warn;
+    const lines: string[] = [];
+    await raw.ldap.add(policy, {
+      objectClass: ['top', 'person', 'pwdPolicy'],
+      cn: 'tsg-policy',
+      sn: 'policy',
+      pwdAttribute: 'userPassword',
+      pwdLockout: 'FALSE',
+    });
+    dm.config.ppolicy_default_dn = policy;
+    logger.warn = ((line: unknown) => {
+      lines.push(String(line));
+      return logger;
+    }) as typeof logger.warn;
+    try {
+      await dm.ldap.delete(dn);
+    } finally {
+      logger.warn = warn;
+      dm.config.ppolicy_default_dn = '';
+      await raw.ldap.delete(policy);
+    }
+    expect(lines.join('\n')).to.include(`${dn} is locked`).and.include(policy);
+  });
+
   it('reads the deletion date by name, as it would an operational one', async () => {
     const asked: unknown[] = [];
     const { search } = dm.ldap.system;
