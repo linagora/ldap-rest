@@ -2861,7 +2861,7 @@
     "/api/v1/ldap/organizations": {
       "post": {
         "summary": "Create organization",
-        "description": "Creates a new organizational unit. The `ou` field becomes the RDN.\n`parentDn` controls where in the tree the node is placed; it defaults\nto the configured top organization.\n",
+        "description": "Creates a new organizational unit. The `ou` field becomes the RDN.\n`parentDn` controls where in the tree the node is placed; it defaults\nto the configured top organization, and has to be it or below it.\n",
         "responses": {
           "200": {
             "description": "Organization created.",
@@ -2885,7 +2885,7 @@
             }
           },
           "400": {
-            "description": "Validation error (missing `ou`, invalid DN value, …).",
+            "description": "Validation error (missing `ou`, invalid DN value, `parentDn` out of the tree, …).",
             "content": {
               "application/json": {
                 "schema": {

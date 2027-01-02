@@ -741,6 +741,23 @@ describe('LDAP Organizations Plugin', function () {
         expect(res.status).to.equal(400);
       });
 
+      it('should refuse a parentDn out of the organization tree', async () => {
+        const base = process.env.DM_LDAP_BASE as string;
+        const res = await request
+          .post('/api/v1/ldap/organizations')
+          .type('json')
+          .send({ ou: 'testoutside', parentDn: base });
+        // Whatever it answered, leave nothing behind
+        const left = await plugin.server.ldap
+          .delete(`ou=testoutside,${base}`)
+          .then(
+            () => true,
+            () => false
+          );
+        expect(res.status).to.equal(400);
+        expect(left).to.equal(false);
+      });
+
       it('should create a sub-organization with parentDn', async () => {
         // First create parent organization
         await plugin.server.ldap.add(testOrgDn, {

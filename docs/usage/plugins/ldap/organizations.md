@@ -240,7 +240,8 @@ POST /api/v1/ldap/organizations
 
 - `ou` is required (organizational unit name)
 - `parentDn` is optional (defaults to top organization)
-- Organizations are created under the specified parent DN
+- Organizations are created under the specified parent DN, which must be the
+  top organization or below it (`400` otherwise)
 - The resulting DN will be `ou={ou},{parentDn}`
 
 **Response (200):**
