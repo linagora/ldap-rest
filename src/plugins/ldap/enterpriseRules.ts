@@ -1716,6 +1716,9 @@ export default class LdapEnterpriseRules extends DmPlugin {
     )?.base;
     for (const candidate of this.referringAttributes(dn)) {
       if (onTargetDeleted(candidate.attr) !== 'remove') continue;
+      // `core/ldap/groups` takes a deleted entry out of every `member` under its
+      // base, the whole directory without `--ldap-group-base`, whatever the
+      // entity. It looks at no other attribute: `uniqueMember` is done here
       if (
         !candidate.attr.referentialIntegrity &&
         candidate.name.toLowerCase() === 'member' &&

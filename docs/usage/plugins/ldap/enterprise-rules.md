@@ -215,7 +215,8 @@ An attribute carrying the `members` role defaults to `remove`: a deleted
 account leaves the team mailboxes as it leaves the groups, which the groups
 plugin takes care of under `--ldap-group-base`. The last member is replaced by
 the placeholder (`--group-dummy-user`), to leave out when the members are next
-set; without one, it stays, and an error is logged. James is not told
+set; without one, it stays, and an error is logged. In James, the account stays
+a member of the mailbox: its address can no longer be read
 ([details](../integrations/james-mailboxes.md#following-the-group)).
 
 ## Errors
