@@ -24,6 +24,7 @@ import LdapEnterpriseRules from '../../../src/plugins/ldap/enterpriseRules';
 import LdapGroups from '../../../src/plugins/ldap/groups';
 import OnLdapChange from '../../../src/plugins/ldap/onChange';
 import LdapRuleGroups from '../../../src/plugins/ldap/ruleGroups';
+import type { RewriteRights } from '../../../src/lib/renameCascade';
 import { skipIfMissingEnvVars } from '../../helpers/env';
 import { waitFor } from '../../helpers/waitFor';
 
@@ -799,24 +800,31 @@ describe('LdapRuleGroups', function () {
     });
 
     // On a DN no entry carries: the directory's `refint` has nothing to do
-    it('rewrites the members of a static group only (#1021)', async () => {
-      const [ghost, ghost2] = [user('ghost'), user('ghost2')];
-      expect((await createGroup('rg.global', 'rg-hand', top)).status).to.equal(
-        200
-      );
-      for (const cn of ['rg-hand', 'rg-sales'])
-        await server.ldap.system.modify(group(cn), { add: { member: ghost } });
-      const report = await rules.rewriteReferences(
-        await rules.findReferences(ghost),
-        ghost,
-        ghost2,
-        { user: 'rg.global' } as DmRequest
-      );
-      expect(report).to.deep.equal({ updated: 1, failed: [] });
-      expect(await membersOf('rg-hand')).to.deep.equal(['ghost2']);
-      await server.ldap.system.modify(group('rg-sales'), {
-        delete: { member: [ghost] },
+    for (const rights of [
+      { as: 'caller', req: { user: 'rg.global' } as DmRequest },
+      { as: 'server' },
+    ] as RewriteRights[])
+      it(`rewrites the members of a static group only, as the ${rights.as} (#1021)`, async () => {
+        const [ghost, ghost2] = [user('ghost'), user('ghost2')];
+        expect(
+          (await createGroup('rg.global', 'rg-hand', top)).status
+        ).to.equal(200);
+        for (const cn of ['rg-hand', 'rg-sales'])
+          await server.ldap.system.modify(group(cn), {
+            add: { member: ghost },
+          });
+        const report = await rules.rewriteReferences(
+          await rules.findReferences(ghost),
+          ghost,
+          ghost2,
+          rights
+        );
+        expect(report).to.deep.equal({ updated: 1, failed: [] });
+        expect(await membersOf('rg-hand')).to.deep.equal(['ghost2']);
+        await server.ldap.system.delete(group('rg-hand'));
+        await server.ldap.system.modify(group('rg-sales'), {
+          delete: { member: [ghost] },
+        });
       });
-    });
   });
 });

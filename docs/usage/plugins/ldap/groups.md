@@ -262,10 +262,12 @@ Renames a group by changing its `cn`, then rewrites the references other
 entries hold to its old DN: the groups holding it as a member or an owner,
 and every pointer a loaded schema declares towards the groups branch (with
 `ldapEnterpriseRules` loaded). The rewrite is finished when the call returns,
-as for the [rename of a flat entity](flat-generic.md#rename-entry).
+as for the [rename of a flat entity](flat-generic.md#rename-entry), and made
+with the server's rights: groups of other organizations follow.
 
 A reference left unwritten gives a `207`, and the same request finishes the
-rewrite ([details](flat-generic.md#rename-entry)).
+rewrite, with its caller's rights this time: an administrator of the whole
+directory may have to send it ([details](flat-generic.md#rename-entry)).
 
 ### Move Group
 

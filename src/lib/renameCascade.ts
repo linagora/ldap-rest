@@ -11,12 +11,31 @@ import type { Request, Response } from 'express';
 
 import type DmPlugin from '../abstract/plugin.js';
 
+import { changeContext, type ChangeContext } from './changeContext.js';
 import { ConflictError, NotFoundError } from './errors.js';
 import { multiStatus } from './expressFormatedResponses.js';
 import { normalizeDn } from './utils.js';
 
 /** A reference to the renamed entry, as the rewriter finds it */
 export type Reference = unknown;
+
+/** Whose rights the references are rewritten with */
+export type RewriteRights =
+  | {
+      as: 'server';
+      /** Change context of the rename, to attribute the writes */
+      context?: ChangeContext;
+      /**
+       * Rewrite too the references a plugin computes itself, left to that
+       * plugin otherwise (see `lib/computedReferences`)
+       */
+      withComputed?: boolean;
+    }
+  /**
+   * Each write judged as its caller's own, but for the attributes a plugin
+   * keeps for its own use (`organizationPointers`), written as the server
+   */
+  | { as: 'caller'; req: Request };
 
 /**
  * What a rename needs from the plugin that knows what references what
@@ -32,7 +51,7 @@ export interface ReferenceRewriter extends DmPlugin {
     references: Reference[],
     oldDn: string,
     newDn: string,
-    req?: Request
+    rights: RewriteRights
   ): Promise<RewriteReport>;
 }
 
@@ -64,7 +83,7 @@ export interface RenameCascade {
   exists(dn: string): Promise<boolean>;
   /** The rename itself, already authorized */
   rename(): Promise<unknown>;
-  req?: Request;
+  req: Request;
 }
 
 /**
@@ -81,6 +100,7 @@ export async function renameWithReferences(
   const source = await cascade.exists(dn);
   const target = sameName ? source : await cascade.exists(newDn);
   let references: Reference[] = [];
+  let rights: RewriteRights = { as: 'caller', req };
 
   if (sameName) {
     // Re-issuing a rename that already happened, onto the very DN the
@@ -95,9 +115,14 @@ export async function renameWithReferences(
     references = (await rules?.findReferences(dn)) || [];
     // The commit point: a failure here leaves the directory untouched
     await cascade.rename();
+    // The rename was authorized, and the entries naming it are often outside
+    // what its caller may write, their own role link first
+    rights = { as: 'server', context: changeContext(req) };
   } else if (target) {
     // The rename happened and the rewrite did not finish: the same request
-    // is the repair
+    // is the repair. With the caller's rights: nothing proves that the entry
+    // at the new DN is the one renamed, and the server's would hand an account
+    // of theirs the groups and roles still naming a deleted one
     references = (await rules?.findReferences(dn)) || [];
   } else {
     throw new NotFoundError(`${label} not found`);
@@ -105,7 +130,7 @@ export async function renameWithReferences(
 
   const report =
     rules && references.length > 0
-      ? await rules.rewriteReferences(references, dn, newDn, req)
+      ? await rules.rewriteReferences(references, dn, newDn, rights)
       : { updated: 0, failed: [] };
   return { dn: newDn, updated: report.updated, failed: report.failed };
 }

@@ -1098,7 +1098,8 @@ export default abstract class LdapFlat extends DmPlugin {
      *   DN — and rewrites the references other entries hold to the old DN:
      *   group memberships and ownerships, delegations, managers, every
      *   pointer a loaded schema declares towards this branch. The rewrite is
-     *   finished when the call returns.
+     *   finished when the call returns. It is made with the server's rights,
+     *   whatever the caller may write.
      *
      *   The body field is `newId` for every resource, whatever that resource
      *   calls its `mainAttribute`, and it carries a value, not a DN.
@@ -1111,8 +1112,9 @@ export default abstract class LdapFlat extends DmPlugin {
      *   the directory itself enforces.
      *
      *   Re-issuing the same rename is a repair, not an error: when the entry
-     *   already carries the new identifier, the reference rewrite runs alone.
-     *   That is how a `207` is finished off.
+     *   already carries the new identifier, the reference rewrite runs alone,
+     *   with the caller's rights. That is how a `207` is finished off; an
+     *   administrator of the whole directory may have to send it.
      * tags:
      *   - Entities
      * parameters:
@@ -1144,8 +1146,8 @@ export default abstract class LdapFlat extends DmPlugin {
      *   '207':
      *     description: |
      *       Entry renamed, but at least one reference could not be
-     *       rewritten. The rename is done and is not rolled back; re-issue
-     *       the same request to finish the rewrite.
+     *       rewritten. The rename is done and is not rolled back. The
+     *       same request writes what is left, with its caller's rights.
      *     content:
      *       application/json:
      *         schema: { $ref: '#/components/schemas/FlatRenameResult' }

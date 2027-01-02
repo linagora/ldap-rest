@@ -2254,7 +2254,7 @@
     "/api/v1/ldap/groups/{cn}/rename": {
       "post": {
         "summary": "Rename group (change CN)",
-        "description": "Changes the group's CN, and so its DN, and rewrites the references\nother entries hold to the old DN: the groups holding it as a member\nor an owner, and every pointer a loaded schema declares towards the\ngroups branch, as the rename of an account does. The rewrite is\nfinished when the call returns.\n\nRe-issuing the same rename is a repair, not an error: when the group\nalready carries the new CN, the reference rewrite runs alone. That is\nhow a `207` is finished off.\n",
+        "description": "Changes the group's CN, and so its DN, and rewrites the references\nother entries hold to the old DN: the groups holding it as a member\nor an owner, and every pointer a loaded schema declares towards the\ngroups branch, as the rename of an account does. The rewrite is\nfinished when the call returns. It is made with the server's rights,\nwhatever the caller may write.\n\nRe-issuing the same rename is a repair, not an error: when the group\nalready carries the new CN, the reference rewrite runs alone, with the\ncaller's rights. That is how a `207` is finished off; an\nadministrator of the whole directory may have to send it.\n",
         "parameters": [
           {
             "name": "cn",
@@ -2284,7 +2284,7 @@
             }
           },
           "207": {
-            "description": "Group renamed, but at least one reference could not be\nrewritten. The rename is not rolled back; re-issue the same\nrequest to finish the rewrite.\n",
+            "description": "Group renamed, but at least one reference could not be\nrewritten. The rename is not rolled back. The same request\nwrites what is left, with its caller's rights.\n",
             "content": {
               "application/json": {
                 "schema": {
@@ -9641,7 +9641,7 @@
     "/api/v1/ldap/{resource}/{id}/rename": {
       "post": {
         "summary": "Rename entry (change its identifier)",
-        "description": "Changes the `mainAttribute` value of the entry — its RDN, and so its\nDN — and rewrites the references other entries hold to the old DN:\ngroup memberships and ownerships, delegations, managers, every\npointer a loaded schema declares towards this branch. The rewrite is\nfinished when the call returns.\n\nThe body field is `newId` for every resource, whatever that resource\ncalls its `mainAttribute`, and it carries a value, not a DN.\n\nThe new value is held to the same `test` as a creation would hold it\nto, and refused when the identifier is already taken in this branch.\nA `unique` constraint the schema widens to other branches is **not**\napplied here: it is enforced from the add and modify hooks, while\nwhat a rename needs is the RDN's own branch — which is the namespace\nthe directory itself enforces.\n\nRe-issuing the same rename is a repair, not an error: when the entry\nalready carries the new identifier, the reference rewrite runs alone.\nThat is how a `207` is finished off.\n",
+        "description": "Changes the `mainAttribute` value of the entry — its RDN, and so its\nDN — and rewrites the references other entries hold to the old DN:\ngroup memberships and ownerships, delegations, managers, every\npointer a loaded schema declares towards this branch. The rewrite is\nfinished when the call returns. It is made with the server's rights,\nwhatever the caller may write.\n\nThe body field is `newId` for every resource, whatever that resource\ncalls its `mainAttribute`, and it carries a value, not a DN.\n\nThe new value is held to the same `test` as a creation would hold it\nto, and refused when the identifier is already taken in this branch.\nA `unique` constraint the schema widens to other branches is **not**\napplied here: it is enforced from the add and modify hooks, while\nwhat a rename needs is the RDN's own branch — which is the namespace\nthe directory itself enforces.\n\nRe-issuing the same rename is a repair, not an error: when the entry\nalready carries the new identifier, the reference rewrite runs alone,\nwith the caller's rights. That is how a `207` is finished off; an\nadministrator of the whole directory may have to send it.\n",
         "parameters": [
           {
             "name": "id",
@@ -9681,7 +9681,7 @@
             }
           },
           "207": {
-            "description": "Entry renamed, but at least one reference could not be\nrewritten. The rename is done and is not rolled back; re-issue\nthe same request to finish the rewrite.\n",
+            "description": "Entry renamed, but at least one reference could not be\nrewritten. The rename is done and is not rolled back. The\nsame request writes what is left, with its caller's rights.\n",
             "content": {
               "application/json": {
                 "schema": {

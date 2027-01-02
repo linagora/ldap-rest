@@ -15,6 +15,9 @@
 
 - `core/ldap/organizations`: creating an organization out of the organization
   tree answers 400.
+- Renaming an account or a group: its groups in other organizations and its
+  roles follow it, whoever renames
+  ([details](docs/usage/plugins/ldap/flat-generic.md#rename-entry)).
 - `core/ldap/ruleGroups`: renaming a member of a rule group no longer answers 207.
 
 ## v2.16.0 (2027-01-01)

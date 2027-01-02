@@ -804,11 +804,13 @@ export default class LdapGroups extends DmPlugin {
      *   other entries hold to the old DN: the groups holding it as a member
      *   or an owner, and every pointer a loaded schema declares towards the
      *   groups branch, as the rename of an account does. The rewrite is
-     *   finished when the call returns.
+     *   finished when the call returns. It is made with the server's rights,
+     *   whatever the caller may write.
      *
      *   Re-issuing the same rename is a repair, not an error: when the group
-     *   already carries the new CN, the reference rewrite runs alone. That is
-     *   how a `207` is finished off.
+     *   already carries the new CN, the reference rewrite runs alone, with the
+     *   caller's rights. That is how a `207` is finished off; an
+     *   administrator of the whole directory may have to send it.
      * requestBody:
      *   required: true
      *   content:
@@ -837,8 +839,8 @@ export default class LdapGroups extends DmPlugin {
      *   '207':
      *     description: |
      *       Group renamed, but at least one reference could not be
-     *       rewritten. The rename is not rolled back; re-issue the same
-     *       request to finish the rewrite.
+     *       rewritten. The rename is not rolled back. The same request
+     *       writes what is left, with its caller's rights.
      *     content:
      *       application/json:
      *         schema: { $ref: '#/components/schemas/FlatRenameResult' }

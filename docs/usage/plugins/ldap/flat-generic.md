@@ -556,13 +556,21 @@ is renamed and nothing else changes. `newId` is a value, not a DN; it is held
 to the schema's rule and refused (`409`) when already taken, or when a loaded
 schema names the entry's DN ([below](#renaming-a-dn-a-schema-names)).
 
+The references are written with the server's rights, whoever renames: groups of
+other organizations and the links giving the entry a role follow it. The writes
+are attributed to the rename's author. Where people sign in by this identifier
+with an external provider, whoever holds the new one gets these memberships.
+
 - `200 { "success": true, "dn": "uid=bob,…", "referencesUpdated": 3 }` once
   every reference is rewritten.
 - `207` with `"success": false` and `referencesFailed`
   (`[{ "attribute": "member", "count": 2 }]`) when some could not be. The
   rename is not rolled back.
 - Sending the same request again finishes the rewrite: an entry already
-  carrying the new identifier only has its references rewritten.
+  carrying the new identifier only has its references rewritten. That retry
+  writes with its caller's rights, as nothing tells that this entry is the one
+  renamed: what they may not write stays in `referencesFailed`, and an
+  administrator of the whole directory has to send it.
 
 A group is renamed the same way
 ([details](groups.md#rename-group)).

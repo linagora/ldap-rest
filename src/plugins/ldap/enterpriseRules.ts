@@ -73,7 +73,8 @@ import {
   rdnValue,
 } from '../../lib/utils.js';
 import { isComputedReference } from '../../lib/computedReferences.js';
-import type { ChangeContext } from '../../lib/changeContext.js';
+import { changeContext, type ChangeContext } from '../../lib/changeContext.js';
+import type { RewriteRights } from '../../lib/renameCascade.js';
 import { BadRequestError, ConflictError } from '../../lib/errors.js';
 import {
   entityBindings,
@@ -1575,7 +1576,7 @@ export default class LdapEnterpriseRules extends DmPlugin {
    * Run without a request, like every other lookup here: these rules answer
    * about the directory as a whole. A rename that only rewrote the references
    * its caller happens to be able to read would leave the rest silently
-   * wrong; the writes are authorized one by one instead.
+   * wrong.
    *
    * @param candidate entity and attribute to look into
    * @param dn DN to look for
@@ -1696,34 +1697,33 @@ export default class LdapEnterpriseRules extends DmPlugin {
    * @param references what {@link findReferences} found, before the rename
    * @param oldDn DN as it was
    * @param newDn DN as it now is
-   * @param req request the rename came from, so each write is authorized
-   * @param context change context of the rename, to attribute the writes
-   *   made without a request
+   * @param rights whose rights the writes are made with
    * @returns how many references now name the new DN, and what was left behind
    */
   async rewriteReferences(
     references: DnReference[],
     oldDn: string,
     newDn: string,
-    req?: Request,
-    context?: ChangeContext
+    rights: RewriteRights
   ): Promise<ReferenceRewriteReport> {
     const stale = asDn(oldDn);
     const target = asDn(newDn);
     if (stale === target) return { updated: 0, failed: [] };
 
-    // Bound to the request when there is one, so each rewrite is authorized
-    // on the branch it writes in. A caller-less rename — a migration script,
-    // an organization's move followed from `departmentSync`'s hook — writes
-    // with the server's own rights, as everything else here does.
-    const ldap = req
-      ? this.server.ldap.forRequest(req)
-      : {
-          modify: (dn: string, changes: ModifyRequest): Promise<boolean> =>
-            this.server.ldap.system.modify(dn, changes, undefined, {
-              context,
-            }),
-        };
+    const context =
+      rights.as === 'caller' ? changeContext(rights.req) : rights.context;
+    // Bound to the request for the caller's rights, so each rewrite is
+    // authorized on the branch it writes in
+    const ldap =
+      rights.as === 'caller'
+        ? this.server.ldap.forRequest(rights.req)
+        : {
+            // As the server: the rename was authorized, whoever may write the holders
+            modify: (dn: string, changes: ModifyRequest): Promise<boolean> =>
+              this.server.ldap.system.modify(dn, changes, undefined, {
+                context,
+              }),
+          };
     // A plugin's own attributes are its bookkeeping, written as the server
     // whoever renamed: the plugin keeps them, and judges them itself
     const owned = new Set(this.pluginPointers().map(n => n.toLowerCase()));
@@ -1737,9 +1737,9 @@ export default class LdapEnterpriseRules extends DmPlugin {
     // What still names the old DN, and how the directory spells it now.
     const remaining = new Map<string, DnReference>();
     let stillStale = await this.findReferences(oldDn);
-    // A caller may not write what a plugin computes. Without one nobody is
-    // told of a failure: the write is kept, should the plugin not follow
-    if (req) {
+    // What a plugin computes is the plugin's to write. A rename no API asked
+    // for keeps the write, should the plugin not follow
+    if (rights.as === 'caller' || !rights.withComputed) {
       const computed = await this.computedKeys([...references, ...stillStale]);
       const written = (reference: DnReference): boolean =>
         !computed.has(LdapEnterpriseRules.referenceKey(reference));
