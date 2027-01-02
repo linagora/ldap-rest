@@ -1794,9 +1794,14 @@ export default class LdapEnterpriseRules extends DmPlugin {
     // What still names the old DN, and how the directory spells it now.
     const remaining = new Map<string, DnReference>();
     let stillStale = await this.findReferences(oldDn);
+    // A caller may not write what a plugin computes. Without one nobody is
+    // told of a failure: the write is kept, should the plugin not follow
     if (req) {
-      stillStale = await this.withoutComputed(stillStale);
-      references = await this.withoutComputed(references);
+      const computed = await this.computedKeys([...references, ...stillStale]);
+      const written = (reference: DnReference): boolean =>
+        !computed.has(LdapEnterpriseRules.referenceKey(reference));
+      stillStale = stillStale.filter(written);
+      references = references.filter(written);
     }
     for (const reference of stillStale)
       remaining.set(LdapEnterpriseRules.referenceKey(reference), reference);
@@ -1842,24 +1847,28 @@ export default class LdapEnterpriseRules extends DmPlugin {
   }
 
   /**
-   * The references no plugin computes itself. The others, the members of a
-   * rule group, are refused to a caller, and the plugin follows the rename.
+   * The keys of the references a plugin computes itself: the members of a
+   * rule group, which the plugin brings to the new DN.
    */
-  private async withoutComputed(
-    references: DnReference[]
-  ): Promise<DnReference[]> {
-    const computed = await Promise.all(
-      references.map(reference =>
-        this.server.ldap.queryLimit(() =>
-          isComputedReference(
-            this.server.loadedPlugins,
-            reference.dn,
-            reference.attribute
+  private async computedKeys(references: DnReference[]): Promise<Set<string>> {
+    const distinct = new Map(
+      references.map(reference => [
+        LdapEnterpriseRules.referenceKey(reference),
+        reference,
+      ])
+    );
+    const computed = new Set<string>();
+    await Promise.all(
+      [...distinct].map(([key, { dn, attribute }]) =>
+        this.server.ldap.queryLimit(async () => {
+          if (
+            await isComputedReference(this.server.loadedPlugins, dn, attribute)
           )
-        )
+            computed.add(key);
+        })
       )
     );
-    return references.filter((_, index) => !computed[index]);
+    return computed;
   }
 
   /**

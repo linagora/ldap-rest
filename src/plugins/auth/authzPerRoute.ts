@@ -18,6 +18,7 @@ import {
   identityFor,
   warnUnmatchedRuleKeys,
   type DmRequest,
+  stripTrailingSlashes,
 } from '../../lib/auth/base.js';
 import { authzFor, servesRequest } from '../../lib/authz/composition.js';
 
@@ -59,9 +60,8 @@ export function globToRegex(glob: string): RegExp {
  * `/groups`, so both are judged as the same route.
  */
 function withoutTrailingSlash(path: string): string {
-  let end = path.length;
-  while (end > 1 && path[end - 1] === '/') end--;
-  return path.slice(0, end);
+  // The root is its own route
+  return stripTrailingSlashes(path) || path.slice(0, 1);
 }
 
 interface WildcardRule {

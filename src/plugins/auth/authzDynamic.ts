@@ -67,6 +67,7 @@ import {
   isDnInBranch,
   parseDirectoryDate,
 } from '../../lib/utils.js';
+import { hasOrganizationClass } from '../ldap/ldap.options.js';
 
 import { dynamicOptions } from './auth.options.js';
 import { sshaHash, verifyLdapPassword } from './authzDynamicHash.js';
@@ -1146,8 +1147,7 @@ export default class AuthzDynamic extends AuthBase {
         const entry = await this.organizationAt(acl.dn, req);
         if (entry) return [req, entry];
       }
-      this.requireBranchPermission(token, topDn, 'read');
-      return [req, top];
+      throw this.refusal(token, topDn, 'read');
     },
   };
 
@@ -1170,15 +1170,16 @@ export default class AuthzDynamic extends AuthBase {
     }
     try {
       const { searchEntries } = (await this.server.ldap.search(
-        {
-          paged: false,
-          scope: 'base',
-          filter: '(objectClass=organizationalUnit)',
-        },
+        { paged: false, scope: 'base' },
         dn,
         req
       )) as SearchResult;
-      return searchEntries[0];
+      const entry = searchEntries[0];
+      return hasOrganizationClass(entry?.objectClass, {
+        ldap_organization_class: this.config.ldap_organization_class ?? [],
+      })
+        ? entry
+        : undefined;
     } catch (err) {
       // Nothing there, no DN for the directory, or refused by another
       // authorization plugin: the next branch may do
@@ -1212,14 +1213,23 @@ export default class AuthzDynamic extends AuthBase {
     branchOrDn: string,
     permission: 'read' | 'write' | 'delete'
   ): void {
-    if (this.allows(token, branchOrDn, permission)) return;
+    if (!this.allows(token, branchOrDn, permission))
+      throw this.refusal(token, branchOrDn, permission);
+  }
+
+  /** Log a refusal, and the error that answers it. */
+  private refusal(
+    token: TokenEntry,
+    branchOrDn: string,
+    permission: 'read' | 'write' | 'delete'
+  ): AuthzRefusedError {
     this.logger.debug(
       `authzDynamic: token "${token.tenant}" denied ${permission} on ${branchOrDn}`
     );
     // Its class lets the error serializer recognise the refusal even after
     // intermediate plugins (e.g. ldapGroups) wrap the error, which would
     // otherwise drop `statusCode` and surface as a 500.
-    throw new AuthzRefusedError(
+    return new AuthzRefusedError(
       `Token does not have ${permission} permission on this branch`
     );
   }

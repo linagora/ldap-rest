@@ -234,6 +234,11 @@ export default class LdapOrganizations extends DmPlugin {
      *           ou: organizations
      *           description: Root organization
      *           objectClass: [top, organizationalUnit]
+     *   '403':
+     *     description: The caller may read no organization of the tree.
+     *     content:
+     *       application/json:
+     *         schema: { $ref: '#/components/schemas/Error' }
      *   '404':
      *     description: Top organization not found.
      *     content:

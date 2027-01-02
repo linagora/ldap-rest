@@ -68,8 +68,8 @@ Each entry has one of two forms:
 
 A trailing `/` is ignored, in the request path as in the rule: the server
 routes `/api/hello/` as `/api/hello`, so a rule on `/api/hello/**` opens
-neither. Under `--static-path`, the index of a directory (`/static/`) needs a rule
-on the directory itself (`/static`).
+neither `/api/hello` nor `/api/hello/`. Under `--static-path`, the index of a
+directory (`/static/`) needs a rule on the directory itself (`/static`).
 
 A user may have multiple entries; access is granted if **any** rule matches
 (logical OR).

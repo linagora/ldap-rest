@@ -6,16 +6,16 @@
 
 - `core/auth/authzPerRoute`: a trailing slash no longer opens a route the rules
   refuse
-  ([details](docs/usage/plugins/auth/authz-per-route.md#rule-syntax)).
-- `core/auth/authzDynamic`: `organizations/top` is held to the token's branches
-  ([details](docs/usage/plugins/auth/authz-dynamic.md#security-considerations)).
+  ([upgrade note](docs/usage/upgrading.md#coreauthauthzperroute-ignores-a-trailing-slash)).
+- `core/auth/authzDynamic`: `organizations/top` is held to the token's branches,
+  and may answer 403
+  ([upgrade note](docs/usage/upgrading.md#coreauthauthzdynamic-may-refuse-organizationstop)).
 
 ### Fixed
 
 - `core/ldap/organizations`: creating an organization out of the organization
   tree answers 400.
-- `core/ldap/ruleGroups`: renaming a member of a rule group no longer answers
-  207 (#1021).
+- `core/ldap/ruleGroups`: renaming a member of a rule group no longer answers 207.
 
 ## v2.16.0 (2027-01-01)
 

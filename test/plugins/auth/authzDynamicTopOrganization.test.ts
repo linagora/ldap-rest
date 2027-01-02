@@ -6,6 +6,7 @@ import { expect } from 'chai';
 import supertest from 'supertest';
 
 import { DM } from '../../../src/bin';
+import type { Hooks } from '../../../src/hooks';
 import { AuthzRefusedError } from '../../../src/lib/errors';
 import AuthzDynamic, {
   type BranchAcl,
@@ -22,6 +23,7 @@ describe('authzDynamic on organizations/top', function () {
   let topOrg: string;
   let tokensOu: string;
   let orgDn: string;
+  let plainOu: string;
   let previousBase: string | undefined;
   const names: string[] = [];
 
@@ -34,6 +36,7 @@ describe('authzDynamic on organizations/top', function () {
     topOrg = process.env.DM_LDAP_TOP_ORGANIZATION as string;
     tokensOu = `ou=top-org-tokens,${base}`;
     orgDn = `ou=TokenTopOrg,${topOrg}`;
+    plainOu = `ou=TokenPlainOu,${topOrg}`;
     previousBase = process.env.DM_AUTHZ_DYNAMIC_BASE;
     process.env.DM_AUTHZ_DYNAMIC_BASE = tokensOu;
 
@@ -55,6 +58,10 @@ describe('authzDynamic on organizations/top', function () {
       objectClass: ['top', 'organizationalUnit', 'twakeDepartment'],
       ou: 'TokenTopOrg',
       twakeDepartmentPath: 'TokenTopOrg',
+    });
+    await system.add(plainOu, {
+      objectClass: ['top', 'organizationalUnit'],
+      ou: 'TokenPlainOu',
     });
     const token = async (cn: string, bases: BranchAcl[]): Promise<void> => {
       names.push(cn);
@@ -79,6 +86,10 @@ describe('authzDynamic on organizations/top', function () {
       { dn: `ou=Refused,${topOrg}`, read: true },
       { dn: orgDn, read: true },
     ]);
+    await token('plain', [
+      { dn: plainOu, read: true },
+      { dn: orgDn, read: true },
+    ]);
     await plugin.reload();
   });
 
@@ -90,6 +101,7 @@ describe('authzDynamic on organizations/top', function () {
       ...names.map(cn => `cn=${cn},${tokensOu}`),
       tokensOu,
       orgDn,
+      plainOu,
     ])
       await server.ldap.system.delete(dn).catch(() => undefined);
   });
@@ -111,12 +123,28 @@ describe('authzDynamic on organizations/top', function () {
 
   it('goes on to the next branch when another plugin refuses one', async () => {
     const refused = `ou=Refused,${topOrg}`;
-    server.hookBus.subscribe('ldapsearchrequest', args => {
+    const refuse: NonNullable<Hooks['ldapsearchrequest']> = args => {
       if (args[0] === refused) throw new AuthzRefusedError('not this one');
       return args;
-    });
-    const res = await top('two').expect(200);
-    expect(res.body.dn).to.equal(orgDn);
+    };
+    server.hookBus.subscribe('ldapsearchrequest', refuse);
+    try {
+      const res = await top('two').expect(200);
+      expect(res.body.dn).to.equal(orgDn);
+    } finally {
+      server.hookBus.unsubscribe('ldapsearchrequest', refuse);
+    }
+  });
+
+  it('follows --ldap-organization-class', async () => {
+    expect((await top('plain').expect(200)).body.dn).to.equal(plainOu);
+    const classes = server.config.ldap_organization_class;
+    server.config.ldap_organization_class = ['twakeDepartment'];
+    try {
+      expect((await top('plain').expect(200)).body.dn).to.equal(orgDn);
+    } finally {
+      server.config.ldap_organization_class = classes;
+    }
   });
 
   for (const cn of ['none', 'writer', 'outside'])
