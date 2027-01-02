@@ -83,35 +83,60 @@ export function trashDnOfId(id: string, trashBase: string): string | undefined {
 }
 
 /**
- * Where the entry at `trashDn` came from: the DN of a trash line in its
- * description that files to this very slot. An entry filed flat can only be
- * held to its RDN. Lines naming different origins leave it unknown.
+ * The trash lines of a description naming an origin that files to this very
+ * slot. An entry filed flat can only be held to its RDN.
+ */
+function ownLines(
+  description: unknown,
+  trashDn: string,
+  trashBase: string
+): { originalDn: string; deletedAt: string }[] {
+  const flat = normalizeDn(getParentDn(trashDn)) === normalizeDn(trashBase);
+  const slot = normalizeDn(flat ? getRdn(trashDn) : trashDn);
+  return descriptionValues(description).flatMap(text => {
+    const line = parseTrashMetadata(text);
+    if (!line) return [];
+    try {
+      const filed = flat
+        ? getRdn(line.originalDn)
+        : trashDnFor(line.originalDn, trashBase);
+      return normalizeDn(filed) === slot ? [line] : [];
+    } catch {
+      return [];
+    }
+  });
+}
+
+/**
+ * Where the entry at `trashDn` came from: the DN of its own trash line in its
+ * description. Lines naming different origins leave it unknown.
  */
 export function trashOriginOf(
   description: unknown,
   trashDn: string,
   trashBase: string
 ): string | undefined {
-  const flat = normalizeDn(getParentDn(trashDn)) === normalizeDn(trashBase);
-  const slot = normalizeDn(flat ? getRdn(trashDn) : trashDn);
-  let origin: string | undefined;
-  for (const text of descriptionValues(description)) {
-    const claimed = parseTrashMetadata(text)?.originalDn;
-    if (!claimed) continue;
-    let filed: string;
-    try {
-      filed = normalizeDn(
-        flat ? getRdn(claimed) : trashDnFor(claimed, trashBase)
-      );
-    } catch {
-      continue;
-    }
-    if (filed !== slot) continue;
-    if (origin !== undefined && normalizeDn(origin) !== normalizeDn(claimed))
-      return undefined;
-    origin ??= claimed;
-  }
-  return origin;
+  const origins = ownLines(description, trashDn, trashBase).map(
+    ({ originalDn }) => originalDn
+  );
+  return new Set(origins.map(normalizeDn)).size === 1 ? origins[0] : undefined;
+}
+
+/**
+ * The earliest time known for the delete of the entry at `trashDn`: the one
+ * its trash line gives, or {@link trashedAtOf}, which a later write to the
+ * entry moves forward. Undefined when neither can be read.
+ */
+export function deletedAtOf(
+  entry: Record<string, unknown>,
+  trashDn: string,
+  trashBase: string
+): Date | undefined {
+  const times = ownLines(entry.description, trashDn, trashBase)
+    .map(({ deletedAt }) => new Date(deletedAt).getTime())
+    .concat(trashedAtOf(entry)?.getTime() ?? NaN)
+    .filter(time => !isNaN(time));
+  return times.length ? new Date(Math.min(...times)) : undefined;
 }
 
 /** The operational attribute {@link trashedAtOf} reads: request it by name. */
@@ -129,10 +154,25 @@ export const ENTRY_ID_ATTRIBUTE = 'entryUUID';
  */
 export const HAS_CHILDREN_ATTRIBUTE = 'hasSubordinates';
 
-/** When the entry entered the trash, or undefined when unreadable. */
-export function trashedAtOf(entry: Record<string, unknown>): Date | undefined {
-  const raw = entry[TRASHED_AT_ATTRIBUTE];
+/** The operational attribute {@link createdAtOf} reads: request it by name. */
+export const CREATED_AT_ATTRIBUTE = 'createTimestamp';
+
+function dateIn(
+  entry: Record<string, unknown>,
+  attribute: string
+): Date | undefined {
+  const raw = entry[attribute];
   const first: unknown = Array.isArray(raw) ? raw[0] : raw;
   if (first === undefined || first === null) return undefined;
   return parseDirectoryDate(first as AttributeValue) ?? undefined;
+}
+
+/** When the entry entered the trash, or undefined when unreadable. */
+export function trashedAtOf(entry: Record<string, unknown>): Date | undefined {
+  return dateIn(entry, TRASHED_AT_ATTRIBUTE);
+}
+
+/** When an entry was created, or undefined when unreadable. */
+export function createdAtOf(entry: Record<string, unknown>): Date | undefined {
+  return dateIn(entry, CREATED_AT_ATTRIBUTE);
 }

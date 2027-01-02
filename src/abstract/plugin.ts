@@ -177,8 +177,9 @@ export default abstract class DmPlugin {
    *
    * @param dn DN the entry had
    * @param trashDn DN it has in the trash
-   * @param references the entries recorded as naming it, and in which
-   *   attribute; empty when nothing was recorded
+   * @param references the entries recorded as naming it, under the DN they
+   *   have now, and in which attribute. One gone is left out when its
+   *   `entryUUID` was recorded, and given as recorded otherwise
    * @param req the request restoring, purging or listing it
    * @throws AuthzRefusedError when the caller may not write an account
    *   holding these references
@@ -189,6 +190,13 @@ export default abstract class DmPlugin {
     references: TrashReference[],
     req?: Request
   ): Promise<void>;
+
+  /**
+   * Whether {@link judgeReferences} may refuse the caller of a request
+   * anything. `false` spares looking up the references, and the plugin is not
+   * asked; without this method it always is.
+   */
+  needsReferences?(req?: Request): Promise<boolean>;
 
   /**
    * Awaited by `registerPlugin` once the plugin's dependencies are

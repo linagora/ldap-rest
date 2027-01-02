@@ -71,10 +71,16 @@ export default class MyPlugin extends DmPlugin {
   restore does not put such a reference back from its snapshot
 - **judgeReferences(dn, trashDn, references, req)** (optional): Judges the
   references a restore would give a trashed entry back, for an authorization
-  plugin that reads rights from them: those recorded, and those the plugin finds
-  in the directory to either DN. It throws an `AuthzRefusedError` when the caller
-  may not write an account holding them. A plugin extending the authorization
-  base class overrides `referencedBranches` instead
+  plugin that reads rights from them: those recorded, given under the DN their
+  holders have now (as recorded, for a holder not found and recorded without an
+  `entryUUID`), and those the plugin finds in the directory to either DN.
+  It throws an `AuthzRefusedError` when the caller may not write an account
+  holding them. A plugin extending the authorization base class overrides
+  `referencedBranches` instead
+- **needsReferences(req)** (optional): Whether `judgeReferences` may refuse
+  this caller anything. Answering `false` spares the trash looking up the
+  references; without this method they always are. A plugin overriding an
+  inherited `judgeReferences` overrides this one too
 - **init()** (optional): Awaited before `api()` and the hooks are registered,
   for what the plugin needs before it serves and a constructor cannot wait
   for: a file to read, a connection to open. It is called once and not

@@ -228,6 +228,8 @@ export interface ModifyOptions {
    * is thrown as any other, but is no failure to log with its changes.
    */
   expectedCodes?: number[];
+  /** The entry the DN must still hold: see {@link RemovalOptions.expected}. */
+  expected?: AttributesList;
 }
 
 /** Options of a write that takes an entry away from its DN: move, delete. */
@@ -1294,12 +1296,17 @@ class ldapActions {
       this.cache.invalidateMembership(dn, changes);
     };
     if (ldapChanges.length !== 0) {
-      const controls = options.permissive
+      const permissive = options.permissive
         ? [new Control(PERMISSIVE_MODIFY, { critical: false })]
-        : undefined;
+        : [];
+      const { expected } = options;
       const send = (): Promise<void> =>
         this.pool.withConnection(client =>
-          timedLdap('modify', () => client.modify(dn, ldapChanges, controls))
+          this.sendExpecting(client, dn, { expected }, (assertion = []) =>
+            timedLdap('modify', () =>
+              client.modify(dn, ldapChanges, [...permissive, ...assertion])
+            )
+          )
         );
       try {
         // Dropped before the write is issued as well as after it lands. The

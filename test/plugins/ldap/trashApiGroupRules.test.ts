@@ -318,6 +318,28 @@ const suite = (title: string, complete: boolean): Mocha.Suite =>
       await isMember(groupOf('readers'), dnOf(uid), true);
     });
 
+    it('looks up the groups recorded only to judge the caller', async function () {
+      if (!complete) this.skip();
+      const dn = dnOf(`${tag}-lookup`);
+      const group = groupOf('lookup');
+      await enrol(dn, `${tag}-lookup`, group);
+      await trash(dn);
+      const search = server.ldap.system.search;
+      let lookups = 0;
+      server.ldap.system.search = ((options, at) => {
+        if (at === group) lookups++;
+        return search(options, at);
+      }) as typeof search;
+      try {
+        expect(await listed(TOP)).to.include(idAt(dn));
+        expect(lookups).to.equal(0);
+        expect(await listed(LOCAL)).to.include(idAt(dn));
+        expect(lookups).to.equal(1);
+      } finally {
+        server.ldap.system.search = search;
+      }
+    });
+
     describe('the references judged', () => {
       const judge = (
         attribute: string,

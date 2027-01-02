@@ -1,5 +1,5 @@
 /**
- * A move or a delete expecting the entry read before it: the DN may have been
+ * A move, a delete or a modify expecting the entry read before it: the DN may have been
  * given to another one since. Asked of the directory itself (assertion
  * control, RFC 4528), or read again where it cannot answer.
  */
@@ -124,6 +124,19 @@ describe('A write expecting an entry', function () {
         )
       ).to.equal(400);
     expect(await read(dn)).to.not.equal(undefined);
+  });
+
+  it('modifies the entry expected, and no other', async () => {
+    const expected = (await read(dn))!;
+    const write = (description: string): Promise<boolean> =>
+      server.ldap.system.modify(dn, { replace: { description } }, undefined, {
+        expected,
+      });
+    expect(await refusal(write('mine'))).to.equal('written');
+    expect((await read(dn))?.description).to.equal('mine');
+    await replace();
+    expect(await refusal(write('not mine'))).to.equal(409);
+    expect((await read(dn))?.description).to.equal(undefined);
   });
 
   for (const [name, takeAway] of Object.entries(take)) {
