@@ -90,6 +90,8 @@ describe('AuthzLinid1: global branches', () => {
       sn: 'default',
       pwdAttribute: 'userPassword',
       pwdMinLength: '8',
+      // Without it, the directory enforces no lock and none is listed
+      pwdLockout: 'TRUE',
     });
 
     dm.config.authz_global_branch = [policyBase];
