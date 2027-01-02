@@ -707,6 +707,8 @@ export default class LdapOrganizations extends DmPlugin {
     // description says. Only the flat entities enforced it.
     assertClientMaySet(this.schema, Object.keys(body), 'ou');
     validateDnValue(body.ou, 'ou');
+    if (body.parentDn && typeof body.parentDn !== 'string')
+      throw new BadRequestError('parentDn must be a string');
     const parentDn = body.parentDn || this.settings.ldap_top_organization;
     const dn = `ou=${escapeDnValue(body.ou)},${parentDn}`;
     // The classes are the server's, from --ldap-organization-class, as for

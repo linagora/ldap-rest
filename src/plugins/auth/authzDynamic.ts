@@ -43,6 +43,7 @@ import { runTogether } from '../../lib/authz/composition.js';
 import {
   AuthzRefusedError,
   ForbiddenError,
+  isAuthzRefusal,
   NotFoundError,
   UnauthorizedError,
 } from '../../lib/errors.js';
@@ -1179,7 +1180,9 @@ export default class AuthzDynamic extends AuthBase {
       )) as SearchResult;
       return searchEntries[0];
     } catch (err) {
-      // Nothing there, or no DN for the directory: the next branch may do
+      // Nothing there, no DN for the directory, or refused by another
+      // authorization plugin: the next branch may do
+      if (isAuthzRefusal(err)) return undefined;
       const code = extractLdapCode(err);
       if (code === 32 || code === 34) return undefined;
       throw err;

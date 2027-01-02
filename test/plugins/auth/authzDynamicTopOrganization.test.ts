@@ -6,6 +6,7 @@ import { expect } from 'chai';
 import supertest from 'supertest';
 
 import { DM } from '../../../src/bin';
+import { AuthzRefusedError } from '../../../src/lib/errors';
 import AuthzDynamic, {
   type BranchAcl,
 } from '../../../src/plugins/auth/authzDynamic';
@@ -74,6 +75,10 @@ describe('authzDynamic on organizations/top', function () {
       { dn: `ou=Gone,${topOrg}`, read: true },
       { dn: orgDn, read: true },
     ]);
+    await token('two', [
+      { dn: `ou=Refused,${topOrg}`, read: true },
+      { dn: orgDn, read: true },
+    ]);
     await plugin.reload();
   });
 
@@ -101,6 +106,16 @@ describe('authzDynamic on organizations/top', function () {
 
   it('answers the organization a narrower token may read', async () => {
     const res = await top('branch').expect(200);
+    expect(res.body.dn).to.equal(orgDn);
+  });
+
+  it('goes on to the next branch when another plugin refuses one', async () => {
+    const refused = `ou=Refused,${topOrg}`;
+    server.hookBus.subscribe('ldapsearchrequest', args => {
+      if (args[0] === refused) throw new AuthzRefusedError('not this one');
+      return args;
+    });
+    const res = await top('two').expect(200);
     expect(res.body.dn).to.equal(orgDn);
   });
 

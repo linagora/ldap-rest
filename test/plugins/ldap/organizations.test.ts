@@ -758,6 +758,14 @@ describe('LDAP Organizations Plugin', function () {
         expect(left).to.equal(false);
       });
 
+      it('should refuse a parentDn that is no string', async () => {
+        const res = await request
+          .post('/api/v1/ldap/organizations')
+          .type('json')
+          .send({ ou: 'testoutside', parentDn: { toString: 1 } });
+        expect(res.status).to.equal(400);
+      });
+
       it('should create a sub-organization with parentDn', async () => {
         // First create parent organization
         await plugin.server.ldap.add(testOrgDn, {
