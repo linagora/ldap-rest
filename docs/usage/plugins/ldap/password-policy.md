@@ -47,7 +47,9 @@ configuration (`olcPPolicyDefault`), which this server cannot read: give it
 with `--ppolicy-default-dn`. Without it, the plugin takes the only policy
 under `--ppolicy-base`; when there are several, it takes none and logs a
 warning, and accounts without `pwdPolicySubentry` are reported without
-expiry.
+expiry. `isLocked` depends on it too: a default policy without `pwdLockout`
+set here, but not the one slapd applies, reports as unlocked the accounts
+slapd locks.
 
 The bind user must be able to read `pwdPolicySubentry`: hidden by an ACL, it
 reads as absent and every account is judged by the default policy (see
@@ -188,7 +190,9 @@ The "locked forever" marker (`000001010000Z`), which SCIM writes for
 `active: false`, is a `pwdAccountLockedTime` too: unlocking removes it, and
 reactivates an account deactivated that way. `password-status` reports it
 with `isLocked: true` and `lockedAt: null`, which tells it from a lock after
-failed binds.
+failed binds. Under a policy whose `pwdLockout` is not `TRUE`, slapd ignores
+`pwdAccountLockedTime`, this marker included (the account signs in), and
+`isLocked` is `false`.
 
 **Path Parameter:**
 
@@ -282,7 +286,9 @@ Lists the accounts locked now by failed binds, as `password-status` judges
   the `000001010000Z` marker (SCIM's `active: false`);
 - a lock that has run out: with a policy whose `pwdLockoutDuration` is not
   0, slapd lets the account bind again once that duration has passed, though
-  `pwdAccountLockedTime` stays until the next successful bind.
+  `pwdAccountLockedTime` stays until the next successful bind;
+- a lock of an account whose policy does not set `pwdLockout` to `TRUE`, which
+  slapd ignores.
 
 **Query Parameters:**
 

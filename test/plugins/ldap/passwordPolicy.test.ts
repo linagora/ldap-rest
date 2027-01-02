@@ -981,6 +981,7 @@ describe('PasswordPolicy Plugin: policy management', () => {
 
 describe('PasswordPolicy Plugin: unlocking an account', () => {
   let dm: DM;
+  let plugin: PasswordPolicy;
   let request: ReturnType<typeof supertest>;
   let policyDn: string;
   let userDn: string;
@@ -1027,7 +1028,8 @@ describe('PasswordPolicy Plugin: unlocking an account', () => {
       pwdPolicySubentry: policyDn,
     });
     dm.config.ldap_users_base = `ou=users,${base}`;
-    await dm.registerPlugin('passwordPolicy', new PasswordPolicy(dm));
+    plugin = new PasswordPolicy(dm);
+    await dm.registerPlugin('passwordPolicy', plugin);
     dm.setupErrorMiddleware();
     request = supertest(dm.app);
   });
@@ -1081,6 +1083,106 @@ describe('PasswordPolicy Plugin: unlocking an account', () => {
     await bind(password);
     status = await request.get('/api/v1/users/ppolicy.lockout/password-status');
     expect(status.body.failureCount).to.equal(0);
+  });
+
+  it('reports no lock under a policy without lockout, as the directory', async () => {
+    const offDn = `cn=ppolicyNoLockout,${process.env.DM_LDAP_BASE}`;
+    const follow = (dn: string): Promise<unknown> =>
+      dm.ldap.modify(userDn, { replace: { pwdPolicySubentry: dn } });
+    const isLocked = async (): Promise<boolean> =>
+      (await request.get('/api/v1/users/ppolicy.lockout/password-status')).body
+        .isLocked as boolean;
+    const isListed = async (): Promise<boolean> =>
+      (
+        (await request.get('/api/v1/password-policy/locked-accounts')).body
+          .accounts as { dn: string }[]
+      ).some(a => a.dn.toLowerCase() === userDn.toLowerCase());
+
+    await dm.ldap.delete(offDn).catch(() => undefined);
+    await dm.ldap.add(offDn, {
+      objectClass: ['top', 'person', 'pwdPolicy'],
+      cn: 'ppolicyNoLockout',
+      sn: 'ppolicyNoLockout',
+      pwdAttribute: 'userPassword',
+      pwdLockout: 'FALSE',
+    });
+    try {
+      for (let i = 0; i < 3; i++) await bind('wrong').catch(() => undefined);
+      expect(await isLocked()).to.equal(true);
+      await follow(offDn);
+      await bind(password);
+      const ignored = await request.get(
+        '/api/v1/users/ppolicy.lockout/password-status'
+      );
+      // The attribute is still there, and reported as not locking
+      expect(ignored.body.lockedAt).to.be.a('string');
+      expect(ignored.body.isLocked).to.equal(false);
+      expect(await isListed()).to.equal(false);
+
+      await dm.ldap.modify(userDn, {
+        replace: { pwdAccountLockedTime: '000001010000Z' },
+      });
+      await bind(password);
+      expect(await isLocked()).to.equal(false);
+
+      // The same attribute under the policy with lockout
+      await follow(policyDn);
+      let refused = false;
+      await bind(password).catch(() => (refused = true));
+      expect(refused).to.equal(true);
+      expect(await isLocked()).to.equal(true);
+    } finally {
+      await follow(policyDn);
+      await request.post('/api/v1/users/ppolicy.lockout/unlock');
+      await dm.ldap.delete(offDn).catch(() => undefined);
+    }
+  });
+
+  it('keeps a lock when the assigned policy cannot be read', async () => {
+    const offDn = `cn=ppolicyNoLockout,${process.env.DM_LDAP_BASE}`;
+    const internals = plugin as unknown as {
+      readPolicyAt(dn: string): Promise<unknown>;
+    };
+    const read = internals.readPolicyAt;
+    const configured = dm.config.ppolicy_default_dn;
+    await dm.ldap.delete(offDn).catch(() => undefined);
+    await dm.ldap.add(offDn, {
+      objectClass: ['top', 'person', 'pwdPolicy'],
+      cn: 'ppolicyNoLockout',
+      sn: 'ppolicyNoLockout',
+      pwdAttribute: 'userPassword',
+      pwdLockout: 'FALSE',
+    });
+    try {
+      dm.config.ppolicy_default_dn = offDn;
+      internals.readPolicyAt = dn =>
+        dn.toLowerCase() === policyDn.toLowerCase()
+          ? Promise.resolve(null)
+          : read.call(plugin, dn);
+      for (const lock of ['000001010000Z', '20200101000000Z']) {
+        await dm.ldap.modify(userDn, {
+          replace: { pwdAccountLockedTime: lock },
+        });
+        let refused = false;
+        await bind(password).catch(() => (refused = true));
+        expect(refused, lock).to.equal(true);
+        const status = await request.get(
+          '/api/v1/users/ppolicy.lockout/password-status'
+        );
+        expect(status.body.policy, lock).to.equal(offDn);
+        expect(status.body.isLocked, lock).to.equal(true);
+      }
+      // The listing leaves the marker out anyway: the dated lock is left
+      const res = await request.get('/api/v1/password-policy/locked-accounts');
+      expect(
+        (res.body.accounts as { dn: string }[]).map(a => a.dn.toLowerCase())
+      ).to.include(userDn.toLowerCase());
+    } finally {
+      internals.readPolicyAt = read;
+      dm.config.ppolicy_default_dn = configured;
+      await request.post('/api/v1/users/ppolicy.lockout/unlock');
+      await dm.ldap.delete(offDn).catch(() => undefined);
+    }
   });
 
   it('leaves the failures of an account that is not locked', async () => {
@@ -1228,6 +1330,18 @@ describe('PasswordPolicy: the status it computes', () => {
     );
     expect(status.isLocked).to.equal(true);
     expect(status.lockedAt).to.equal(null);
+  });
+
+  it('reports a lock as the policy read enforces it', () => {
+    for (const pwdAccountLockedTime of ['000001010000Z', '20200101000000Z']) {
+      const isLocked = (policy: Record<string, unknown>): unknown =>
+        plugin.calculateStatus('uid=a,dc=x', { pwdAccountLockedTime }, policy)
+          .isLocked;
+      expect(isLocked({ dn: 'cn=p,dc=x', pwdLockout: false })).to.equal(false);
+      expect(isLocked({ dn: 'cn=p,dc=x', pwdLockout: true })).to.equal(true);
+      // No policy read: nothing says the directory ignores the lock
+      expect(isLocked({})).to.equal(true);
+    }
   });
 
   it('tells a policy assigned from one fallen back to', () => {
