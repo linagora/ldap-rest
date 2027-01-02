@@ -3382,7 +3382,7 @@
     "/api/v1/password-policy/locked-accounts": {
       "get": {
         "summary": "List locked accounts",
-        "description": "Returns the accounts of the user base locked now by failed binds, as\n`password-status` judges `isLocked`: a lock whose\n`pwdLockoutDuration` has run out is left out, and so is the\nadministrator's marker (`000001010000Z`, an account disabled). Use\nthe `/unlock` endpoint to clear individual lockouts. At most `limit`\naccounts are returned; `truncated` says more matched, or that the\ndirectory's size limit ended the scan.\n",
+        "description": "Returns the accounts of the user base locked now by failed binds, as\n`password-status` judges `isLocked`: a lock whose\n`pwdLockoutDuration` has run out is left out, so is one whose policy\ndoes not set `pwdLockout` to TRUE, and so is the administrator's\nmarker (`000001010000Z`, an account disabled). Use the `/unlock`\nendpoint to clear individual lockouts. At most `limit`\naccounts are returned; `truncated` says more matched, or that the\ndirectory's size limit ended the scan.\n",
         "parameters": [
           {
             "in": "query",
@@ -10405,7 +10405,7 @@
           },
           "isLocked": {
             "type": "boolean",
-            "description": "True when the account is currently locked.",
+            "description": "True when the account is locked now, as far as the policies this\nserver reads tell. `lockedAt` may name a lock while this is\n`false`: one that has run out, or one slapd ignores because the\npolicy does not set `pwdLockout` to `TRUE`.\n",
             "example": false
           },
           "lockedAt": {

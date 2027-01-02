@@ -370,7 +370,11 @@ interface LdapUserEntry {
  *       example: false
  *     isLocked:
  *       type: boolean
- *       description: True when the account is currently locked.
+ *       description: |
+ *         True when the account is locked now, as far as the policies this
+ *         server reads tell. `lockedAt` may name a lock while this is
+ *         `false`: one that has run out, or one slapd ignores because the
+ *         policy does not set `pwdLockout` to `TRUE`.
  *       example: false
  *     lockedAt:
  *       type: string
@@ -787,9 +791,10 @@ export default class PasswordPolicy extends DmPlugin {
      * description: |
      *   Returns the accounts of the user base locked now by failed binds, as
      *   `password-status` judges `isLocked`: a lock whose
-     *   `pwdLockoutDuration` has run out is left out, and so is the
-     *   administrator's marker (`000001010000Z`, an account disabled). Use
-     *   the `/unlock` endpoint to clear individual lockouts. At most `limit`
+     *   `pwdLockoutDuration` has run out is left out, so is one whose policy
+     *   does not set `pwdLockout` to TRUE, and so is the administrator's
+     *   marker (`000001010000Z`, an account disabled). Use the `/unlock`
+     *   endpoint to clear individual lockouts. At most `limit`
      *   accounts are returned; `truncated` says more matched, or that the
      *   directory's size limit ended the scan.
      * parameters:
@@ -1206,7 +1211,12 @@ export default class PasswordPolicy extends DmPlugin {
 
     const lockedTime = entry.pwdAccountLockedTime;
     const isPermanentLock = lockedTime === PERMANENT_LOCK;
-    const isLocked = this.isLockedNow(lockedTime, policy, now);
+    const isLocked = this.isLockedNow(
+      lockedTime,
+      policy,
+      now,
+      entry.pwdPolicySubentry
+    );
 
     // Count failures (pwdFailureTime is multi-valued GeneralizedTime)
     const failures: unknown = entry.pwdFailureTime;
@@ -1246,13 +1256,28 @@ export default class PasswordPolicy extends DmPlugin {
    * `now` under `policy`: slapd lets the account bind again once
    * `pwdLockoutDuration` has passed, though the attribute stays until the
    * next successful bind. The administrator's marker never runs out.
+   * Under a policy whose `pwdLockout` is not TRUE, slapd ignores the
+   * attribute, the marker included. That is told only from the policy
+   * `assigned` names, or from `--ppolicy-default-dn` when it names none:
+   * with no policy read, a default one guessed from `--ppolicy-base`, or a
+   * fallback from `assigned`, slapd may enforce another policy, and the
+   * lock is taken to hold.
    */
   private isLockedNow(
     lockedTime: string | undefined,
     policy: PpolicyConfig,
-    now: number
+    now: number,
+    assigned: string | undefined
   ): boolean {
     if (!lockedTime) return false;
+    const enforced = assigned || this.settings.ppolicy_default_dn;
+    if (
+      policy.dn &&
+      !policy.pwdLockout &&
+      enforced &&
+      normalizeDn(enforced) === normalizeDn(policy.dn)
+    )
+      return false;
     if (lockedTime === PERMANENT_LOCK || !policy.pwdLockoutDuration)
       return true;
     const lockedAt = this.parsePolicyTime(lockedTime);
@@ -1373,7 +1398,8 @@ export default class PasswordPolicy extends DmPlugin {
           !this.isLockedNow(
             e.pwdAccountLockedTime,
             await this.policyFor(e),
-            now
+            now,
+            e.pwdPolicySubentry
           )
         )
           return true;

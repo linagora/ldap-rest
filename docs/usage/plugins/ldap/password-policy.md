@@ -49,6 +49,13 @@ under `--ppolicy-base`; when there are several, it takes none and logs a
 warning, and accounts without `pwdPolicySubentry` are reported without
 expiry.
 
+slapd locks an account only under a policy that sets `pwdLockout` to `TRUE`.
+Under one that does not, `isLocked` is `false` and the account is not in
+`locked-accounts`, whatever its `pwdAccountLockedTime`. A default policy counts
+here only when `--ppolicy-default-dn` names it: it must be the one slapd
+applies. With a default policy found under `--ppolicy-base`, the lock is
+reported until the `pwdLockoutDuration` of that policy has passed.
+
 The bind user must be able to read `pwdPolicySubentry`: hidden by an ACL, it
 reads as absent and every account is judged by the default policy (see
 [Cannot Read Operational Attributes](#cannot-read-operational-attributes)).
@@ -188,7 +195,9 @@ The "locked forever" marker (`000001010000Z`), which SCIM writes for
 `active: false`, is a `pwdAccountLockedTime` too: unlocking removes it, and
 reactivates an account deactivated that way. `password-status` reports it
 with `isLocked: true` and `lockedAt: null`, which tells it from a lock after
-failed binds.
+failed binds. Under a policy whose `pwdLockout` is not `TRUE`, slapd ignores
+`pwdAccountLockedTime`, this marker included (the account signs in), and
+`isLocked` is `false`.
 
 **Path Parameter:**
 
@@ -282,7 +291,9 @@ Lists the accounts locked now by failed binds, as `password-status` judges
   the `000001010000Z` marker (SCIM's `active: false`);
 - a lock that has run out: with a policy whose `pwdLockoutDuration` is not
   0, slapd lets the account bind again once that duration has passed, though
-  `pwdAccountLockedTime` stays until the next successful bind.
+  `pwdAccountLockedTime` stays until the next successful bind;
+- a lock of an account whose policy does not set `pwdLockout` to `TRUE`, which
+  slapd ignores.
 
 **Query Parameters:**
 
