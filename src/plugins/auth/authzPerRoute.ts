@@ -54,6 +54,16 @@ export function globToRegex(glob: string): RegExp {
   return new RegExp(`^${pattern}$`);
 }
 
+/**
+ * A path without its trailing slashes: express serves `/groups/` as
+ * `/groups`, so both are judged as the same route.
+ */
+function withoutTrailingSlash(path: string): string {
+  let end = path.length;
+  while (end > 1 && path[end - 1] === '/') end--;
+  return path.slice(0, end);
+}
+
 interface WildcardRule {
   kind: 'wildcard';
 }
@@ -165,7 +175,7 @@ export default class AuthzPerRoute extends DmPlugin {
       }
       let pathRe: RegExp;
       try {
-        pathRe = globToRegex(pathPattern);
+        pathRe = globToRegex(withoutTrailingSlash(pathPattern));
       } catch {
         this.logger.warn(
           `authzPerRoute: ignoring entry with invalid glob "${pathPattern}" in rule: ${entry}`
@@ -189,11 +199,12 @@ export default class AuthzPerRoute extends DmPlugin {
   }
 
   private matches(rules: AuthzRule[], method: string, path: string): boolean {
+    const route = withoutTrailingSlash(path);
     for (const rule of rules) {
       if (rule.kind === 'wildcard') return true;
       if (
         (rule.method === '*' || rule.method === method.toUpperCase()) &&
-        rule.pathRe.test(path)
+        rule.pathRe.test(route)
       ) {
         return true;
       }

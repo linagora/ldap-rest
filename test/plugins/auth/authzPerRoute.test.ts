@@ -170,6 +170,57 @@ describe('AuthzPerRoute', () => {
     });
   });
 
+  describe('Trailing slash', () => {
+    let app: Express;
+    let authz: AuthzPerRoute;
+
+    before(async () => {
+      process.env.DM_AUTH_TOKENS = 'tok-sub:sub,tok-one:one,tok-sl:slashed';
+      process.env.DM_AUTHZ_PER_ROUTES =
+        'sub:*:/api/hello/**,one:GET:/api/hello/*,slashed:GET:/api/hello/';
+      const dm = new DM();
+      await dm.ready;
+      authz = new AuthzPerRoute(dm);
+      await dm.registerPlugin('authToken', new AuthToken(dm));
+      await dm.registerPlugin('authzPerRoute', authz);
+      await dm.registerPlugin('helloWorld', new HelloWorld(dm));
+      app = dm.app;
+    });
+
+    after(() => {
+      delete process.env.DM_AUTH_TOKENS;
+      delete process.env.DM_AUTHZ_PER_ROUTES;
+    });
+
+    for (const token of ['tok-sub', 'tok-one'])
+      for (const path of ['/api/hello', '/api/hello/', '/api/hello//'])
+        it(`refuses ${path} to ${token}, allowed only below it`, async () => {
+          const res = await request(app)
+            .get(path)
+            .set('Authorization', `Bearer ${token}`);
+          expect(res.status).to.equal(403);
+        });
+
+    for (const path of ['/api/hello', '/api/hello/'])
+      it(`allows ${path} to a rule written with a trailing slash`, async () => {
+        const res = await request(app)
+          .get(path)
+          .set('Authorization', 'Bearer tok-sl');
+        expect(res.status).to.equal(200);
+      });
+
+    it('judges a Bulk operation the same way', () => {
+      const judge = (path: string) => () =>
+        authz.hooks.scimbulkoperation?.([
+          'POST',
+          path,
+          { user: 'sub' } as never,
+        ]);
+      expect(judge('/api/hello/')).to.throw(/not allowed/);
+      expect(judge('/api/hello/x')).not.to.throw();
+    });
+  });
+
   describe('globToRegex — glob semantics', () => {
     describe('* (single segment wildcard)', () => {
       it('matches one path segment', () => {
