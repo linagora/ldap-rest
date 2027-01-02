@@ -326,6 +326,12 @@ POST /api/v1/ldap/organizations/:dn/move
   organization left, write on the target, as the caller holds them at the
   retry: one who lost either since is refused (`403`). A `*` count is a lookup that
   failed: the retry runs it again, and the server log names what it was
+- With `core/ldap/enterpriseRules` loaded, the move is refused (`409`,
+  `code: "mailDomain"`), and nothing is moved, when an entry attached to the
+  organization or below it holds an address of a
+  [mail domain](enterprise-rules.md#mail-domains) it could not use after the
+  move, one it holds outside its domains already included; the server log
+  names the entry. A retry finishing a move does not check it again
 - Cannot move an organization into itself or its own descendants (circular reference prevention)
 - Cannot move to the same parent (no-op)
 - Cannot move the top organization or the transit branch

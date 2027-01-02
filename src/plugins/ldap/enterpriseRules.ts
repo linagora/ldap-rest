@@ -1320,6 +1320,24 @@ export default class LdapEnterpriseRules extends DmPlugin {
       attr.mailDomainScope === 'directory'
         ? await this.directoryDomains()
         : await this.organizationDomains(entity, submitted, current);
+    this.assertMailDomains(name, attr, values, domains);
+  }
+
+  /**
+   * Refuse a mail address outside a list of domains.
+   *
+   * @param name the mail attribute
+   * @param attr its schema definition
+   * @param values its addresses
+   * @param domains authorised domains; an empty list authorises everything
+   * @throws ConflictError when an address is outside them
+   */
+  private assertMailDomains(
+    name: string,
+    attr: SchemaAttribute,
+    values: string[],
+    domains: string[]
+  ): void {
     if (domains.length === 0) return;
 
     for (const value of values) {
@@ -1333,10 +1351,124 @@ export default class LdapEnterpriseRules extends DmPlugin {
   }
 
   /**
-   * Domains an entry may use, walking up from its organization to the root of
-   * the tree and collecting what each level declares. An organization that
-   * declares none inherits whatever its ancestors allow; when nobody declares
-   * anything, no restriction applies.
+   * Refuse the move of an organization that would leave an entry with a mail
+   * address outside the domains its organization may use after it. Checked
+   * before the rename: `core/ldap/departmentSync` rewrites the links after
+   * it, and a write refused then leaves the entry on a DN that is gone.
+   *
+   * The entries are those whose link is rewritten and whose stored addresses
+   * that write checks. The trash is left out: no entity covers what it holds.
+   *
+   * @param oldDn the organization's DN before the move
+   * @param newDn its DN after it
+   * @throws ConflictError when an address is outside the authorised domains
+   */
+  async checkOrganizationMove(oldDn: string, newDn: string): Promise<void> {
+    if (!this.topOrganization) return;
+    const followed = getParentDn(this.topOrganization);
+    const referring = this.referringAttributes(oldDn);
+    const known = new Map<string, string[]>();
+    // By link; null for an organization that is gone already, whose links are
+    // not rewritten
+    const allowed = new Map<string, string[] | null>();
+    let directory: string[] | undefined;
+    for (const binding of this.bindings()) {
+      const linkAttr = roleAttribute(binding.schema, 'organizationLink');
+      // The `directory` scope too: the write giving the new link checks it
+      const mailAttrs = Object.entries(binding.schema.attributes).filter(
+        ([, attr]) => attr.mailDomainScope
+      );
+      if (!linkAttr || mailAttrs.length === 0) continue;
+      // Out of the branch departmentSync searches, a link is rewritten as
+      // any other pointer is
+      const isPointer = referring.some(
+        r => r.binding.base === binding.base && r.name === linkAttr
+      );
+      for (const { link, entry } of await this.entriesLinkedBelow(
+        binding,
+        linkAttr,
+        mailAttrs.map(([name]) => name),
+        oldDn
+      )) {
+        const dn = String(entry.dn);
+        if (!isPointer && !isDnInBranch(dn, followed)) continue;
+        if (this.resolveEntity(dn)?.schema !== binding.schema) continue;
+        const key = normalizeDn(link);
+        let domains = allowed.get(key);
+        if (domains === undefined) {
+          domains = (await this.exists(link))
+            ? await this.domainsFrom(link, known, { oldDn, newDn })
+            : null;
+          allowed.set(key, domains);
+        }
+        if (!domains) continue;
+        for (const [name, attr] of mailAttrs) {
+          const values = allValues(entry, name);
+          if (values.length === 0) continue;
+          const authorised =
+            attr.mailDomainScope === 'directory'
+              ? (directory ??= await this.directoryDomains())
+              : domains;
+          try {
+            this.assertMailDomains(name, attr, values, authorised);
+          } catch (err) {
+            this.logger.warn(
+              `Move of ${oldDn} to ${newDn} refused for ${dn}: ${String(err)}`
+            );
+            throw err;
+          }
+        }
+      }
+    }
+  }
+
+  /**
+   * The entries of an entity holding a mail address and attached to an
+   * organization or below it. The descendants are told here, the directory
+   * having no substring rule for DNs.
+   *
+   * @param binding the entity
+   * @param linkAttr its attribute naming the organization
+   * @param mailAttrs its mail attributes
+   * @param orgDn the organization
+   * @returns each entry, with the link that attaches it
+   */
+  private async entriesLinkedBelow(
+    binding: EntityBinding,
+    linkAttr: string,
+    mailAttrs: string[],
+    orgDn: string
+  ): Promise<{ link: string; entry: AttributesList }[]> {
+    const found: { link: string; entry: AttributesList }[] = [];
+    const holdsMail = mailAttrs.map(name => `(${name}=*)`).join('');
+    try {
+      // As the server: the move is judged on every entry it would rewrite, whoever may read them
+      const results = await this.server.ldap.system.search(
+        {
+          paged: true,
+          scope: binding.subtree ? 'sub' : 'one',
+          filter: `(&(${linkAttr}=*)(|${holdsMail}))`,
+          attributes: [linkAttr, ...mailAttrs],
+        },
+        binding.base
+      );
+      for await (const result of results as AsyncGenerator<SearchResult>)
+        for (const entry of result.searchEntries) {
+          const link = allValues(entry, linkAttr).find(value =>
+            isDnInBranch(value, orgDn)
+          );
+          if (link) found.push({ link, entry });
+        }
+    } catch (err) {
+      // A branch the directory does not hold holds no entry
+      if (extractLdapCode(err) !== 32) throw err;
+    }
+    return found;
+  }
+
+  /**
+   * Domains an entry may use, from the organization it is attached to: see
+   * {@link domainsFrom}.
    *
    * @param entity entity the entry belongs to
    * @param submitted attributes as submitted
@@ -1355,7 +1487,27 @@ export default class LdapEnterpriseRules extends DmPlugin {
       allValues(current, linkAttr)[0] ||
       undefined;
     if (!link) return [];
+    return this.domainsFrom(link);
+  }
 
+  /**
+   * Domains an organization allows, walking up from it to the root of the
+   * tree and collecting what each level declares. An organization that
+   * declares none inherits whatever its ancestors allow; when nobody declares
+   * anything, no restriction applies.
+   *
+   * @param link the organization
+   * @param known what each organization declares itself, by normalized DN:
+   *   filled here, for a caller asking about several organizations
+   * @param move a move not made yet: the walk goes on from `oldDn` to the
+   *   parent of `newDn`
+   * @returns the authorised domain names
+   */
+  private async domainsFrom(
+    link: string,
+    known = new Map<string, string[]>(),
+    move?: { oldDn: string; newDn: string }
+  ): Promise<string[]> {
     const orgSchema = this.bindings().find(
       b => b.label === 'organization'
     )?.schema;
@@ -1376,20 +1528,21 @@ export default class LdapEnterpriseRules extends DmPlugin {
     const domainNameAttr = this.domainNameAttribute();
     while (cursor && !seen.has(cursor.toLowerCase())) {
       seen.add(cursor.toLowerCase());
-      const org = await this.readEntry(cursor);
-      for (const domainDn of valueList(org?.[domainLinkAttr])) {
-        const domain = await this.readEntry(domainDn);
-        const names = valueList(domain?.[domainNameAttr]);
-        // A link to a domain that yields no name lifts the restriction for
-        // the whole subtree: say so rather than accept every address quietly.
-        if (names.length === 0)
-          this.logger.warn(
-            `Organization ${cursor} links to domain ${domainDn}, which has no "${domainNameAttr}": no mail domain restriction comes from it`
-          );
-        domains.push(...names);
+      const key = normalizeDn(cursor);
+      let own = known.get(key);
+      if (!own) {
+        own = await this.declaredDomains(
+          cursor,
+          domainLinkAttr,
+          domainNameAttr
+        );
+        known.set(key, own);
       }
+      domains.push(...own);
       if (cursor.toLowerCase() === stop) break;
-      const parent = getParentDn(cursor);
+      const parent = getParentDn(
+        move && key === normalizeDn(move.oldDn) ? move.newDn : cursor
+      );
       cursor = parent === cursor ? undefined : parent;
     }
     // A domain linked at several levels is one domain: the refusal listed it
@@ -1398,6 +1551,35 @@ export default class LdapEnterpriseRules extends DmPlugin {
       (domain, i) =>
         domains.findIndex(d => d.toLowerCase() === domain.toLowerCase()) === i
     );
+  }
+
+  /**
+   * Domains an organization links itself, its ancestors left out.
+   *
+   * @param orgDn the organization
+   * @param domainLinkAttr its attribute naming domain entries
+   * @param domainNameAttr the attribute naming the domain in those
+   * @returns the domain names
+   */
+  private async declaredDomains(
+    orgDn: string,
+    domainLinkAttr: string,
+    domainNameAttr: string
+  ): Promise<string[]> {
+    const domains: string[] = [];
+    const org = await this.readEntry(orgDn);
+    for (const domainDn of valueList(org?.[domainLinkAttr])) {
+      const domain = await this.readEntry(domainDn);
+      const names = valueList(domain?.[domainNameAttr]);
+      // A link to a domain that yields no name lifts the restriction for
+      // the whole subtree: say so rather than accept every address quietly.
+      if (names.length === 0)
+        this.logger.warn(
+          `Organization ${orgDn} links to domain ${domainDn}, which has no "${domainNameAttr}": no mail domain restriction comes from it`
+        );
+      domains.push(...names);
+    }
+    return domains;
   }
 
   /**

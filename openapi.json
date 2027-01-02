@@ -3045,6 +3045,16 @@
               }
             }
           },
+          "409": {
+            "description": "With `core/ldap/enterpriseRules`, an account or a group attached\nto the organization, or below it, holds an address of a mail\ndomain it could not use after the move. Nothing is moved. The\nbody carries `code: mailDomain`, the `attribute` and `value`\nrefused, and the authorised `domains`.\n",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "500": {
             "description": "Internal server error"
           },

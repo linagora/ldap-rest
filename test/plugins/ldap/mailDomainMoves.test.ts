@@ -1,6 +1,8 @@
 /**
  * The mail domain rule on what changes an entry's organization: the way into
- * transit, which it does not hold back, and the claim, which it judges (#1022).
+ * transit, which it does not hold back (#1022), the claim, which it judges,
+ * and the move of an organization, refused whole before anything is renamed
+ * when an entry attached to it could not follow (#1023).
  *
  * The tree: World > Alma (doma.test) > Elba > Deep, World > Bern (domb.test),
  * World > Cork (doma.test), World > Free, and World > Transit (domt.test).
@@ -11,6 +13,7 @@ import type { Response } from 'express';
 
 import { DM } from '../../../src/bin';
 import type { Role } from '../../../src/abstract/plugin';
+import type { SchemaAttribute } from '../../../src/config/schema';
 import AuthBase, { type DmRequest } from '../../../src/lib/auth/base';
 import type {
   AttributesList,
@@ -125,6 +128,15 @@ describe('Mail domains when an entry changes organization', function () {
       .set('X-Test-User', caller)
       .type('json')
       .send({ replace });
+  const moveElba = (
+    targetOrgDn: string,
+    on: ReturnType<typeof supertest> = request
+  ): supertest.Test =>
+    on
+      .post(`/api/v1/ldap/organizations/${encodeURIComponent(elba)}/move`)
+      .set('X-Test-User', BOTH)
+      .type('json')
+      .send({ targetOrgDn });
   const expectRefused = (
     res: supertest.Response,
     attribute: string,
@@ -379,6 +391,194 @@ describe('Mail domains when an entry changes organization', function () {
       });
       const res = await moveAccount(ALMA, below);
       expectRefused(res, 'mail', mail, ['domt.test']);
+    });
+  });
+
+  describe('moving an organization (#1023)', () => {
+    const mail = 'e1@doma.test';
+    const expectNothingMoved = async (): Promise<void> => {
+      expect(await read(elba, 'ou')).to.equal('Elba');
+      expect(await read(`ou=Elba,${bern}`, 'ou')).to.equal(undefined);
+    };
+
+    it('refuses it whole for an account the new parents do not allow', async () => {
+      await add(userDn(ACCOUNT), account(ACCOUNT, elba, mail));
+      expectRefused(await moveElba(bern), 'mail', mail, ['domb.test']);
+      await expectNothingMoved();
+      expect(await linkOf(userDn(ACCOUNT))).to.equal(elba);
+    });
+
+    it('refuses it for an account below it, and for an alias', async () => {
+      await add(
+        userDn(ACCOUNT),
+        account(ACCOUNT, deep, 'e1@domb.test', { mailAlternateAddress: mail })
+      );
+      const res = await moveElba(bern);
+      expectRefused(res, 'mailAlternateAddress', mail, ['domb.test']);
+      await expectNothingMoved();
+    });
+
+    it('refuses it for an address no domain of the directory covers', async () => {
+      const flat = server.loadedPlugins['ldapFlatGeneric'] as LdapFlatGeneric;
+      const rule = flat.instances[0].schema?.attributes.mail as SchemaAttribute;
+      const rules = server.loadedPlugins['ldapEnterpriseRules'] as unknown as {
+        directoryDomains(): Promise<string[]>;
+      };
+      const scope = rule.mailDomainScope;
+      const original = rules.directoryDomains.bind(rules);
+      let reads = 0;
+      rules.directoryDomains = () => {
+        reads++;
+        return original();
+      };
+      rule.mailDomainScope = 'directory';
+      try {
+        // Another organization's domain, which this scope allows
+        await add(userDn(`${ACCOUNT}0`), account(`${ACCOUNT}0`, elba, mail));
+        await add(userDn(ACCOUNT), account(ACCOUNT, elba, 'e1@nowhere.test'));
+        const res = await moveElba(bern);
+        expect(res.status, JSON.stringify(res.body)).to.equal(409);
+        expect(res.body).to.include({
+          code: 'mailDomain',
+          value: 'e1@nowhere.test',
+        });
+        expect(reads).to.equal(1);
+        await expectNothingMoved();
+
+        await raw.ldap.delete(userDn(ACCOUNT));
+        const moved = await moveElba(bern);
+        expect(moved.status, JSON.stringify(moved.body)).to.equal(200);
+      } finally {
+        rule.mailDomainScope = scope;
+        rules.directoryDomains = original;
+      }
+    });
+
+    it('names the entry refusing it in the server log', async () => {
+      await add(userDn(ACCOUNT), account(ACCOUNT, elba, mail));
+      const { logger } = server;
+      const warn = logger.warn;
+      const lines: string[] = [];
+      logger.warn = ((line: unknown) => {
+        lines.push(String(line));
+        return logger;
+      }) as typeof logger.warn;
+      try {
+        expect((await moveElba(bern)).status).to.equal(409);
+      } finally {
+        logger.warn = warn;
+      }
+      expect(lines.join('\n')).to.include(userDn(ACCOUNT));
+    });
+
+    it('refuses it for a group', async () => {
+      await add(groupDn(), group(elba, 'g1@doma.test'));
+      const res = await moveElba(bern);
+      expectRefused(res, 'mail', 'g1@doma.test', ['domb.test']);
+      await expectNothingMoved();
+    });
+
+    it('refuses it when the links are rewritten as pointers', async () => {
+      // The accounts lie out of the branch departmentSync searches
+      const key = 'DM_LDAP_TOP_ORGANIZATION';
+      const top = process.env[key];
+      process.env[key] = world;
+      try {
+        const nested = supertest((await serve()).app);
+        await add(userDn(ACCOUNT), account(ACCOUNT, elba, mail));
+        const res = await moveElba(bern, nested);
+        expectRefused(res, 'mail', mail, ['domb.test']);
+        await expectNothingMoved();
+      } finally {
+        process.env[key] = top;
+      }
+    });
+
+    it('moves it when the new parents allow the address', async () => {
+      await add(userDn(ACCOUNT), account(ACCOUNT, deep, mail));
+      const res = await moveElba(cork);
+      expect(res.status, JSON.stringify(res.body)).to.equal(200);
+      expect(await linkOf(userDn(ACCOUNT))).to.equal(`ou=Deep,ou=Elba,${cork}`);
+    });
+
+    it('moves it when no domain is left to restrict the address', async () => {
+      await add(userDn(ACCOUNT), account(ACCOUNT, elba, mail));
+      const res = await moveElba(free);
+      expect(res.status, JSON.stringify(res.body)).to.equal(200);
+      expect(await linkOf(userDn(ACCOUNT))).to.equal(`ou=Elba,${free}`);
+    });
+
+    it('keeps the domains linked within what moves', async () => {
+      await raw.ldap.modify(elba, {
+        add: { twakeDomainLink: domainDn('doma') },
+      });
+      await add(userDn(ACCOUNT), account(ACCOUNT, deep, mail));
+      const res = await moveElba(bern);
+      expect(res.status, JSON.stringify(res.body)).to.equal(200);
+      expect(await linkOf(userDn(ACCOUNT))).to.equal(`ou=Deep,ou=Elba,${bern}`);
+    });
+
+    it('is not held back by a trashed account, whose link follows', async () => {
+      const trashed = `uid=${ACCOUNT},${trash}`;
+      await add(trashed, account(ACCOUNT, elba, mail));
+      const res = await moveElba(bern);
+      expect(res.status, JSON.stringify(res.body)).to.equal(200);
+      expect(await linkOf(trashed)).to.equal(`ou=Elba,${bern}`);
+    });
+
+    it('is not held back by a link to an organization already gone', async () => {
+      const ghost = `ou=Ghost,${elba}`;
+      await add(userDn(ACCOUNT), account(ACCOUNT, ghost, mail));
+      const res = await moveElba(bern);
+      // Nothing rewrites that link, before the check as after it
+      expect(res.status, JSON.stringify(res.body)).to.equal(207);
+      expect(await linkOf(userDn(ACCOUNT))).to.equal(ghost);
+    });
+
+    it('finishes a move already made without checking it again', async () => {
+      await add(userDn(ACCOUNT), account(ACCOUNT, elba, mail));
+      await raw.ldap.rename(elba, `ou=Elba,${bern}`);
+      const res = await moveElba(bern);
+      expect(res.status, JSON.stringify(res.body)).to.equal(207);
+    });
+
+    it('moves it as before without enterpriseRules', async () => {
+      await add(userDn(ACCOUNT), account(ACCOUNT, elba, mail));
+      // Its hooks stay subscribed: only the check before the rename is gone
+      const rules = server.loadedPlugins['ldapEnterpriseRules'];
+      delete server.loadedPlugins['ldapEnterpriseRules'];
+      try {
+        const res = await moveElba(bern);
+        expect(res.status, JSON.stringify(res.body)).to.equal(207);
+        expect(await read(`ou=Elba,${bern}`, 'ou')).to.equal('Elba');
+      } finally {
+        server.loadedPlugins['ldapEnterpriseRules'] = rules;
+      }
+    });
+
+    it('reads each organization and each domain once, not per account', async () => {
+      for (let i = 0; i < 6; i++)
+        await add(
+          userDn(`${ACCOUNT}${i}`),
+          account(`${ACCOUNT}${i}`, i % 2 ? elba : deep, `n${i}@domb.test`)
+        );
+      const rules = server.loadedPlugins['ldapEnterpriseRules'] as unknown as {
+        readEntry(dn: string): Promise<unknown>;
+        checkOrganizationMove(oldDn: string, newDn: string): Promise<void>;
+      };
+      const original = rules.readEntry.bind(rules);
+      const reads: string[] = [];
+      rules.readEntry = dn => {
+        reads.push(dn);
+        return original(dn);
+      };
+      try {
+        await rules.checkOrganizationMove(elba, `ou=Elba,${bern}`);
+      } finally {
+        rules.readEntry = original;
+      }
+      expect(reads).to.include(bern).and.to.not.include(alma);
+      expect(reads).to.have.lengthOf(new Set(reads).size);
     });
   });
 });
